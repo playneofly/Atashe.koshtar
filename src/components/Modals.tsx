@@ -152,6 +152,20 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
             </div>
           </div>
 
+          {/* Touch Debug Toggle */}
+          <div className="flex items-center justify-between">
+            <span>دیباگ لمسی (نمایش نقاط لمس)</span>
+            <button
+              type="button"
+              onClick={() => update('showTouchDebug', !settings.showTouchDebug)}
+              className={`comic-btn px-4 py-1.5 rounded-xl text-xs font-black cursor-pointer ${
+                settings.showTouchDebug ? 'bg-[#9B59B6] text-white comic-outline-sm' : 'bg-[#ECEFF1] text-[#2D3436]'
+              }`}
+            >
+              {settings.showTouchDebug ? 'روشن' : 'خاموش'}
+            </button>
+          </div>
+
           {/* Touch Button Size & Position */}
           <div className="rounded-2xl border-2 border-[#1A1820]/25 bg-[#F5F0E1] p-3 flex flex-col gap-2.5 text-xs">
             <div className="text-[12px] font-black text-[#2D3436]">اندازه و جای دکمه‌های لمسی</div>

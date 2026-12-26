@@ -11,6 +11,7 @@ interface TouchControlsProps {
   nearBombPlant?: boolean;
   activeSlot?: ActiveSlot;
   touchLayout: TouchLayoutSettings;
+  showTouchDebug?: boolean;
   onMove: (x: number, y: number) => void;
   onLookDelta: (dx: number, dy: number) => void;
   onFire: (held: boolean) => void;
@@ -27,11 +28,19 @@ interface TouchControlsProps {
 
 const MAX_RADIUS = 40;
 
+interface ActivePointer {
+  id: number;
+  role: 'move' | 'look' | 'fire' | 'scope' | 'crouch' | 'defuse' | 'jump' | 'slide' | 'reload' | 'inspect' | 'quickSwitch' | 'buy';
+  lastX: number;
+  lastY: number;
+  targetName: string;
+}
+
 function safeCapture(el: Element, pointerId: number): void {
   try {
     el.setPointerCapture?.(pointerId);
   } catch {
-    // Ignore when pointer is already released or synthetic
+    // Ignore if already released
   }
 }
 
@@ -44,6 +53,7 @@ export function TouchControls({
   nearBombPlant = false,
   activeSlot = 2,
   touchLayout,
+  showTouchDebug = false,
   onMove,
   onLookDelta,
   onFire,
@@ -58,17 +68,12 @@ export function TouchControls({
   onDefuse,
 }: TouchControlsProps) {
   const stickRef = useRef<HTMLDivElement | null>(null);
-  const stickPointerId = useRef<number | null>(null);
-  const lookPointerId = useRef<number | null>(null);
-  const lookLast = useRef({ x: 0, y: 0 });
-  const firePointerId = useRef<number | null>(null);
-  const fireLast = useRef({ x: 0, y: 0 });
-  const crouchPointerId = useRef<number | null>(null);
-  const defusePointerId = useRef<number | null>(null);
+  const pointersRef = useRef<Map<number, ActivePointer>>(new Map());
 
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const [stickActive, setStickActive] = useState(false);
   const [fireActive, setFireActive] = useState(false);
+  const [debugPoints, setDebugPoints] = useState<ActivePointer[]>([]);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 844,
     h: typeof window !== 'undefined' ? window.innerHeight : 390,
@@ -78,22 +83,18 @@ export function TouchControls({
   callbacksRef.current = { onMove, onFire, onCrouch, onDefuse };
 
   const resetAllTouches = useCallback(() => {
-    stickPointerId.current = null;
-    lookPointerId.current = null;
-    firePointerId.current = null;
-    crouchPointerId.current = null;
-    defusePointerId.current = null;
+    pointersRef.current.clear();
     setStickActive(false);
     setFireActive(false);
     setKnob({ x: 0, y: 0 });
+    setDebugPoints([]);
     callbacksRef.current.onMove(0, 0);
     callbacksRef.current.onFire(false);
     callbacksRef.current.onCrouch(false);
     callbacksRef.current.onDefuse(false);
   }, []);
 
-  // Recompute clamped button offsets on resize / orientationchange / fullscreenchange
-  // and guarantee no touch stays stuck on blur, visibilitychange, pointercancel, or pointerup
+  // Sync viewport & bind global safety reset listeners
   useEffect(() => {
     const syncViewport = () => {
       setViewport({ w: window.innerWidth, h: window.innerHeight });
@@ -106,28 +107,11 @@ export function TouchControls({
     const onVisibility = () => {
       if (document.hidden) resetAllTouches();
     };
-    const onGlobalPointerEnd = (e: PointerEvent) => {
-      if (stickPointerId.current === e.pointerId) {
-        stickPointerId.current = null;
-        setStickActive(false);
-        setKnob({ x: 0, y: 0 });
-        callbacksRef.current.onMove(0, 0);
-      }
-      if (lookPointerId.current === e.pointerId) {
-        lookPointerId.current = null;
-      }
-      if (firePointerId.current === e.pointerId) {
-        firePointerId.current = null;
-        setFireActive(false);
-        callbacksRef.current.onFire(false);
-      }
-      if (crouchPointerId.current === e.pointerId) {
-        crouchPointerId.current = null;
-        callbacksRef.current.onCrouch(false);
-      }
-      if (defusePointerId.current === e.pointerId) {
-        defusePointerId.current = null;
-        callbacksRef.current.onDefuse(false);
+    const onGlobalEnd = (e: PointerEvent) => {
+      if (pointersRef.current.has(e.pointerId)) {
+        pointersRef.current.delete(e.pointerId);
+        syncDebugState();
+        evaluatePointerStates();
       }
     };
 
@@ -138,8 +122,9 @@ export function TouchControls({
     window.visualViewport?.addEventListener('resize', syncViewport);
     window.addEventListener('blur', resetAllTouches);
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pointerup', onGlobalPointerEnd);
-    window.addEventListener('pointercancel', onGlobalPointerEnd);
+    window.addEventListener('pointerup', onGlobalEnd);
+    window.addEventListener('pointercancel', onGlobalEnd);
+    window.addEventListener('lostpointercapture', onGlobalEnd);
 
     return () => {
       window.removeEventListener('resize', syncViewport);
@@ -149,8 +134,9 @@ export function TouchControls({
       window.visualViewport?.removeEventListener('resize', syncViewport);
       window.removeEventListener('blur', resetAllTouches);
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pointerup', onGlobalPointerEnd);
-      window.removeEventListener('pointercancel', onGlobalPointerEnd);
+      window.removeEventListener('pointerup', onGlobalEnd);
+      window.removeEventListener('pointercancel', onGlobalEnd);
+      window.removeEventListener('lostpointercapture', onGlobalEnd);
     };
   }, [resetAllTouches]);
 
@@ -160,7 +146,155 @@ export function TouchControls({
 
   if (!visible) return null;
 
-  // Clamp scale & offsets inside viewport so buttons are never pushed off-screen on compact phones
+  const syncDebugState = () => {
+    if (showTouchDebug) {
+      setDebugPoints(Array.from(pointersRef.current.values()));
+    } else if (debugPoints.length > 0) {
+      setDebugPoints([]);
+    }
+  };
+
+  const evaluatePointerStates = () => {
+    let hasMove = false;
+    let hasFire = false;
+    let hasCrouch = false;
+    let hasDefuse = false;
+
+    pointersRef.current.forEach((ptr) => {
+      if (ptr.role === 'move') hasMove = true;
+      if (ptr.role === 'fire') hasFire = true;
+      if (ptr.role === 'crouch') hasCrouch = true;
+      if (ptr.role === 'defuse') hasDefuse = true;
+    });
+
+    setStickActive(hasMove);
+    setFireActive(hasFire);
+    if (!hasMove) {
+      setKnob({ x: 0, y: 0 });
+      callbacksRef.current.onMove(0, 0);
+    }
+    callbacksRef.current.onFire(hasFire);
+    callbacksRef.current.onCrouch(hasCrouch);
+    callbacksRef.current.onDefuse(hasDefuse);
+  };
+
+  const updateJoystickFromPointer = (clientX: number, clientY: number) => {
+    const el = stickRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    let dx = clientX - (rect.left + rect.width / 2);
+    let dy = clientY - (rect.top + rect.height / 2);
+    const d = Math.hypot(dx, dy);
+    if (d > MAX_RADIUS) {
+      dx = (dx / d) * MAX_RADIUS;
+      dy = (dy / d) * MAX_RADIUS;
+    }
+    setKnob({ x: dx, y: dy });
+    onMove(dx / MAX_RADIUS, -dy / MAX_RADIUS);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    e.preventDefault();
+    safeCapture(e.currentTarget, e.pointerId);
+
+    // Determine role based on target element data attributes or position
+    const target = e.target as HTMLElement | null;
+    const roleAttr = target?.closest('[data-touch-role]')?.getAttribute('data-touch-role');
+
+    let role: ActivePointer['role'] = 'look';
+    let targetName = 'ناحیه نگاه (Look)';
+
+    if (roleAttr === 'move') {
+      role = 'move';
+      targetName = 'جوی‌استیک';
+      setStickActive(true);
+      updateJoystickFromPointer(e.clientX, e.clientY);
+    } else if (roleAttr) {
+      role = roleAttr as ActivePointer['role'];
+      targetName = roleAttr;
+      if (role === 'fire') {
+        setFireActive(true);
+        onFire(true);
+      } else if (role === 'jump') {
+        onJump();
+      } else if (role === 'crouch') {
+        onCrouch(true);
+      } else if (role === 'slide') {
+        onSlide();
+      } else if (role === 'reload') {
+        onReload();
+      } else if (role === 'scope') {
+        onScope();
+      } else if (role === 'inspect') {
+        onInspect();
+      } else if (role === 'quickSwitch') {
+        onQuickSwitch?.();
+      } else if (role === 'buy') {
+        onOpenBuy();
+      } else if (role === 'defuse') {
+        onDefuse(true);
+      }
+    }
+
+    pointersRef.current.set(e.pointerId, {
+      id: e.pointerId,
+      role,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      targetName,
+    });
+    syncDebugState();
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    const ptr = pointersRef.current.get(e.pointerId);
+    if (!ptr) return;
+
+    const dx = e.clientX - ptr.lastX;
+    const dy = e.clientY - ptr.lastY;
+    ptr.lastX = e.clientX;
+    ptr.lastY = e.clientY;
+
+    if (ptr.role === 'move') {
+      updateJoystickFromPointer(e.clientX, e.clientY);
+    } else if (ptr.role === 'look') {
+      if (dx !== 0 || dy !== 0) {
+        onLookDelta(dx, dy);
+      }
+    } else if (ptr.role === 'fire' || ptr.role === 'scope') {
+      // Dragging on fire or scope also rotates camera smoothly
+      if (dx !== 0 || dy !== 0) {
+        onLookDelta(dx, dy);
+      }
+    }
+    syncDebugState();
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    const ptr = pointersRef.current.get(e.pointerId);
+    if (!ptr) return;
+
+    if (ptr.role === 'move') {
+      setStickActive(false);
+      setKnob({ x: 0, y: 0 });
+      onMove(0, 0);
+    } else if (ptr.role === 'fire') {
+      setFireActive(false);
+      onFire(false);
+    } else if (ptr.role === 'crouch') {
+      onCrouch(false);
+    } else if (ptr.role === 'defuse') {
+      onDefuse(false);
+    }
+
+    pointersRef.current.delete(e.pointerId);
+    evaluatePointerStates();
+    syncDebugState();
+  };
+
+  const handlePointerCancel = handlePointerUp;
+
+  // Scale & offsets
   const safeScale = Math.min(touchLayout.buttonScale, Math.max(0.7, viewport.h / 365));
   const stickSize = Math.round(98 * safeScale);
   const knobSize = Math.round(42 * safeScale);
@@ -171,70 +305,34 @@ export function TouchControls({
   const clampedFireX = Math.min(touchLayout.fireOffsetX, maxOffsetX);
   const clampedFireY = Math.min(touchLayout.fireOffsetY, maxOffsetY);
 
-  const updateStick = (cx: number, cy: number) => {
-    const el = stickRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    let dx = cx - (rect.left + rect.width / 2);
-    let dy = cy - (rect.top + rect.height / 2);
-    const d = Math.hypot(dx, dy);
-    if (d > MAX_RADIUS) {
-      dx = (dx / d) * MAX_RADIUS;
-      dy = (dy / d) * MAX_RADIUS;
-    }
-    setKnob({ x: dx, y: dy });
-    onMove(dx / MAX_RADIUS, -dy / MAX_RADIUS);
-  };
-
-  const resetStick = () => {
-    stickPointerId.current = null;
-    setStickActive(false);
-    setKnob({ x: 0, y: 0 });
-    onMove(0, 0);
-  };
-
-  const stopFire = () => {
-    firePointerId.current = null;
-    setFireActive(false);
-    onFire(false);
-  };
-
   return (
-    <div dir="ltr" className="fixed inset-0 pointer-events-none z-20" style={{ touchAction: 'none' }}>
-      {/* Right-side swipe-to-look area */}
+    <div
+      dir="ltr"
+      className="fixed inset-0 pointer-events-none z-20 overflow-hidden"
+      style={{ touchAction: 'none' }}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onLostPointerCapture={handlePointerUp}
+    >
+      {/* Central Screen-Covering Look & Blank Space Zone (Pointer Events Auto) */}
       <div
-        aria-label="ناحیه چرخش دوربین"
+        aria-label="ناحیه چرخش دوربین سراسری"
         data-testid="touch-look-zone"
-        className="pointer-events-auto absolute top-20 right-0 bottom-28 w-[55%]"
+        data-touch-role="look"
+        className="pointer-events-auto absolute inset-0"
         style={{ touchAction: 'none' }}
-        onPointerDown={(e) => {
-          if (lookPointerId.current !== null) return;
-          safeCapture(e.currentTarget, e.pointerId);
-          lookPointerId.current = e.pointerId;
-          lookLast.current = { x: e.clientX, y: e.clientY };
-        }}
-        onPointerMove={(e) => {
-          if (lookPointerId.current !== e.pointerId) return;
-          const dx = e.clientX - lookLast.current.x;
-          const dy = e.clientY - lookLast.current.y;
-          lookLast.current = { x: e.clientX, y: e.clientY };
-          onLookDelta(dx, dy);
-        }}
-        onPointerUp={(e) => {
-          if (lookPointerId.current === e.pointerId) lookPointerId.current = null;
-        }}
-        onPointerCancel={(e) => {
-          if (lookPointerId.current === e.pointerId) lookPointerId.current = null;
-        }}
       />
 
-      {/* Left Movement Joystick with safe-area insets */}
+      {/* Left Movement Joystick (Pointer Events Auto) */}
       <div
         ref={stickRef}
         role="application"
         aria-label="جوی‌استیک حرکت"
         data-testid="touch-joystick"
-        className="pointer-events-auto fixed rounded-full border-[3px] border-[#1A1820] bg-[#FFFDF2]/40 shadow-[0_3px_0_rgba(26,24,32,0.7)] flex items-center justify-center"
+        data-touch-role="move"
+        className="pointer-events-auto fixed rounded-full border-[3px] border-[#1A1820] bg-[#FFFDF2]/40 shadow-[0_3px_0_rgba(26,24,32,0.7)] flex items-center justify-center z-30"
         style={{
           touchAction: 'none',
           left: `calc(max(6px, env(safe-area-inset-left)) + ${clampedStickX}px)`,
@@ -242,27 +340,9 @@ export function TouchControls({
           width: `${stickSize}px`,
           height: `${stickSize}px`,
         }}
-        onPointerDown={(e) => {
-          if (stickPointerId.current !== null) return;
-          e.stopPropagation();
-          safeCapture(e.currentTarget, e.pointerId);
-          stickPointerId.current = e.pointerId;
-          setStickActive(true);
-          updateStick(e.clientX, e.clientY);
-        }}
-        onPointerMove={(e) => {
-          if (stickPointerId.current !== e.pointerId) return;
-          updateStick(e.clientX, e.clientY);
-        }}
-        onPointerUp={(e) => {
-          if (stickPointerId.current === e.pointerId) resetStick();
-        }}
-        onPointerCancel={(e) => {
-          if (stickPointerId.current === e.pointerId) resetStick();
-        }}
       >
         <div
-          className={`rounded-full border-[3px] border-[#1A1820] shadow-[0_2px_0_#1A1820] ${
+          className={`rounded-full border-[3px] border-[#1A1820] shadow-[0_2px_0_#1A1820] pointer-events-none ${
             stickActive ? 'bg-[#FFD54F]' : 'bg-[#FFFDF2]/90'
           }`}
           style={{
@@ -273,9 +353,9 @@ export function TouchControls({
         />
       </div>
 
-      {/* Right Action Cluster with safe-area insets & clamped scale */}
+      {/* Right Action Cluster (Pointer Events Auto) */}
       <div
-        className="pointer-events-auto fixed flex items-end gap-2 origin-bottom-right"
+        className="pointer-events-auto fixed flex items-end gap-2 origin-bottom-right z-30"
         style={{
           touchAction: 'none',
           right: `calc(max(6px, env(safe-area-inset-right)) + ${clampedFireX}px)`,
@@ -289,16 +369,11 @@ export function TouchControls({
               type="button"
               tabIndex={-1}
               aria-label="خرید"
-              style={{ touchAction: 'none' }}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onOpenBuy();
-              }}
-              className="comic-btn w-11 h-11 rounded-xl bg-[#FFD54F] flex flex-col items-center justify-center text-[#1A1820]"
+              data-touch-role="buy"
+              className="pointer-events-auto comic-btn w-11 h-11 rounded-xl bg-[#FFD54F] flex flex-col items-center justify-center text-[#1A1820] cursor-pointer"
             >
-              <ShoppingCart className="w-4 h-4" />
-              <span className="text-[9px] font-black leading-none mt-0.5">خرید</span>
+              <ShoppingCart className="w-4 h-4 pointer-events-none" />
+              <span className="text-[9px] font-black leading-none mt-0.5 pointer-events-none">خرید</span>
             </button>
           )}
 
@@ -307,33 +382,13 @@ export function TouchControls({
               type="button"
               tabIndex={-1}
               aria-label={nearBombPlant ? 'کارگذاری بمب' : 'خنثی‌سازی'}
-              style={{ touchAction: 'none' }}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (defusePointerId.current !== null) return;
-                safeCapture(e.currentTarget, e.pointerId);
-                defusePointerId.current = e.pointerId;
-                onDefuse(true);
-              }}
-              onPointerUp={(e) => {
-                if (defusePointerId.current === e.pointerId) {
-                  defusePointerId.current = null;
-                  onDefuse(false);
-                }
-              }}
-              onPointerCancel={(e) => {
-                if (defusePointerId.current === e.pointerId) {
-                  defusePointerId.current = null;
-                  onDefuse(false);
-                }
-              }}
-              className={`comic-btn w-12 h-11 rounded-xl flex flex-col items-center justify-center ${
+              data-touch-role="defuse"
+              className={`pointer-events-auto comic-btn w-12 h-11 rounded-xl flex flex-col items-center justify-center cursor-pointer ${
                 nearBombPlant ? 'bg-[#FF5252] text-white comic-outline-sm' : 'bg-[#FF9F43] text-[#1A1820]'
               }`}
             >
-              <ShieldAlert className="w-4 h-4" />
-              <span className="text-[8px] font-black leading-none mt-0.5">
+              <ShieldAlert className="w-4 h-4 pointer-events-none" />
+              <span className="text-[8px] font-black leading-none mt-0.5 pointer-events-none">
                 {nearBombPlant ? 'کارگذاری' : 'خنثی'}
               </span>
             </button>
@@ -344,16 +399,11 @@ export function TouchControls({
               type="button"
               tabIndex={-1}
               aria-label="تغییر سریع سلاح"
-              style={{ touchAction: 'none' }}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onQuickSwitch();
-              }}
-              className="comic-btn w-10 h-10 rounded-xl bg-[#A29BFE]/90 flex flex-col items-center justify-center text-[#1A1820]"
+              data-touch-role="quickSwitch"
+              className="pointer-events-auto comic-btn w-10 h-10 rounded-xl bg-[#A29BFE]/90 flex flex-col items-center justify-center text-[#1A1820] cursor-pointer"
             >
-              <Repeat className="w-3.5 h-3.5" />
-              <span className="text-[8px] font-black leading-none mt-0.5">سوئیچ</span>
+              <Repeat className="w-3.5 h-3.5 pointer-events-none" />
+              <span className="text-[8px] font-black leading-none mt-0.5 pointer-events-none">سوئیچ</span>
             </button>
           )}
 
@@ -361,34 +411,24 @@ export function TouchControls({
             type="button"
             tabIndex={-1}
             aria-label="بازرسی سلاح"
-            style={{ touchAction: 'none' }}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onInspect();
-            }}
-            className="comic-btn w-10 h-10 rounded-xl bg-[#FFFDF2]/85 flex flex-col items-center justify-center text-[#1A1820]"
+            data-touch-role="inspect"
+            className="pointer-events-auto comic-btn w-10 h-10 rounded-xl bg-[#FFFDF2]/85 flex flex-col items-center justify-center text-[#1A1820] cursor-pointer"
           >
-            <Eye className="w-3.5 h-3.5" />
-            <span className="text-[8px] font-black leading-none mt-0.5">دید</span>
+            <Eye className="w-3.5 h-3.5 pointer-events-none" />
+            <span className="text-[8px] font-black leading-none mt-0.5 pointer-events-none">دید</span>
           </button>
 
           <button
             type="button"
             tabIndex={-1}
             aria-label={activeSlot === 3 ? 'ضربه سنگین چاقو' : 'اسکوپ'}
-            style={{ touchAction: 'none' }}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onScope();
-            }}
-            className={`comic-btn w-11 h-11 rounded-xl flex flex-col items-center justify-center text-[#1A1820] ${
+            data-touch-role="scope"
+            className={`pointer-events-auto comic-btn w-11 h-11 rounded-xl flex flex-col items-center justify-center text-[#1A1820] cursor-pointer ${
               activeSlot === 3 ? 'bg-[#FF9F43]' : scoped ? 'bg-[#FFD54F]' : 'bg-[#FFFDF2]/85'
             }`}
           >
-            {activeSlot === 3 ? <Swords className="w-4 h-4" /> : <ScopeIcon />}
-            <span className="text-[9px] font-black leading-none mt-0.5">
+            {activeSlot === 3 ? <Swords className="w-4 h-4 pointer-events-none" /> : <ScopeIcon />}
+            <span className="text-[9px] font-black leading-none mt-0.5 pointer-events-none">
               {activeSlot === 3 ? 'سنگین' : 'اسکوپ'}
             </span>
           </button>
@@ -397,16 +437,11 @@ export function TouchControls({
             type="button"
             tabIndex={-1}
             aria-label="خشاب‌گذاری"
-            style={{ touchAction: 'none' }}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onReload();
-            }}
-            className="comic-btn w-11 h-11 rounded-xl bg-[#FFD54F]/92 flex flex-col items-center justify-center text-[#1A1820]"
+            data-touch-role="reload"
+            className="pointer-events-auto comic-btn w-11 h-11 rounded-xl bg-[#FFD54F]/92 flex flex-col items-center justify-center text-[#1A1820] cursor-pointer"
           >
-            <RotateCw className="w-4 h-4" />
-            <span className="text-[9px] font-black leading-none mt-0.5">خشاب</span>
+            <RotateCw className="w-4 h-4 pointer-events-none" />
+            <span className="text-[9px] font-black leading-none mt-0.5 pointer-events-none">خشاب</span>
           </button>
         </div>
 
@@ -415,65 +450,35 @@ export function TouchControls({
             type="button"
             tabIndex={-1}
             aria-label="اسلاید"
-            style={{ touchAction: 'none' }}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onSlide();
-            }}
-            className="comic-btn w-11 h-11 rounded-2xl bg-[#4FC3F7]/92 flex flex-col items-center justify-center text-[#1A1820]"
+            data-touch-role="slide"
+            className="pointer-events-auto comic-btn w-11 h-11 rounded-2xl bg-[#4FC3F7]/92 flex flex-col items-center justify-center text-[#1A1820] cursor-pointer"
           >
-            <Wind className="w-4 h-4" />
-            <span className="text-[8px] font-black leading-none mt-0.5">اسلاید</span>
+            <Wind className="w-4 h-4 pointer-events-none" />
+            <span className="text-[8px] font-black leading-none mt-0.5 pointer-events-none">اسلاید</span>
           </button>
 
           <button
             type="button"
             tabIndex={-1}
             aria-label="نشستن"
-            style={{ touchAction: 'none' }}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (crouchPointerId.current !== null) return;
-              safeCapture(e.currentTarget, e.pointerId);
-              crouchPointerId.current = e.pointerId;
-              onCrouch(true);
-            }}
-            onPointerUp={(e) => {
-              if (crouchPointerId.current === e.pointerId) {
-                crouchPointerId.current = null;
-                onCrouch(false);
-              }
-            }}
-            onPointerCancel={(e) => {
-              if (crouchPointerId.current === e.pointerId) {
-                crouchPointerId.current = null;
-                onCrouch(false);
-              }
-            }}
-            className={`comic-btn w-11 h-11 rounded-2xl flex flex-col items-center justify-center text-[#1A1820] ${
+            data-touch-role="crouch"
+            className={`pointer-events-auto comic-btn w-11 h-11 rounded-2xl flex flex-col items-center justify-center text-[#1A1820] cursor-pointer ${
               crouching ? 'bg-[#FFD54F]' : 'bg-[#FFFDF2]/85'
             }`}
           >
-            <ArrowDownToLine className="w-4 h-4" />
-            <span className="text-[8px] font-black leading-none mt-0.5">نشستن</span>
+            <ArrowDownToLine className="w-4 h-4 pointer-events-none" />
+            <span className="text-[8px] font-black leading-none mt-0.5 pointer-events-none">نشستن</span>
           </button>
 
           <button
             type="button"
             tabIndex={-1}
             aria-label="پرش"
-            style={{ touchAction: 'none' }}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onJump();
-            }}
-            className="comic-btn w-12 h-12 rounded-full bg-[#2ED573]/95 flex flex-col items-center justify-center text-white"
+            data-touch-role="jump"
+            className="pointer-events-auto comic-btn w-12 h-12 rounded-full bg-[#2ED573]/95 flex flex-col items-center justify-center text-white cursor-pointer"
           >
-            <ArrowUp className="w-5 h-5" />
-            <span className="text-[8px] font-black leading-none comic-outline-sm">پرش</span>
+            <ArrowUp className="w-5 h-5 pointer-events-none" />
+            <span className="text-[8px] font-black leading-none comic-outline-sm pointer-events-none">پرش</span>
           </button>
         </div>
 
@@ -483,47 +488,43 @@ export function TouchControls({
           tabIndex={-1}
           aria-label="شلیک"
           data-testid="touch-fire"
-          style={{ touchAction: 'none' }}
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (firePointerId.current !== null) return;
-            safeCapture(e.currentTarget, e.pointerId);
-            firePointerId.current = e.pointerId;
-            fireLast.current = { x: e.clientX, y: e.clientY };
-            setFireActive(true);
-            onFire(true);
-          }}
-          onPointerMove={(e) => {
-            if (firePointerId.current !== e.pointerId) return;
-            const dx = e.clientX - fireLast.current.x;
-            const dy = e.clientY - fireLast.current.y;
-            fireLast.current = { x: e.clientX, y: e.clientY };
-            if (dx !== 0 || dy !== 0) {
-              onLookDelta(dx, dy);
-            }
-          }}
-          onPointerUp={(e) => {
-            if (firePointerId.current === e.pointerId) stopFire();
-          }}
-          onPointerCancel={(e) => {
-            if (firePointerId.current === e.pointerId) stopFire();
-          }}
-          className={`comic-btn w-[74px] h-[74px] rounded-full flex flex-col items-center justify-center text-white ${
+          data-touch-role="fire"
+          className={`pointer-events-auto comic-btn w-[74px] h-[74px] rounded-full flex flex-col items-center justify-center text-white cursor-pointer ${
             fireActive ? 'bg-[#D63031] scale-95' : 'bg-[#FF5252]/95'
           }`}
         >
-          <Crosshair className="w-7 h-7" />
-          <span className="text-[10px] font-black leading-none mt-0.5 comic-outline-sm">شلیک</span>
+          <Crosshair className="w-7 h-7 pointer-events-none" />
+          <span className="text-[10px] font-black leading-none mt-0.5 comic-outline-sm pointer-events-none">شلیک</span>
         </button>
       </div>
+
+      {/* Temporary Touch Debug Overlay */}
+      {showTouchDebug && debugPoints.length > 0 && (
+        <div className="absolute inset-0 pointer-events-none z-50">
+          {debugPoints.map((pt) => (
+            <div
+              key={pt.id}
+              className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center pointer-events-none"
+              style={{ left: pt.lastX, top: pt.lastY }}
+            >
+              <div className="w-10 h-10 rounded-full border-2 border-[#FFD54F] bg-[#9B59B6]/60 flex items-center justify-center text-[10px] font-black text-white animate-ping" />
+              <div className="absolute w-6 h-6 rounded-full bg-[#FF3838] flex items-center justify-center text-[10px] font-black text-white shadow">
+                {pt.id}
+              </div>
+              <div className="mt-1 px-1.5 py-0.5 rounded bg-[#1A1820]/85 text-[9px] font-black text-[#FFD54F] whitespace-nowrap">
+                {pt.role} ({Math.round(pt.lastX)}, {Math.round(pt.lastY)})
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 function ScopeIcon() {
   return (
-    <svg viewBox="0 0 24 24" className="w-4 h-4" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="w-4 h-4 pointer-events-none" aria-hidden="true">
       <circle cx="12" cy="12" r="7" fill="none" stroke="#1A1820" strokeWidth="2.2" />
       <path d="M12 2v5M12 17v5M2 12h5M17 12h5" stroke="#1A1820" strokeWidth="2.2" />
       <circle cx="12" cy="12" r="1.8" fill="#FF3838" />

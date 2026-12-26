@@ -1074,7 +1074,6 @@ export class FpsEngine {
     const roleSwap = !initial && isRoleSwapRound(this.roundNumber) && prevBomberTeam !== this.bomberTeam;
 
     if (roleSwap) {
-      this.money = FPS_CONSTANTS.START_MONEY;
       this.blueLossStreak = 0;
       this.redLossStreak = 0;
       this.primaryId = null;
@@ -1088,7 +1087,6 @@ export class FpsEngine {
       this.ensureStock(this.pistolId);
 
       this.bots.forEach((b) => {
-        b.money = FPS_CONSTANTS.START_MONEY;
         b.armor = 0;
         b.hasHelmet = false;
         b.hasDefuseKit = false;
@@ -1115,8 +1113,8 @@ export class FpsEngine {
     if (roleSwap) {
       const playerIsBomber = this.bomberTeam === 'blue';
       this.roundBannerText = playerIsBomber
-        ? 'تعویض نقش! شما بمب‌گذار شدید · پول ریست شد'
-        : 'تعویض نقش! شما خنثی‌ساز شدید · پول ریست شد';
+        ? 'تعویض نقش! شما بمب‌گذار شدید'
+        : 'تعویض نقش! شما خنثی‌ساز شدید';
       this.roundBannerWin = null;
     } else if (!initial && isSuddenDeathRound(this.blueRounds, this.redRounds, this.roundNumber)) {
       this.roundBannerText = 'راند سرنوشت‌ساز ۵-۵! برنده قهرمان می‌شود';

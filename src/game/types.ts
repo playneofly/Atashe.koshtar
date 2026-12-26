@@ -22,6 +22,7 @@ export interface GameSettings {
   aimAssist: boolean;
   quality: QualityLevel;
   showTouchControls: 'auto' | 'on' | 'off';
+  showTouchDebug: boolean;
   muted: boolean;
   mapId: MapId;
   difficulty: BotDifficulty;

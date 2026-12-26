@@ -568,6 +568,7 @@ export default function App() {
             nearBombPlant={Boolean(hud.nearBombPlantSite && hud.playerHasBomb && hud.alive)}
             activeSlot={hud.activeSlot}
             touchLayout={settings.touchLayout}
+            showTouchDebug={settings.showTouchDebug}
             onMove={(x, y) => engineRef.current?.setTouchMove(x, y)}
             onLookDelta={(dx, dy) => engineRef.current?.applyTouchLookDelta(dx, dy)}
             onFire={(held) => engineRef.current?.setTouchFire(held)}
