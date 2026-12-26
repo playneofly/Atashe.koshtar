@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Check, Play, ShoppingCart, X } from 'lucide-react';
+import { AlertCircle, Check, Play, ShoppingCart, Sparkles, X } from 'lucide-react';
 import { ArsenalItem, CATEGORY_META, getByCategory, WeaponCategory } from '../game/arsenal';
+import { CosmeticSaveState, getEquippedSkinForTarget, TIER_META } from '../game/cosmetics';
 import { formatMoneyFa, toFaDigits } from '../game/rules';
 import { BuyFeedback, FPS_CONSTANTS, HudSnapshot } from '../game/types';
 import { WeaponSilhouette } from './Icons';
@@ -8,6 +9,7 @@ import { WeaponPreview3D } from './WeaponPreview3D';
 
 interface BuyMenuProps {
   hud: HudSnapshot;
+  cosmetics?: CosmeticSaveState;
   onBuy: (itemId: string) => BuyFeedback;
   onSkipBuy: () => void;
   onClose: () => void;
@@ -48,7 +50,7 @@ function useIsPortraitSheetMode(): boolean {
   return isSheet;
 }
 
-export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
+export function BuyMenu({ hud, cosmetics, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
   const [category, setCategory] = useState<WeaponCategory>('rifle');
   // Start with null so the FIRST tap on ANY card always selects (never buys immediately)
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -317,6 +319,7 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
 
       <WeaponPreview3D
         item={item}
+        skin={cosmetics ? getEquippedSkinForTarget(item.id, cosmetics) : null}
         className={`w-full shrink-0 ${compactSheet ? 'h-24' : 'h-[78px] lg:h-36'}`}
       />
 
@@ -582,8 +585,24 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
                       </span>
                     </div>
 
-                    <div className="text-[11px] sm:text-xs font-black text-[#1A1820] leading-tight whitespace-normal break-words">
-                      {item.shortFa}
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="text-[11px] sm:text-xs font-black text-[#1A1820] leading-tight whitespace-normal break-words">
+                        {item.shortFa}
+                      </div>
+                      {cosmetics && (() => {
+                        const eqSkin = getEquippedSkinForTarget(item.id, cosmetics);
+                        if (!eqSkin) return null;
+                        return (
+                          <span
+                            className="shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[8.5px] font-black text-white"
+                            style={{ backgroundColor: TIER_META[eqSkin.tier].badgeBg }}
+                            title={eqSkin.nameFa}
+                          >
+                            <Sparkles className="w-2.5 h-2.5" />
+                            <span>{eqSkin.nameFa.split(' ')[0]}</span>
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="text-[9px] font-extrabold text-[#2D3436] leading-none truncate" dir="ltr">
                       {item.codeName}

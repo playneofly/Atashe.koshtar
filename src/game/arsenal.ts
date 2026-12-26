@@ -8,6 +8,7 @@ export type WeaponSubType =
   | 'rifle'
   | 'sniper'
   | 'taser'
+  | 'knife'
   | 'grenade'
   | 'gear';
 
@@ -54,7 +55,7 @@ export interface ArsenalItem {
   shortFa: string;
   category: WeaponCategory;
   subType: WeaponSubType;
-  slot: 1 | 2 | 3 | 4 | 0; // 1 primary, 2 pistol, 3 taser, 4 grenade, 0 passive gear
+  slot: 1 | 2 | 3 | 4 | 5 | 0; // 1 primary, 2 pistol, 3 knife, 4 grenade, 5 taser, 0 passive gear
   price: number;
   killReward: number;
   bodyDamage: number;
@@ -1442,7 +1443,7 @@ export const ARSENAL: ArsenalItem[] = [
     shortFa: 'زئوس',
     category: 'equipment',
     subType: 'taser',
-    slot: 3,
+    slot: 5,
     price: 200,
     killReward: 100,
     bodyDamage: 500,

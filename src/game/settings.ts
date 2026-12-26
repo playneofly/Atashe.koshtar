@@ -100,6 +100,7 @@ export function getEmptyProfile(): ProfileStats {
     shotsFired: 0,
     shotsHit: 0,
     moneyEarned: 0,
+    coins: 0,
     killsByWeapon: {},
   };
 }
@@ -120,6 +121,7 @@ export function loadProfile(): ProfileStats {
       shotsFired: Number(p.shotsFired) || 0,
       shotsHit: Number(p.shotsHit) || 0,
       moneyEarned: Number(p.moneyEarned) || 0,
+      coins: Math.max(0, Math.floor(Number(p.coins) || 0)),
       killsByWeapon: p.killsByWeapon && typeof p.killsByWeapon === 'object' ? { ...p.killsByWeapon } : {},
     };
   } catch {

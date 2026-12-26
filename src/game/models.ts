@@ -1,16 +1,18 @@
 import * as THREE from 'three';
 import { BotAnimInput, computeBotAnimPose } from './characterAnim';
+import { CharacterSkinDef } from './cosmetics';
 import { FpsTextures } from './textures';
 
 export const INK_COLOR = 0x1a1820;
 
-export type BotWeaponVisualKind = 'pistol' | 'smg' | 'rifle' | 'sniper' | 'shotgun' | 'mg';
+export type BotWeaponVisualKind = 'pistol' | 'smg' | 'rifle' | 'sniper' | 'shotgun' | 'mg' | 'knife';
 
 export interface BotRigOptions {
   bodyColor: number;
   trimColor: number;
   team: 'blue' | 'red';
   variant: number; // 0..3 distinct outfits/helmets/caps/masks/packs
+  charSkin?: CharacterSkinDef | null;
 }
 
 export interface BotRig {
@@ -38,8 +40,11 @@ export interface BotRig {
   hpBarFill: THREE.Mesh;
   shadow: THREE.Mesh;
   shieldDome: THREE.Mesh;
+  carrierBombGroup: THREE.Group;
   setLod: (lowDetail: boolean) => void;
   setWeaponKind: (kind: BotWeaponVisualKind) => void;
+  setCarryingBomb: (carrying: boolean) => void;
+  updateCarrierBombBlink: (timeSec: number) => void;
   applyAnim: (input: BotAnimInput) => void;
 }
 
@@ -224,7 +229,16 @@ export class FpsModelFactory {
     pGrip.position.set(0, -0.025, -0.02);
     pGrip.rotation.x = -0.25;
 
-    return { rifle, sniper, smg, shotgun, mg, pistol };
+    // Knife
+    const knife = mk();
+    const kHandle = this.addOutlined(knife, new THREE.BoxGeometry(0.032, 0.04, 0.12), accentMat, 0.006, false);
+    kHandle.position.set(0, 0.01, -0.02);
+    const kGuard = this.addOutlined(knife, new THREE.BoxGeometry(0.056, 0.052, 0.02), gunMat, 0.005, false);
+    kGuard.position.set(0, 0.015, -0.085);
+    const kBlade = this.addOutlined(knife, new THREE.BoxGeometry(0.014, 0.042, 0.2), this.toon(0xcfd8dc), 0.006, false);
+    kBlade.position.set(0, 0.02, -0.19);
+
+    return { rifle, sniper, smg, shotgun, mg, pistol, knife };
   }
 
   /**
@@ -251,15 +265,20 @@ export class FpsModelFactory {
     const flashMeshes: THREE.Mesh[] = [];
     const highDetailNodes: THREE.Object3D[] = [];
 
-    // Distinct cohesive two-team outfits + skin tone variation
-    const uniformColor = isBlue
-      ? [0x244c78, 0x1d5b6e, 0x2a4d80][variant % 3]
-      : [0x6e2a24, 0x4a2f2b, 0x7d3420, 0x562833][variant % 4];
-    const vestColor = isBlue
-      ? [0x1c2836, 0x2b3e50, 0x243447][variant % 3]
-      : [0x3d332a, 0x2e2a2a, 0x4d3625, 0x362b2d][variant % 4];
-    const pantsColor = isBlue ? 0x1e334d : 0x3b2c26;
-    const accentColor = opts.trimColor;
+    // Distinct cohesive two-team outfits + skin tone variation (or custom CharacterSkinDef!)
+    const cs = opts.charSkin ?? null;
+    const uniformColor = cs
+      ? cs.bodyColor
+      : isBlue
+        ? [0x244c78, 0x1d5b6e, 0x2a4d80][variant % 3]
+        : [0x6e2a24, 0x4a2f2b, 0x7d3420, 0x562833][variant % 4];
+    const vestColor = cs
+      ? cs.vestColor
+      : isBlue
+        ? [0x1c2836, 0x2b3e50, 0x243447][variant % 3]
+        : [0x3d332a, 0x2e2a2a, 0x4d3625, 0x362b2d][variant % 4];
+    const pantsColor = cs ? cs.vestColor : isBlue ? 0x1e334d : 0x3b2c26;
+    const accentColor = cs ? cs.trimColor : opts.trimColor;
     const skinColor = SKIN_TONES[variant % SKIN_TONES.length];
 
     const suitMat = this.toon(uniformColor).clone();
@@ -267,15 +286,16 @@ export class FpsModelFactory {
     const vestMat = this.toon(vestColor).clone();
     const accentMat = this.toon(accentColor).clone();
     const gearDarkMat = this.toon(0x22262c).clone();
-    const gloveMat = this.toon(0x25282e).clone();
+    const gloveMat = this.toon(cs ? cs.gloveColor : 0x25282e).clone();
     const bootMat = this.toon(isBlue ? 0x1d2228 : 0x38281d).clone();
     const skinMat = this.toon(skinColor).clone();
-    const visorMat = this.toon(isBlue ? 0x4ef2ff : 0xff9f43, undefined, isBlue ? 0x00bcd4 : 0xff6b35, 0.35).clone();
+    const visorColor = cs ? cs.visorColor : isBlue ? 0x4ef2ff : 0xff9f43;
+    const visorMat = this.toon(visorColor, undefined, visorColor, 0.35).clone();
     const whiteMat = this.toon(0xf8f9fa).clone();
     const eyeMat = this.toon(0x16191f).clone();
     const gunMat = this.toon(0x2b303a).clone();
     const woodMat = this.toon(0x7c4824).clone();
-    const maskMat = this.toon(isBlue ? 0x22303c : 0x3f2424).clone();
+    const maskMat = this.toon(cs ? cs.sleeveColor : isBlue ? 0x22303c : 0x3f2424).clone();
 
     // ==================== HIPS / PELVIS (y = 0.90) ====================
     const hipsPivot = new THREE.Group();
@@ -359,6 +379,37 @@ export class FpsModelFactory {
     packGroup.add(packTrim);
     spinePivot.add(packGroup);
     highDetailNodes.push(packGroup);
+
+    // Carrier C4 Bomb Pack mounted high on right shoulder/back with a blinking red LED
+    const carrierBombGroup = new THREE.Group();
+    carrierBombGroup.position.set(0.14, 0.42, 0.22);
+    carrierBombGroup.rotation.set(0.12, -0.2, -0.24);
+    const c4Case = this.addOutlined(
+      carrierBombGroup,
+      new THREE.BoxGeometry(0.22, 0.16, 0.1),
+      this.toon(0x3a4738),
+      0.012,
+      false,
+    );
+    c4Case.position.set(0, 0, 0);
+    const c4Pad = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.025), gearDarkMat);
+    c4Pad.position.set(0, 0, 0.052);
+    carrierBombGroup.add(c4Pad);
+    const c4Strap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.12), this.toon(0xd68910));
+    c4Strap.position.set(0, -0.02, 0);
+    carrierBombGroup.add(c4Strap);
+    const c4LedMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b });
+    const c4Led = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), c4LedMat);
+    c4Led.position.set(0.06, 0.085, 0.02);
+    carrierBombGroup.add(c4Led);
+    const c4LedGlow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.075, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff3838, transparent: true, opacity: 0.45 }),
+    );
+    c4LedGlow.position.copy(c4Led.position);
+    carrierBombGroup.add(c4LedGlow);
+    carrierBombGroup.visible = false;
+    spinePivot.add(carrierBombGroup);
 
     // Rounded shoulders
     [-0.25, 0.25].forEach((sx) => {
@@ -627,7 +678,18 @@ export class FpsModelFactory {
       weaponMeshes[activeWeapon].visible = false;
       activeWeapon = kind;
       weaponMeshes[kind].visible = true;
-      gunFlash.position.z = kind === 'sniper' ? -0.94 : kind === 'pistol' ? -0.34 : -0.74;
+      gunFlash.position.z = kind === 'sniper' ? -0.94 : kind === 'pistol' ? -0.34 : kind === 'knife' ? -0.3 : -0.74;
+    };
+
+    const setCarryingBomb = (carrying: boolean) => {
+      carrierBombGroup.visible = carrying;
+    };
+
+    const updateCarrierBombBlink = (timeSec: number) => {
+      if (!carrierBombGroup.visible) return;
+      const on = Math.sin(timeSec * 8.5) > 0;
+      c4LedMat.color.setHex(on ? 0xff2b2b : 0x551111);
+      c4LedGlow.visible = on;
     };
 
     const applyAnim = (input: BotAnimInput) => {
@@ -680,8 +742,11 @@ export class FpsModelFactory {
       hpBarFill,
       shadow,
       shieldDome,
+      carrierBombGroup,
       setLod,
       setWeaponKind,
+      setCarryingBomb,
+      updateCarrierBombBlink,
       applyAnim,
     };
   }

@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Check, Map, Maximize2, Minimize2, RotateCcw, Star, X } from 'lucide-react';
+import { Award, Check, Coins, Map, Maximize2, Minimize2, RotateCcw, Star, X } from 'lucide-react';
 import { ArsenalItem, CATEGORY_META, getByCategory, getItem, WeaponCategory } from '../game/arsenal';
 import { MAP_LIST } from '../game/map';
-import { formatMoneyFa, toFaDigits } from '../game/rules';
+import { formatCoinsFa, formatMoneyFa, toFaDigits } from '../game/rules';
 import {
   BotDifficulty,
   DIFFICULTY_META,
@@ -573,9 +573,18 @@ export function ProfileModal({ profile, favoriteLoadoutId, onReset, onClose }: P
             <WeaponSilhouette subType={topWeapon.subType} className="w-12 h-6" />
           </div>
 
-          <div className="comic-box bg-[#E8F5E9] rounded-2xl px-3 py-2 flex items-center justify-between text-sm font-black">
-            <span>مجموع درآمد</span>
-            <span className="text-[#1E8449] tabular-nums">{formatMoneyFa(profile.moneyEarned)}</span>
+          <div className="grid grid-cols-2 gap-2 text-sm font-black">
+            <div className="comic-box bg-[#E8F5E9] rounded-2xl px-3 py-2 flex items-center justify-between">
+              <span className="text-xs">درآمد کل</span>
+              <span className="text-[#1E8449] tabular-nums">{formatMoneyFa(profile.moneyEarned)}</span>
+            </div>
+            <div className="comic-box bg-[#FFF8E1] rounded-2xl px-3 py-2 flex items-center justify-between">
+              <span className="text-xs flex items-center gap-1">
+                <Coins className="w-3.5 h-3.5 text-[#F39C12]" />
+                سکه
+              </span>
+              <span className="text-[#B7791F] tabular-nums">{formatCoinsFa(profile.coins)}</span>
+            </div>
           </div>
 
           <div className="flex gap-2 mt-1">
@@ -794,6 +803,27 @@ export function MatchEndModal({ hud, onRestart, onTitle }: MatchEndModalProps) {
         <div className="text-lg font-black text-[#1A1820] tabular-nums mb-2">
           {toFaDigits(hud.blueRounds)} — {toFaDigits(hud.redRounds)}
         </div>
+
+        {/* Coin Reward Banner */}
+        <div
+          className={`comic-box rounded-2xl px-4 py-2.5 my-2 flex items-center justify-between text-sm font-black ${
+            hud.matchRewardCoins > 0 ? 'bg-[#FFD54F] text-[#1A1820]' : 'bg-[#ECEFF1] text-[#57606F]'
+          }`}
+          data-testid="match-coin-reward"
+        >
+          <span className="flex items-center gap-1.5">
+            <Coins className="w-5 h-5 text-[#D35400]" />
+            <span>
+              {hud.matchRewardCoins > 0
+                ? `+${formatCoinsFa(hud.matchRewardCoins)} پاداش پیروزی!`
+                : 'پاداش پیروزی فقط به تیم برنده می‌رسد'}
+            </span>
+          </span>
+          <span className="text-xs bg-white/85 px-2 py-0.5 rounded-lg border border-[#1A1820] tabular-nums">
+            کل: {formatCoinsFa(hud.coinsBalance)}
+          </span>
+        </div>
+
         <div className="grid grid-cols-4 gap-2 my-3">
           <div className="comic-box bg-[#FFD54F] rounded-xl p-2">
             <div className="text-[10px] font-black">کشتار</div>

@@ -1,4 +1,5 @@
 import { ArsenalItem, GrenadeKind } from './arsenal';
+import { SkinTier } from './cosmetics';
 
 export interface WeaponSoundProfile {
   clickHz: number;
@@ -389,6 +390,84 @@ export class FpsAudio {
     const t = ctx.currentTime;
     const seq = won ? [523, 659, 784, 1046] : [330, 294, 247, 196];
     seq.forEach((f, i) => this.toneOut(ctx, ctx.destination, t + i * 0.12, 'triangle', f, f * 1.01, 0.28, 0.18));
+  }
+
+  public playBombBeep(urgency01: number, vol = 0.22, pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    const freq = 1760 + urgency01 * 760;
+    this.toneOut(ctx, out, t, 'square', freq, freq * 0.98, 0.075, vol * 0.45);
+    this.toneOut(ctx, out, t, 'sine', freq * 1.5, freq * 1.48, 0.075, vol * 0.55);
+  }
+
+  public playBombPlanted(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [660, 880, 1320].forEach((f, i) => {
+      this.toneOut(ctx, ctx.destination, t + i * 0.08, 'triangle', f, f * 1.02, 0.14, 0.2);
+    });
+  }
+
+  public playBombExplosion(pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    this.toneOut(ctx, out, t, 'sawtooth', 120, 24, 1.45, 0.45);
+    this.toneOut(ctx, out, t, 'sine', 85, 22, 1.65, 0.5);
+    this.noiseOut(ctx, out, t, 1.55, 1100, 0.7, 0.52);
+    this.noiseOut(ctx, out, t + 0.08, 1.15, 420, 0.9, 0.36);
+  }
+
+  public playKnifeSlash(heavy = false): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.noiseOut(ctx, ctx.destination, t, heavy ? 0.16 : 0.1, heavy ? 1750 : 2500, 1.1, heavy ? 0.24 : 0.18);
+    this.toneOut(ctx, ctx.destination, t, 'triangle', heavy ? 420 : 620, heavy ? 140 : 240, heavy ? 0.14 : 0.08, 0.14);
+  }
+
+  public playKnifeHit(flesh: boolean): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    if (flesh) {
+      this.toneOut(ctx, ctx.destination, t, 'sawtooth', 190, 58, 0.12, 0.24);
+      this.noiseOut(ctx, ctx.destination, t, 0.09, 980, 0.8, 0.2);
+    } else {
+      // Metallic spark clang on wall/crate
+      this.toneOut(ctx, ctx.destination, t, 'sine', 2400, 1950, 0.18, 0.16);
+      this.toneOut(ctx, ctx.destination, t + 0.01, 'triangle', 3250, 2800, 0.12, 0.11);
+      this.noiseOut(ctx, ctx.destination, t, 0.045, 3600, 1.8, 0.12);
+    }
+  }
+
+  public playDrawTick(step = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const hz = 520 + (step % 10) * 48;
+    this.toneOut(ctx, ctx.destination, t, 'sine', hz, hz * 1.12, 0.055, 0.12);
+  }
+
+  public playDrawWin(tier: SkinTier): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const notes =
+      tier === 'mythic'
+        ? [523, 659, 784, 1046, 1318, 1568]
+        : tier === 'legendary'
+          ? [523, 659, 784, 1046, 1318]
+          : tier === 'epic'
+            ? [440, 554, 659, 880]
+            : [440, 554, 659];
+    notes.forEach((hz, i) => {
+      this.toneOut(ctx, ctx.destination, t + i * 0.08, 'triangle', hz, hz * 1.015, 0.26, 0.18);
+    });
   }
 
   private toneOut(

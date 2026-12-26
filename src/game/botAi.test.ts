@@ -111,6 +111,10 @@ test('bot economy buy planner matches team, personality, armor, and utility', ()
   const easySniper = planBotBuy('red', 6800, 4, 'sniper', 'easy', 'glock18', 0, false);
   assert.equal(easySniper.weaponId, 'ssg08', 'easy sniper buys scout instead of AWP');
 
-  const redRusher = planBotBuy('red', 4200, 3, 'rusher', 'medium', 'glock18', 0, false);
+  const redRusher = planBotBuy('red', 4200, 3, 'rusher', 'medium', 'glock18', 0, false, false);
   assert.equal(redRusher.weaponId, 'ak47', 'funded red rusher buys AK-47');
+  assert.equal(redRusher.buyDefuseKit, false, 'bomber role does not buy defuse kit');
+
+  const redDefuser = planBotBuy('red', 5200, 3, 'support', 'hard', 'glock18', 0, false, true);
+  assert.equal(redDefuser.buyDefuseKit, true, 'swapped red defuser buys defuse kit');
 });

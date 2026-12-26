@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ArsenalItem } from './arsenal';
+import { CharacterSkinDef, CosmeticSkinDef, KnifeDef } from './cosmetics';
 import { FpsTextures } from './textures';
 import {
   extrudeSideProfile,
@@ -37,9 +38,92 @@ export interface WeaponRig {
   triggerRestRotX: number;
   cylinderMesh: THREE.Object3D | null;
   dualAltLeft: DualAltRig | null;
+  saturnRingsGroup: THREE.Group | null;
+  galaxyCoreGroup: THREE.Group | null;
+  auraDotsGroup: THREE.Group | null;
+  animatedNebulaTex: THREE.Texture | null;
   adsLocalPos: THREE.Vector3;
   hipLocalPos: THREE.Vector3;
   sightHeightY: number;
+}
+
+/** Creates a very subtle orbiting purple dotted particle aura for Legendary Karambit & USP-S Starlight */
+function createSubtlePurpleDotAura(
+  center: [number, number, number],
+  rx: number,
+  ry: number,
+  rz: number,
+  dotCount = 12,
+): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(center[0], center[1], center[2]);
+  const dotGeo = new THREE.SphereGeometry(0.0036, 6, 6);
+  const lightDotMat = new THREE.MeshBasicMaterial({
+    color: 0xd8b4fe,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const deepDotMat = new THREE.MeshBasicMaterial({
+    color: 0xa855f7,
+    transparent: true,
+    opacity: 0.64,
+    depthWrite: false,
+  });
+
+  for (let i = 0; i < dotCount; i++) {
+    const mat = i % 2 === 0 ? lightDotMat : deepDotMat;
+    const dot = new THREE.Mesh(dotGeo, mat);
+    const phase = (i / dotCount) * Math.PI * 2;
+    const tilt = ((i % 3) - 1) * 0.42;
+    const speed = 0.52 + (i % 4) * 0.14;
+    const radiusScale = 0.84 + (i % 3) * 0.16;
+    dot.userData.orbit = {
+      rx: rx * radiusScale,
+      ry: ry * radiusScale,
+      rz: rz * radiusScale,
+      tilt,
+      speed,
+      phase,
+      bobAmp: 0.006 + (i % 3) * 0.003,
+    };
+    const px = Math.cos(phase) * rx * radiusScale;
+    const pz = Math.sin(phase) * rz * radiusScale;
+    dot.position.set(px, Math.sin(phase * 1.5 + tilt) * ry * radiusScale, pz);
+    group.add(dot);
+  }
+  return group;
+}
+
+/** Shared frame animation helper for preview & first-person viewmodels (zero GC allocations) */
+export function updateWeaponRigEffects(rig: WeaponRig, time: number, dt: number): void {
+  if (rig.saturnRingsGroup) {
+    rig.saturnRingsGroup.rotation.y += dt * 1.35;
+    rig.saturnRingsGroup.rotation.z = -0.22 + Math.sin(time * 1.65) * 0.05;
+  }
+  if (rig.galaxyCoreGroup) {
+    rig.galaxyCoreGroup.rotation.z += dt * 1.85;
+    rig.galaxyCoreGroup.rotation.x = Math.sin(time * 1.1) * 0.25;
+  }
+  if (rig.animatedNebulaTex) {
+    rig.animatedNebulaTex.offset.x = (rig.animatedNebulaTex.offset.x + dt * 0.048) % 1;
+    rig.animatedNebulaTex.offset.y = (rig.animatedNebulaTex.offset.y + dt * 0.026) % 1;
+  }
+  if (rig.auraDotsGroup) {
+    const children = rig.auraDotsGroup.children;
+    for (let i = 0; i < children.length; i++) {
+      const dot = children[i];
+      const o = dot.userData.orbit as
+        | { rx: number; ry: number; rz: number; tilt: number; speed: number; phase: number; bobAmp: number }
+        | undefined;
+      if (!o) continue;
+      const a = o.phase + time * o.speed;
+      const cx = Math.cos(a) * o.rx;
+      const cz = Math.sin(a) * o.rz;
+      const cy = Math.sin(a + o.tilt) * o.ry + Math.sin(time * 1.8 + o.phase) * o.bobAmp;
+      dot.position.set(cx, cy, cz);
+    }
+  }
 }
 
 function addPart(
@@ -282,10 +366,25 @@ export function buildKnifeModel(
   return g;
 }
 
+function resolveSkinPatternMap(
+  skin: CosmeticSkinDef | null | undefined,
+  textures: FpsTextures | null,
+): THREE.Texture | null {
+  if (!skin || !textures) return textures?.gunMetalTex ?? null;
+  if (skin.pattern === 'saturn') return textures.skinTextures.saturn;
+  if (skin.pattern === 'galaxy' || skin.pattern === 'starlight') return textures.skinTextures.galaxy;
+  if (skin.pattern === 'nebula' || skin.pattern === 'crimson') return textures.skinTextures.nebula;
+  if (skin.pattern === 'emerald') return textures.skinTextures.emerald;
+  if (skin.pattern === 'gold') return textures.skinTextures.gold;
+  return textures.gunMetalTex;
+}
+
 export function buildWeaponRig(
   item: ArsenalItem,
   textures: FpsTextures | null,
   includeHands: boolean,
+  skin?: CosmeticSkinDef | null,
+  charSkin?: CharacterSkinDef | null,
 ): WeaponRig {
   const root = new THREE.Group();
   const weaponPivot = new THREE.Group();
@@ -295,33 +394,65 @@ export function buildWeaponRig(
 
   const animatedSet = new Set<THREE.Object3D>();
   const ms = item.model;
+  const isSaturnAwp = item.id === 'awp' && skin?.id === 'awp_saturn';
+  const skinPatternMap = isSaturnAwp
+    ? textures?.saturnConstellationTex ?? resolveSkinPatternMap(skin, textures)
+    : resolveSkinPatternMap(skin, textures);
+  let animatedNebulaTex: THREE.Texture | null = null;
 
-  // Phase 2 PBR Materials (with linear roughness variation & bump stippling!)
-  const metalMat = new THREE.MeshStandardMaterial({
-    color: ms.metalColor,
-    metalness: ms.metalness,
-    roughness: ms.roughness,
-    map: textures?.gunMetalTex ?? null,
-    roughnessMap: textures?.metalRoughTex ?? null,
-  });
-  const secMat = new THREE.MeshStandardMaterial({
-    color: ms.secondaryColor,
-    metalness: ms.woodColor ? 0.08 : Math.min(0.6, ms.metalness * 0.55),
-    roughness: ms.woodColor ? 0.62 : Math.max(0.36, ms.roughness + 0.16),
-    map: ms.woodColor ? textures?.woodGrainTex ?? null : textures?.polymerTex ?? null,
-    bumpMap: ms.woodColor ? null : textures?.polymerBumpTex ?? null,
-    bumpScale: ms.woodColor ? 0 : 0.004,
-  });
+  // Phase 2-4 PBR Materials (supporting procedural skin textures + MeshPhysicalMaterial clearcoat for Mythic/Legendary)
+  const usePhysical = Boolean(skin && (skin.tier === 'mythic' || skin.tier === 'legendary'));
+  const metalMat = usePhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: isSaturnAwp ? 0xffffff : skin ? skin.primaryColor : ms.metalColor,
+        metalness: skin ? skin.metalness : ms.metalness,
+        roughness: isSaturnAwp ? 0.16 : skin ? skin.roughness : ms.roughness,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.1,
+        reflectivity: 1.0,
+        map: skinPatternMap,
+        roughnessMap: textures?.metalRoughTex ?? null,
+        emissive: isSaturnAwp ? 0x3b0764 : skin?.emissiveColor ?? 0x000000,
+        emissiveIntensity: isSaturnAwp ? 0.22 : skin?.emissiveIntensity ? skin.emissiveIntensity * 0.35 : 0,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: skin ? skin.primaryColor : ms.metalColor,
+        metalness: skin ? skin.metalness : ms.metalness,
+        roughness: skin ? skin.roughness : ms.roughness,
+        map: skinPatternMap,
+        roughnessMap: textures?.metalRoughTex ?? null,
+        emissive: skin?.emissiveColor ?? 0x000000,
+        emissiveIntensity: skin?.emissiveIntensity ? skin.emissiveIntensity * 0.35 : 0,
+      });
+  const secMat = usePhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: isSaturnAwp ? 0xffffff : skin ? skin.secondaryColor : ms.secondaryColor,
+        metalness: 0.72,
+        roughness: 0.24,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.14,
+        map: isSaturnAwp ? textures?.saturnConstellationTex ?? skinPatternMap : skinPatternMap,
+        emissive: isSaturnAwp ? 0x240b36 : 0x000000,
+        emissiveIntensity: isSaturnAwp ? 0.18 : 0,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: skin ? skin.secondaryColor : ms.secondaryColor,
+        metalness: ms.woodColor && !skin ? 0.08 : Math.min(0.68, (skin ? skin.metalness : ms.metalness) * 0.65),
+        roughness: ms.woodColor && !skin ? 0.62 : Math.max(0.28, (skin ? skin.roughness : ms.roughness) + 0.14),
+        map: ms.woodColor && !skin ? textures?.woodGrainTex ?? null : skin ? skinPatternMap : textures?.polymerTex ?? null,
+        bumpMap: ms.woodColor || skin ? null : textures?.polymerBumpTex ?? null,
+        bumpScale: ms.woodColor || skin ? 0 : 0.004,
+      });
   const woodMat = new THREE.MeshStandardMaterial({
-    color: ms.woodColor ?? 0x8b4d25,
-    metalness: 0.04,
-    roughness: 0.58,
-    map: textures?.woodGrainTex ?? null,
+    color: skin ? skin.secondaryColor : ms.woodColor ?? 0x8b4d25,
+    metalness: skin ? 0.45 : 0.04,
+    roughness: skin ? 0.38 : 0.58,
+    map: skin ? skinPatternMap : textures?.woodGrainTex ?? null,
   });
   const polymerMat = new THREE.MeshStandardMaterial({
-    color: 0x1e2328,
-    metalness: 0.08,
-    roughness: 0.78,
+    color: skin ? skin.secondaryColor : 0x1e2328,
+    metalness: skin ? 0.35 : 0.08,
+    roughness: skin ? 0.45 : 0.78,
     map: textures?.polymerTex ?? null,
     bumpMap: textures?.polymerBumpTex ?? null,
     bumpScale: 0.005,
@@ -333,9 +464,11 @@ export function buildWeaponRig(
     roughnessMap: textures?.metalRoughTex ?? null,
   });
   const accentMat = new THREE.MeshStandardMaterial({
-    color: ms.accentColor,
-    metalness: 0.68,
-    roughness: 0.28,
+    color: skin ? skin.accentColor : ms.accentColor,
+    metalness: 0.78,
+    roughness: 0.22,
+    emissive: skin?.emissiveColor ?? 0x000000,
+    emissiveIntensity: skin?.emissiveIntensity ?? 0,
   });
   const brassMat = new THREE.MeshStandardMaterial({
     color: 0xdcb44a,
@@ -344,7 +477,7 @@ export function buildWeaponRig(
     map: textures?.brassTex ?? null,
   });
   const chromeMat = new THREE.MeshStandardMaterial({
-    color: 0xdce2e8,
+    color: skin && skin.tier === 'legendary' ? 0xffe082 : 0xdce2e8,
     metalness: 0.95,
     roughness: 0.14,
     roughnessMap: textures?.metalRoughTex ?? null,
@@ -357,8 +490,12 @@ export function buildWeaponRig(
     opacity: 0.48,
     depthWrite: false,
   });
-  const glassMat = new THREE.MeshBasicMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.52 });
-  const redDotMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+  const glassMat = new THREE.MeshBasicMaterial({
+    color: skin?.accentColor ?? 0x4fc3f7,
+    transparent: true,
+    opacity: 0.56,
+  });
+  const redDotMat = new THREE.MeshBasicMaterial({ color: skin?.emissiveColor ?? 0xff3b30 });
   const tapeMat = new THREE.MeshStandardMaterial({ color: 0xd9cfb8, roughness: 0.92, metalness: 0.02 });
 
   const muzzlePoint = new THREE.Object3D();
@@ -368,7 +505,7 @@ export function buildWeaponRig(
     transparent: true,
     depthWrite: false,
     depthTest: false,
-    color: item.subType === 'taser' ? 0x00e5ff : 0xffffff,
+    color: skin?.tracerColor ?? (item.subType === 'taser' ? 0x00e5ff : 0xffffff),
   });
   const muzzleFlash = new THREE.Sprite(flashMat);
   muzzleFlash.visible = false;
@@ -829,8 +966,37 @@ export function buildWeaponRig(
         magMesh = g;
         magRestY = -0.088;
       } else if (ms.mag === 'straight') {
-        magMesh = addPart(weaponPivot, new THREE.BoxGeometry(bW * 0.52, 0.175, 0.058), secMat, 0, -0.105, magZ, 0.05);
-        magRestY = -0.105;
+        if (isSaturnAwp) {
+          // Mythic AWP Saturn: sculpted obsidian armor mag + glowing purple-gold plasma core window
+          const g = new THREE.Group();
+          const magOuterPts: [number, number][] = [
+            [-0.028, 0.086],
+            [0.032, 0.086],
+            [0.036, -0.078],
+            [-0.024, -0.086],
+          ];
+          addPart(g, extrudeSideProfile(magOuterPts, bW * 0.54, { bevelThickness: 0.003, bevelSize: 0.002 }), darkMetalMat, 0, 0, 0);
+          // Gold baseplate & side trim ribs
+          addPart(g, new THREE.BoxGeometry(bW * 0.62, 0.016, 0.068), accentMat, 0, -0.085, 0.004, 0.06);
+          const magGlowMat = new THREE.MeshStandardMaterial({
+            color: 0xe879f9,
+            emissive: 0xa855f7,
+            emissiveIntensity: 1.15,
+            roughness: 0.18,
+            metalness: 0.25,
+          });
+          [-bW * 0.28, bW * 0.28].forEach((mx) => {
+            addPart(g, new THREE.BoxGeometry(0.005, 0.115, 0.026), magGlowMat, mx, 0.0, 0.004, 0.05);
+          });
+          addPart(g, new THREE.BoxGeometry(bW * 0.58, 0.01, 0.062), accentMat, 0, 0.038, 0.004, 0.05);
+          g.position.set(0, -0.105, magZ);
+          weaponPivot.add(g);
+          magMesh = g;
+          magRestY = -0.105;
+        } else {
+          magMesh = addPart(weaponPivot, new THREE.BoxGeometry(bW * 0.52, 0.175, 0.058), secMat, 0, -0.105, magZ, 0.05);
+          magRestY = -0.105;
+        }
       } else if (ms.mag === 'box' || ms.mag === 'drum') {
         // M249 & Negev belt-fed ammo box + visible linked brass ammo belt!
         const g = new THREE.Group();
@@ -908,8 +1074,23 @@ export function buildWeaponRig(
     if (ms.boltAction) {
       boltRestZ = -0.14;
       const bg = new THREE.Group();
-      addPart(bg, new THREE.CylinderGeometry(0.007, 0.007, 0.06, 6), chromeMat, 0.032, 0, 0, 0, 0, Math.PI / 2);
-      addPart(bg, new THREE.SphereGeometry(0.015, 8, 6), darkMetalMat, 0.064, 0, 0);
+      if (isSaturnAwp) {
+        addPart(bg, new THREE.CylinderGeometry(0.01, 0.01, 0.095, 10), chromeMat, 0.0, 0, -0.02, Math.PI / 2);
+        addPart(bg, new THREE.CylinderGeometry(0.007, 0.008, 0.065, 8), accentMat, 0.036, -0.004, 0.004, 0, 0, Math.PI / 2 + 0.25);
+        const crystalKnobMat = new THREE.MeshPhysicalMaterial({
+          color: 0xd946ef,
+          emissive: 0xa855f7,
+          emissiveIntensity: 0.95,
+          metalness: 0.3,
+          roughness: 0.12,
+          clearcoat: 1,
+        });
+        addPart(bg, new THREE.OctahedronGeometry(0.017, 0), crystalKnobMat, 0.07, -0.01, 0.006);
+        addPart(bg, new THREE.TorusGeometry(0.013, 0.0025, 6, 12), accentMat, 0.07, -0.01, 0.006, 0, Math.PI / 2);
+      } else {
+        addPart(bg, new THREE.CylinderGeometry(0.007, 0.007, 0.06, 6), chromeMat, 0.032, 0, 0, 0, 0, Math.PI / 2);
+        addPart(bg, new THREE.SphereGeometry(0.015, 8, 6), darkMetalMat, 0.064, 0, 0);
+      }
       bg.position.set(bW * 0.45, bH * 0.26, boltRestZ);
       weaponPivot.add(bg);
       boltMesh = markAnimated(bg, animatedSet);
@@ -1015,13 +1196,223 @@ export function buildWeaponRig(
   animatedSet.add(muzzlePoint);
   animatedSet.add(ejectPoint);
 
+  // Mythic AWP "Saturn": Custom sculpted armor plates, animated nebula, engraved constellations,
+  // glowing purple mini-galaxy energy core, crystal muzzle brake, & rotating Saturn rings around scope!
+  let saturnRingsGroup: THREE.Group | null = null;
+  let galaxyCoreGroup: THREE.Group | null = null;
+  let auraDotsGroup: THREE.Group | null = null;
+
+  if (isSaturnAwp) {
+    const bLen = ms.bodyLen;
+    const bH = ms.bodyH;
+    const bW = ms.bodyW;
+    const barrelStartZ = -bLen;
+    const nebulaMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: textures?.saturnNebulaTex ?? null,
+      emissiveMap: textures?.saturnNebulaTex ?? null,
+      emissive: 0xa855f7,
+      emissiveIntensity: 0.65,
+      metalness: 0.55,
+      roughness: 0.16,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+    });
+    animatedNebulaTex = textures?.saturnNebulaTex ?? null;
+
+    const crystalMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd8b4fe,
+      emissive: 0x9333ea,
+      emissiveIntensity: 0.78,
+      metalness: 0.35,
+      roughness: 0.08,
+      clearcoat: 1.0,
+      reflectivity: 1.0,
+    });
+
+    // 1. Layered Sculpted Side Armor Plates + Cheek Riser + Forend Cosmic Wings
+    const sideArmorPts: [number, number][] = [
+      [-0.02, -bH * 0.38],
+      [bLen * 0.72, -bH * 0.32],
+      [bLen * 0.88, -bH * 0.04],
+      [bLen * 0.68, bH * 0.32],
+      [0.02, bH * 0.34],
+      [-0.06, bH * 0.12],
+    ];
+    [-bW * 0.52, bW * 0.52].forEach((ax) => {
+      addPart(
+        weaponPivot,
+        extrudeSideProfile(sideArmorPts, 0.014, { bevelThickness: 0.0028, bevelSize: 0.0022, bevelSegments: 2 }),
+        secMat,
+        ax,
+        0,
+        0,
+      );
+      // Animated nebula recessed shroud inlay along upper receiver flank
+      addPart(weaponPivot, new THREE.BoxGeometry(0.007, 0.024, bLen * 0.54), nebulaMat, ax * 1.06, bH * 0.16, -bLen * 0.44);
+      // Gold bevel rail rib dividing armor plates
+      addPart(weaponPivot, new THREE.BoxGeometry(0.009, 0.006, bLen * 0.68), accentMat, ax * 1.08, bH * 0.04, -bLen * 0.4);
+      // Angled forward cooling winglet armor plates around barrel shroud
+      addPart(weaponPivot, new THREE.BoxGeometry(0.012, 0.042, 0.24), nebulaMat, ax * 0.92, bH * 0.16, -bLen - 0.14);
+      addPart(weaponPivot, new THREE.BoxGeometry(0.015, 0.008, 0.26), accentMat, ax * 0.95, bH * 0.34, -bLen - 0.14);
+    });
+
+    // Sculpted adjustable cheek riser & gold buttstock spine
+    addPart(weaponPivot, new THREE.BoxGeometry(bW * 0.78, 0.032, 0.135), nebulaMat, 0, bH * 0.28, 0.13);
+    addPart(weaponPivot, new THREE.BoxGeometry(bW * 0.84, 0.009, 0.142), accentMat, 0, bH * 0.43, 0.13);
+
+    // 2. Engraved 3D Constellation Star Pins + Glowing Gold/Violet Bridges on Receiver Flanks
+    const starNodes: [number, number][] = [
+      [-0.48, 0.026], [-0.42, 0.012], [-0.36, 0.03], [-0.29, 0.016],
+      [0.08, 0.012], [0.14, 0.028], [0.2, 0.01],
+    ];
+    [-bW * 0.62, bW * 0.62].forEach((sx) => {
+      starNodes.forEach(([nz, ny], idx) => {
+        addPart(weaponPivot, new THREE.OctahedronGeometry(0.0044, 0), accentMat, sx, ny, nz);
+        if (idx > 0 && idx !== 4) {
+          const [pz, py] = starNodes[idx - 1];
+          const dz = nz - pz;
+          const dy = ny - py;
+          const len = Math.hypot(dz, dy);
+          const angle = Math.atan2(dy, -dz);
+          addPart(weaponPivot, new THREE.BoxGeometry(0.0022, 0.0022, len), crystalMat, sx, (ny + py) * 0.5, (nz + pz) * 0.5, angle, 0, 0);
+        }
+      });
+    });
+
+    // 3. Glowing Purple Energy Core Chamber with Spinning Mini-Galaxy Inside
+    const coreChamber = new THREE.Group();
+    coreChamber.position.set(0, bH * 0.02, -0.2);
+    const coreDomMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe9d5ff,
+      metalness: 0.05,
+      roughness: 0.06,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      clearcoat: 1,
+    });
+    const corePlasmaMat = new THREE.MeshBasicMaterial({ color: 0xe879f9 });
+    const miniRingMat = new THREE.MeshBasicMaterial({ color: 0xffd54f });
+    const miniStarMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    galaxyCoreGroup = new THREE.Group();
+    markAnimated(galaxyCoreGroup, animatedSet);
+    [-bW * 0.62, bW * 0.62].forEach((cx) => {
+      const sign = cx < 0 ? -1 : 1;
+      // Golden chamber bezel & dark recess
+      addPart(coreChamber, new THREE.TorusGeometry(0.032, 0.0055, 8, 22), accentMat, cx, 0, 0, 0, Math.PI / 2, 0);
+      addPart(coreChamber, new THREE.CylinderGeometry(0.03, 0.03, 0.008, 16), darkMetalMat, cx - sign * 0.004, 0, 0, 0, 0, Math.PI / 2);
+      // Inner purple plasma nucleus
+      addPart(coreChamber, new THREE.SphereGeometry(0.011, 10, 10), corePlasmaMat, cx + sign * 0.002, 0, 0);
+      // Translucent crystal lens dome
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 8), coreDomMat);
+      dome.position.set(cx + sign * 0.003, 0, 0);
+      dome.scale.set(0.32, 1, 1);
+      coreChamber.add(dome);
+    });
+    // Spinning mini-galaxy ring & orbiting micro stars inside the core chamber
+    [-bW * 0.64, bW * 0.64].forEach((cx) => {
+      const subGal = new THREE.Group();
+      subGal.position.set(cx, 0, 0);
+      subGal.rotation.y = Math.PI / 2;
+      addPart(subGal, new THREE.TorusGeometry(0.021, 0.0018, 6, 18), miniRingMat, 0, 0, 0, 0.45, 0.25, 0);
+      addPart(subGal, new THREE.TorusGeometry(0.015, 0.0014, 5, 14), corePlasmaMat, 0, 0, 0, -0.5, 0.35, 0);
+      for (let s = 0; s < 5; s++) {
+        const sa = (s / 5) * Math.PI * 2;
+        addPart(subGal, new THREE.SphereGeometry(0.0022, 5, 5), miniStarMat, Math.cos(sa) * 0.019, Math.sin(sa) * 0.019, (s % 2 === 0 ? 1 : -1) * 0.003);
+      }
+      galaxyCoreGroup!.add(subGal);
+    });
+    coreChamber.add(galaxyCoreGroup);
+    weaponPivot.add(coreChamber);
+    markAnimated(coreChamber, animatedSet);
+
+    // 4. Crystal Muzzle Brake around hollow bore tip (bore stays open!)
+    const tipZ = barrelStartZ - ms.barrelLen - 0.025;
+    addPart(weaponPivot, hollowBarrelGeometry(ms.barrelR * 1.68, ms.barrelR * 0.72, 0.03, 12), accentMat, 0, bH * 0.18, tipZ + 0.01);
+    const prongAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
+    const bladePts: [number, number][] = [
+      [0, 0.004], [0.068, 0.008], [0.092, 0.0], [0.056, -0.008], [0, -0.006],
+    ];
+    const bladeGeo = extrudeSideProfile(bladePts, 0.007, { bevelThickness: 0.0014, bevelSize: 0.0012 });
+    for (const pa of prongAngles) {
+      const prong = new THREE.Mesh(bladeGeo, crystalMat);
+      prong.position.set(Math.cos(pa) * 0.027, bH * 0.18 + Math.sin(pa) * 0.027, tipZ - 0.015);
+      prong.rotation.z = pa;
+      weaponPivot.add(prong);
+    }
+    addPart(weaponPivot, new THREE.TorusGeometry(ms.barrelR * 1.15, 0.0035, 6, 14), crystalMat, 0, bH * 0.18, tipZ - 0.032);
+  }
+
+  if (skin?.saturnRings) {
+    // Rotating Saturn Rings cleanly centered AROUND the telescopic scope tube (outside 0.036 scope radius, never blocking aim!)
+    const scopeCenterY = ms.optic === 'scope' ? ms.bodyH * 0.54 + 0.056 : sightHeightY;
+    saturnRingsGroup = new THREE.Group();
+    saturnRingsGroup.position.set(0, scopeCenterY, -0.28);
+    const ringMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffd54f,
+      emissive: 0xff9f43,
+      emissiveIntensity: 0.72,
+      metalness: 0.92,
+      roughness: 0.12,
+      clearcoat: 1.0,
+      side: THREE.DoubleSide,
+    });
+    const violetBandMat = new THREE.MeshBasicMaterial({
+      color: 0xc084fc,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+    });
+    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.0034, 8, 32), ringMat);
+    innerRing.rotation.set(Math.PI * 0.38, 0.2, 0);
+    const midFlatRing = new THREE.Mesh(new THREE.RingGeometry(0.059, 0.071, 32), violetBandMat);
+    midFlatRing.rotation.set(Math.PI * 0.38, 0.2, 0);
+    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.0028, 8, 36), ringMat);
+    outerRing.rotation.set(-Math.PI * 0.26, -0.35, 0.22);
+
+    const moonletA = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0085, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xe879f9 }),
+    );
+    moonletA.position.set(0.052, 0.004, 0);
+    const moonletB = new THREE.Mesh(
+      new THREE.SphereGeometry(0.007, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffd54f }),
+    );
+    moonletB.position.set(-0.078, 0.006, 0);
+    saturnRingsGroup.add(innerRing, midFlatRing, outerRing, moonletA, moonletB);
+    weaponPivot.add(saturnRingsGroup);
+    markAnimated(saturnRingsGroup, animatedSet);
+  }
+
+  // Subtle purple dotted particle aura for Legendary USP-S Starlight (or any gun with purpleAura)
+  if (skin?.purpleAura) {
+    const auraRx = item.subType === 'pistol' ? 0.095 : 0.14;
+    const auraRy = item.subType === 'pistol' ? 0.075 : 0.1;
+    const auraRz = item.subType === 'pistol' ? 0.19 : 0.28;
+    const centerZ = item.subType === 'pistol' ? -ms.bodyLen * 0.85 : -ms.bodyLen * 0.55;
+    auraDotsGroup = createSubtlePurpleDotAura([0, ms.bodyH * 0.12, centerZ], auraRx, auraRy, auraRz, 11);
+    weaponPivot.add(auraDotsGroup);
+    markAnimated(auraDotsGroup, animatedSet);
+  }
+
   // Phase 2 Performance: Merge all static geometries sharing the exact same material!
   mergeStaticByMaterial(weaponPivot, animatedSet);
 
-  // Articulated first-person gloved arms + fingers + thumb
+  // Articulated first-person gloved arms + fingers + thumb (reflects equipped Character skin!)
   if (includeHands) {
-    const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x1e6091, roughness: 0.85, metalness: 0.05 });
-    const gloveMat = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.72, metalness: 0.12 });
+    const sleeveMat = new THREE.MeshStandardMaterial({
+      color: charSkin ? charSkin.sleeveColor : 0x1e6091,
+      roughness: 0.85,
+      metalness: 0.05,
+    });
+    const gloveMat = new THREE.MeshStandardMaterial({
+      color: charSkin ? charSkin.gloveColor : 0x26292e,
+      roughness: 0.72,
+      metalness: 0.12,
+    });
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xf0be96, roughness: 0.72, metalness: 0.02 });
 
     if (ms.dualWield) {
@@ -1066,9 +1457,219 @@ export function buildWeaponRig(
     triggerRestRotX,
     cylinderMesh,
     dualAltLeft,
+    saturnRingsGroup,
+    galaxyCoreGroup,
+    auraDotsGroup,
+    animatedNebulaTex,
     adsLocalPos,
     hipLocalPos,
     sightHeightY,
+  };
+}
+
+/** Builds one of the 4 playable Knife models (Tactical, Karambit, Butterfly, M9 Bayonet) with skin & hands */
+export function buildKnifeRig(
+  knife: KnifeDef,
+  textures: FpsTextures | null,
+  includeHands: boolean,
+  skin?: CosmeticSkinDef | null,
+  charSkin?: CharacterSkinDef | null,
+): WeaponRig {
+  const root = new THREE.Group();
+  const weaponPivot = new THREE.Group();
+  const handsGroup = new THREE.Group();
+  root.add(weaponPivot);
+  if (includeHands) root.add(handsGroup);
+
+  const animatedSet = new Set<THREE.Object3D>();
+  const skinMap = resolveSkinPatternMap(skin, textures);
+
+  const bladeMat = new THREE.MeshStandardMaterial({
+    color: skin ? skin.primaryColor : knife.defaultMetal,
+    metalness: skin ? skin.metalness : 0.92,
+    roughness: skin ? skin.roughness : 0.18,
+    map: skinMap,
+    roughnessMap: textures?.metalRoughTex ?? null,
+    emissive: skin?.emissiveColor ?? 0x000000,
+    emissiveIntensity: skin?.emissiveIntensity ? skin.emissiveIntensity * 0.45 : 0,
+  });
+  const handleMat = new THREE.MeshStandardMaterial({
+    color: skin ? skin.secondaryColor : knife.defaultHandle,
+    metalness: 0.3,
+    roughness: 0.6,
+    map: textures?.polymerTex ?? null,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: skin ? skin.accentColor : knife.defaultAccent,
+    metalness: 0.85,
+    roughness: 0.22,
+    emissive: skin?.emissiveColor ?? 0x000000,
+    emissiveIntensity: skin?.emissiveIntensity ?? 0,
+  });
+
+  if (knife.style === 'karambit') {
+    // Seamless CS-style Karambit: curved hawk-bill talon blade + bolster + arched ergonomic grip + pommel finger ring
+    const clawPts: [number, number][] = [
+      [-0.008, -0.016],
+      [0.048, -0.015],
+      [0.098, -0.022],
+      [0.142, -0.042],
+      [0.182, -0.076],
+      [0.164, -0.042],
+      [0.128, -0.008],
+      [0.084, 0.014],
+      [0.036, 0.023],
+      [-0.008, 0.019],
+    ];
+    addPart(
+      weaponPivot,
+      extrudeSideProfile(clawPts, 0.008, { bevelThickness: 0.0024, bevelSize: 0.0018, bevelSegments: 2 }),
+      bladeMat,
+      0,
+      0.004,
+      -0.042,
+    );
+    // Curved fuller spine accent flush along upper arch of the blade
+    addPart(weaponPivot, new THREE.BoxGeometry(0.0095, 0.0045, 0.056), accentMat, 0, 0.021, -0.078, -0.14, 0, 0);
+    addPart(weaponPivot, new THREE.BoxGeometry(0.0085, 0.004, 0.054), accentMat, 0, 0.004, -0.126, 0.44, 0, 0);
+    // Ergonomic curved grip scales with subtle finger-groove contour (z = +0.076 to -0.048, zero gap!)
+    const karGripPts: [number, number][] = [
+      [-0.076, -0.017],
+      [-0.042, -0.011],
+      [-0.012, -0.016],
+      [0.018, -0.011],
+      [0.048, -0.015],
+      [0.048, 0.019],
+      [0.005, 0.022],
+      [-0.04, 0.017],
+      [-0.076, 0.008],
+    ];
+    addPart(
+      weaponPivot,
+      extrudeSideProfile(karGripPts, 0.023, { bevelThickness: 0.003, bevelSize: 0.002, bevelSegments: 2 }),
+      handleMat,
+      0,
+      0.002,
+      0.0,
+    );
+    // Bolster collar seamlessly bridging grip & blade
+    addPart(weaponPivot, new THREE.BoxGeometry(0.026, 0.042, 0.022), accentMat, 0, 0.004, -0.044);
+    // Pommel tang + prominent beveled finger ring connected cleanly to grip back
+    addPart(weaponPivot, new THREE.BoxGeometry(0.018, 0.024, 0.022), bladeMat, 0, -0.004, 0.072);
+    addPart(weaponPivot, new THREE.TorusGeometry(0.024, 0.0074, 12, 24), accentMat, 0, -0.007, 0.092, 0, Math.PI / 2);
+    addPart(weaponPivot, new THREE.TorusGeometry(0.024, 0.0042, 10, 24), bladeMat, 0, -0.007, 0.092, 0, Math.PI / 2);
+  } else if (knife.style === 'butterfly') {
+    // Spear-point beveled blade + dual split balisong handles
+    const spearPts: [number, number][] = [
+      [0.0, -0.014],
+      [0.14, -0.013],
+      [0.188, 0.0],
+      [0.14, 0.013],
+      [0.0, 0.014],
+    ];
+    addPart(
+      weaponPivot,
+      extrudeSideProfile(spearPts, 0.006, { bevelThickness: 0.002, bevelSize: 0.0016, bevelSegments: 1 }),
+      bladeMat,
+      0,
+      0.012,
+      -0.065,
+    );
+    // Split safe & bite handles with pivot screws
+    addPart(weaponPivot, new THREE.BoxGeometry(0.012, 0.024, 0.13), handleMat, -0.011, 0.004, 0.0);
+    addPart(weaponPivot, new THREE.BoxGeometry(0.012, 0.024, 0.13), handleMat, 0.011, 0.004, 0.0);
+    addPart(weaponPivot, new THREE.CylinderGeometry(0.005, 0.005, 0.032, 8), accentMat, 0, 0.012, -0.062, 0, 0, Math.PI / 2);
+    addPart(weaponPivot, new THREE.BoxGeometry(0.028, 0.01, 0.018), accentMat, 0, 0.004, 0.068);
+  } else if (knife.style === 'bayonet') {
+    // Heavy M9 serrated bayonet with sawback & barrel ring guard
+    const m9Pts: [number, number][] = [
+      [0.0, -0.018],
+      [0.17, -0.016],
+      [0.225, 0.004],
+      [0.17, 0.022],
+      [0.0, 0.022],
+    ];
+    addPart(
+      weaponPivot,
+      extrudeSideProfile(m9Pts, 0.008, { bevelThickness: 0.0024, bevelSize: 0.002, bevelSegments: 1 }),
+      bladeMat,
+      0,
+      0.01,
+      -0.075,
+    );
+    // Saw teeth along spine
+    for (let i = 0; i < 6; i++) {
+      addPart(weaponPivot, new THREE.BoxGeometry(0.006, 0.008, 0.012), accentMat, 0, 0.032, -0.11 - i * 0.018);
+    }
+    // Cross-guard with muzzle ring
+    addPart(weaponPivot, new THREE.BoxGeometry(0.026, 0.068, 0.014), accentMat, 0, 0.012, -0.072);
+    addPart(weaponPivot, new THREE.TorusGeometry(0.014, 0.004, 6, 12), accentMat, 0, 0.044, -0.072);
+    addPart(weaponPivot, new THREE.CylinderGeometry(0.017, 0.018, 0.125, 8), handleMat, 0, 0.006, -0.005, Math.PI / 2);
+  } else {
+    // Tactical Knife
+    const kMesh = buildKnifeModel(bladeMat, handleMat, accentMat);
+    weaponPivot.add(kMesh);
+  }
+
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.position.set(0, 0.02, -0.24);
+  const ejectPoint = new THREE.Object3D();
+  const muzzleFlash = new THREE.Sprite(new THREE.SpriteMaterial({ visible: false }));
+  muzzleFlash.visible = false;
+  weaponPivot.add(muzzlePoint, ejectPoint);
+  animatedSet.add(muzzlePoint);
+  animatedSet.add(ejectPoint);
+
+  let auraDotsGroup: THREE.Group | null = null;
+  if (skin?.purpleAura) {
+    auraDotsGroup = createSubtlePurpleDotAura([0, 0.01, -0.06], 0.082, 0.068, 0.145, 11);
+    weaponPivot.add(auraDotsGroup);
+    markAnimated(auraDotsGroup, animatedSet);
+  }
+
+  mergeStaticByMaterial(weaponPivot, animatedSet);
+
+  if (includeHands) {
+    const sleeveMat = new THREE.MeshStandardMaterial({
+      color: charSkin ? charSkin.sleeveColor : 0x1e6091,
+      roughness: 0.85,
+      metalness: 0.05,
+    });
+    const gloveMat = new THREE.MeshStandardMaterial({
+      color: charSkin ? charSkin.gloveColor : 0x26292e,
+      roughness: 0.72,
+      metalness: 0.12,
+    });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf0be96, roughness: 0.72, metalness: 0.02 });
+    addGlovedHand(handsGroup, sleeveMat, gloveMat, skinMat, [0.012, -0.015, 0.0], [0.16, -0.15, 0.22], true, 1.0);
+  }
+
+  return {
+    root,
+    weaponPivot,
+    handsGroup,
+    muzzlePoint,
+    muzzleFlash,
+    ejectPoint,
+    magMesh: new THREE.Group(),
+    magRestY: 0,
+    boltMesh: null,
+    boltRestZ: 0,
+    pumpMesh: null,
+    pumpRestZ: 0,
+    hammerMesh: null,
+    hammerRestRotX: 0,
+    triggerMesh: null,
+    triggerRestRotX: 0,
+    cylinderMesh: null,
+    dualAltLeft: null,
+    saturnRingsGroup: null,
+    galaxyCoreGroup: null,
+    auraDotsGroup,
+    animatedNebulaTex: null,
+    adsLocalPos: new THREE.Vector3(0.08, -0.12, -0.24),
+    hipLocalPos: new THREE.Vector3(0.18, -0.14, -0.29),
+    sightHeightY: 0.05,
   };
 }
 

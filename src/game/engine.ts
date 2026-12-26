@@ -18,17 +18,32 @@ import {
   sampleReactionDelaySec,
 } from './botAi';
 import { BotDeathVariant } from './characterAnim';
+import {
+  CosmeticSaveState,
+  getCharacterDef,
+  getDefaultCosmeticState,
+  getEquippedSkinForTarget,
+  getKnifeDef,
+  MissionMetric,
+  SkinTier,
+} from './cosmetics';
 import { buildArenaMap } from './map';
 import { BotRig, BotWeaponVisualKind, FpsModelFactory } from './models';
 import {
   calculateGentleAimAssistYawPitch,
   clampMoney,
+  computeMatchWinCoins,
   computeRoundReward,
   computeStereoPan,
   computeWeaponDamage,
+  evaluateMatchOutcome,
+  getBombBeepInterval,
+  getBomberTeamForRound,
   getDefuseDuration,
   getStreakBannerText,
   hasLineOfSight,
+  isRoleSwapRound,
+  isSuddenDeathRound,
   rayHitTarget,
   rayHitWorldDistance,
   resolveHorizontalCollisions,
@@ -58,7 +73,7 @@ import {
   TeamId,
   WeaponSlotSnapshot,
 } from './types';
-import { buildWeaponRig, WeaponRig } from './weaponBuilder';
+import { buildKnifeRig, buildWeaponRig, updateWeaponRigEffects, WeaponRig } from './weaponBuilder';
 
 interface BotEntity {
   id: string;
@@ -124,6 +139,7 @@ interface BotEntity {
   stuckTimer: number;
   escapeTimer: number;
   escapeYaw: number;
+  targetBombSiteId: 'A' | 'B';
   rig: BotRig;
 }
 
@@ -214,6 +230,8 @@ const BOT_KO_DURATION = 0.78;
 const _dummy = new THREE.Object3D();
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
+const _vC = new THREE.Vector3();
+const _vD = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _color = new THREE.Color();
 const _up = new THREE.Vector3(0, 1, 0);
@@ -223,11 +241,18 @@ export class FpsEngine {
   private readonly container: HTMLElement;
   private readonly onHudUpdate: (snap: HudSnapshot) => void;
   private readonly onProfileChange?: (profile: ProfileStats) => void;
+  private readonly onMissionEvent?: (metric: MissionMetric, delta: number) => void;
   private readonly audio = new FpsAudio();
+  private cosmetics: CosmeticSaveState = getDefaultCosmeticState();
 
   private map: ArenaMapData;
   private mapGroup = new THREE.Group();
   private bombMesh: THREE.Group;
+  private bombLedMesh!: THREE.Mesh;
+  private bombLedMat!: THREE.MeshBasicMaterial;
+  private bombBeaconRing!: THREE.Mesh;
+  private explosionShockwave: THREE.Mesh;
+  private explosionShockTimer = 0;
 
   private readonly isSoftwareGl: boolean;
   private readonly renderer: THREE.WebGLRenderer;
@@ -254,6 +279,8 @@ export class FpsEngine {
 
   private readonly bursts: BurstSlot[] = [];
   private burstCursor = 0;
+  private readonly skinHalos: { active: boolean; life: number; maxLife: number; mesh: THREE.Mesh }[] = [];
+  private skinHaloCursor = 0;
 
   private readonly grenadesInFlight: ThrownGrenade[] = [];
   private readonly activeHazards: ActiveHazard[] = [];
@@ -274,17 +301,28 @@ export class FpsEngine {
   private phaseTimer: number = FPS_CONSTANTS.BUY_PHASE_TIME;
   private roundBannerText: string | null = null;
   private roundBannerWin: boolean | null = null;
+  private matchRewardCoins = 0;
   private killFeedSeq = 1;
   private killFeed: KillFeedEntry[] = [];
 
   // Bomb objective
+  private bomberTeam: TeamId = 'red';
+  private bombCarrierId: string | null = null;
+  private bombDropped = false;
+  private bombDropX = 0;
+  private bombDropY = 0;
+  private bombDropZ = 0;
   private bombPlanted = false;
+  private plantedSiteId: 'A' | 'B' | null = null;
   private teamLastSeen: Record<TeamId, { x: number; y: number; z: number; timer: number }> = {
     blue: { x: 0, y: 0, z: 0, timer: 0 },
     red: { x: 0, y: 0, z: 0, timer: 0 },
   };
   private bombTimer = 0;
+  private bombBeepTimer = 0;
+  private bombLedFlash = 0;
   private defuseHeld = false;
+  private plantProgress = 0;
   private defuseProgress = 0;
 
   // Player state
@@ -329,6 +367,7 @@ export class FpsEngine {
   private grenades: OwnedGrenade[] = [];
   private activeGrenadeIdx = 0;
   private activeSlot: ActiveSlot = 2;
+  private prevActiveSlot: ActiveSlot = 2;
   private stocks = new Map<string, { mag: number; reserve: number }>();
 
   // Weapon feel & animation
@@ -345,6 +384,9 @@ export class FpsEngine {
   private pumpTimer = 0;
   private switchAnim = 0;
   private inspectTimer = 0;
+  private meleeAnimTimer = 0;
+  private meleeAnimDuration = 0.28;
+  private meleeAnimHeavy = false;
   private hammerAnim = 0;
   private triggerAnim = 0;
   private dualLeftTurn = false;
@@ -398,12 +440,16 @@ export class FpsEngine {
     onHudUpdate: (snap: HudSnapshot) => void,
     onProfileChange?: (profile: ProfileStats) => void,
     autoStart = false,
+    initialCosmetics?: CosmeticSaveState,
+    onMissionEvent?: (metric: MissionMetric, delta: number) => void,
   ) {
     this.container = container;
     this.settings = { ...initialSettings, touchLayout: { ...initialSettings.touchLayout } };
     this.profile = loadProfile();
     this.onHudUpdate = onHudUpdate;
     this.onProfileChange = onProfileChange;
+    this.onMissionEvent = onMissionEvent;
+    if (initialCosmetics) this.cosmetics = initialCosmetics;
     this.audio.setMuted(initialSettings.muted);
     this.map = buildArenaMap(initialSettings.mapId);
 
@@ -481,6 +527,13 @@ export class FpsEngine {
     this.bombMesh = this.buildBombProp();
     this.scene.add(this.bombMesh);
 
+    this.explosionShockwave = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 18, 14),
+      new THREE.MeshBasicMaterial({ color: 0xff9f43, transparent: true, opacity: 0.72, depthWrite: false }),
+    );
+    this.explosionShockwave.visible = false;
+    this.scene.add(this.explosionShockwave);
+
     this.applyQuality(initialSettings.quality);
     this.renderer.setSize(w, h, false);
 
@@ -542,6 +595,19 @@ export class FpsEngine {
       this.bursts.push({ active: false, life: 0, maxLife: 0.36, sprite: sp });
     }
 
+    // Pooled expanding cosmic halo rings for skin kill effects
+    const haloGeo = new THREE.TorusGeometry(0.65, 0.08, 8, 24);
+    for (let i = 0; i < 6; i++) {
+      const hm = new THREE.Mesh(
+        haloGeo,
+        new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0, depthWrite: false }),
+      );
+      hm.rotation.x = Math.PI / 2;
+      hm.visible = false;
+      this.scene.add(hm);
+      this.skinHalos.push({ active: false, life: 0, maxLife: 0.52, mesh: hm });
+    }
+
     // Create 3 Blue ally bots + 4 Red enemy bots (4v4 CS-style team match!)
     const bluePersonalities: BotPersonality[] = ['rusher', 'support', 'sniper'];
     const redPersonalities: BotPersonality[] = ['rusher', 'sniper', 'support', 'rusher'];
@@ -574,6 +640,7 @@ export class FpsEngine {
         reactionTimer: 0.35, hadTarget: false, burstRemaining: 3, burstPauseTimer: 0,
         aimErrorYaw: 0, aimErrorTimer: 0, recoilBloom: 0,
         stuckCheckX: 0, stuckCheckZ: 0, stuckTimer: 0, escapeTimer: 0, escapeYaw: 0,
+        targetBombSiteId: idx % 2 === 0 ? 'A' : 'B',
         rig,
       });
     });
@@ -606,6 +673,7 @@ export class FpsEngine {
         reactionTimer: 0.35, hadTarget: false, burstRemaining: 3, burstPauseTimer: 0,
         aimErrorYaw: 0, aimErrorTimer: 0, recoilBloom: 0,
         stuckCheckX: 0, stuckCheckZ: 0, stuckTimer: 0, escapeTimer: 0, escapeYaw: 0,
+        targetBombSiteId: idx % 2 === 0 ? 'A' : 'B',
         rig,
       });
     });
@@ -631,18 +699,61 @@ export class FpsEngine {
     const g = new THREE.Group();
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(0.42, 0.16, 0.28),
-      new THREE.MeshStandardMaterial({ color: 0x2c3e50, metalness: 0.5, roughness: 0.45 }),
+      new THREE.MeshStandardMaterial({ color: 0x3a4738, metalness: 0.45, roughness: 0.48 }),
     );
     body.position.y = 0.08;
     g.add(body);
-    const led = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.03, 0.09),
-      new THREE.MeshBasicMaterial({ color: 0xff3838 }),
+    const pad = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.03, 0.16),
+      new THREE.MeshStandardMaterial({ color: 0x1e242b, metalness: 0.6, roughness: 0.35 }),
     );
-    led.position.set(0, 0.175, 0);
-    g.add(led);
+    pad.position.set(-0.08, 0.17, 0);
+    g.add(pad);
+    const strap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.44, 0.04, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0xd68910, roughness: 0.6 }),
+    );
+    strap.position.set(0, 0.15, 0.07);
+    g.add(strap);
+    this.bombLedMat = new THREE.MeshBasicMaterial({ color: 0xff3838 });
+    this.bombLedMesh = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), this.bombLedMat);
+    this.bombLedMesh.position.set(0.11, 0.19, -0.02);
+    g.add(this.bombLedMesh);
+    this.bombBeaconRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.56, 20),
+      new THREE.MeshBasicMaterial({ color: 0xffd54f, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+    );
+    this.bombBeaconRing.rotation.x = -Math.PI / 2;
+    this.bombBeaconRing.position.y = 0.03;
+    this.bombBeaconRing.visible = false;
+    g.add(this.bombBeaconRing);
     g.visible = false;
     return g;
+  }
+
+  private createBombSiteDecalTexture(label: string, colorHex: string): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 256);
+    ctx.fillStyle = colorHex;
+    ctx.globalAlpha = 0.22;
+    ctx.beginPath();
+    ctx.arc(128, 128, 114, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = '#1A1820';
+    ctx.lineWidth = 10;
+    ctx.font = '900 124px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeText(label, 128, 134);
+    ctx.fillStyle = colorHex;
+    ctx.fillText(label, 128, 134);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   private rebuildWorldForMap(mapData: ArenaMapData): void {
@@ -692,14 +803,39 @@ export class FpsEngine {
     floor.receiveShadow = true;
     this.mapGroup.add(floor);
 
-    // Painted Bomb Site A ring
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(mapData.bombSite.radius - 0.35, mapData.bombSite.radius, 32),
-      new THREE.MeshBasicMaterial({ color: 0xff5252, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(mapData.bombSite.x, 0.02, mapData.bombSite.z);
-    this.mapGroup.add(ring);
+    // Painted Bomb Site A & B rings + floor labels
+    for (const site of mapData.bombSites) {
+      const siteColor = site.id === 'A' ? 0xff5252 : 0xff9f43;
+      const cssColor = site.id === 'A' ? '#FF5252' : '#FF9F43';
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(site.radius - 0.35, site.radius, 32),
+        new THREE.MeshBasicMaterial({
+          color: siteColor,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(site.x, 0.02, site.z);
+      this.mapGroup.add(ring);
+
+      const decal = new THREE.Mesh(
+        new THREE.PlaneGeometry(site.radius * 1.45, site.radius * 1.45),
+        new THREE.MeshBasicMaterial({
+          map: this.createBombSiteDecalTexture(site.id, cssColor),
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        }),
+      );
+      decal.rotation.x = -Math.PI / 2;
+      decal.position.set(site.x, 0.025, site.z);
+      this.mapGroup.add(decal);
+    }
 
     for (const b of mapData.solids) {
       const w = b.maxX - b.minX;
@@ -799,10 +935,39 @@ export class FpsEngine {
     }
   }
 
+  public setCosmetics(next: CosmeticSaveState): void {
+    this.cosmetics = next;
+    // Rebuild viewmodels lazily so equipped skins, knife, and character sleeves match immediately
+    this.viewModelCache.forEach((rig) => {
+      this.viewModelAnchor.remove(rig.root);
+    });
+    this.viewModelCache.clear();
+    if (this.mode === 'playing') {
+      this.applyActiveViewModelVisibility();
+      this.emitHud(true);
+    }
+  }
+
+  public playDrawTick(step: number): void {
+    this.audio.unlock();
+    this.audio.playDrawTick(step);
+  }
+
+  public playDrawWin(tier: SkinTier): void {
+    this.audio.unlock();
+    this.audio.playDrawWin(tier);
+  }
+
   private getOrCreateViewModel(itemId: string): WeaponRig {
     let rig = this.viewModelCache.get(itemId);
     if (!rig) {
-      rig = buildWeaponRig(getItem(itemId), this.textures, true);
+      const charSkin = getCharacterDef(this.cosmetics.equippedCharacterId);
+      const eqSkin = getEquippedSkinForTarget(itemId, this.cosmetics);
+      if (itemId.startsWith('knife_')) {
+        rig = buildKnifeRig(getKnifeDef(itemId), this.textures, true, eqSkin, charSkin);
+      } else {
+        rig = buildWeaponRig(getItem(itemId), this.textures, true, eqSkin, charSkin);
+      }
       rig.root.visible = false;
       this.viewModelAnchor.add(rig.root);
       this.viewModelCache.set(itemId, rig);
@@ -813,15 +978,17 @@ export class FpsEngine {
   private getActiveItemId(): string {
     if (this.activeSlot === 1 && this.primaryId) return this.primaryId;
     if (this.activeSlot === 2) return this.pistolId;
-    if (this.activeSlot === 3 && this.hasTaser) return 'zeus_x27';
+    if (this.activeSlot === 3) return this.cosmetics.equippedKnifeId || 'knife_tactical';
     if (this.activeSlot === 4 && this.grenades.length > 0) {
       const idx = Math.min(this.activeGrenadeIdx, this.grenades.length - 1);
       return this.grenades[idx].id;
     }
+    if (this.activeSlot === 5 && this.hasTaser) return 'zeus_x27';
     return this.pistolId;
   }
 
   private ensureStock(itemId: string): { mag: number; reserve: number } {
+    if (itemId.startsWith('knife_')) return { mag: 1, reserve: 0 };
     let s = this.stocks.get(itemId);
     if (!s) {
       const spec = getItem(itemId);
@@ -844,6 +1011,10 @@ export class FpsEngine {
     this.grenadesInFlight.length = 0;
     for (const h of this.activeHazards) this.scene.remove(h.mesh);
     this.activeHazards.length = 0;
+    for (const halo of this.skinHalos) {
+      halo.active = false;
+      halo.mesh.visible = false;
+    }
   }
 
   private resetMatchState(): void {
@@ -852,6 +1023,7 @@ export class FpsEngine {
     this.redRounds = 0;
     this.blueLossStreak = 0;
     this.redLossStreak = 0;
+    this.matchRewardCoins = 0;
     this.money = FPS_CONSTANTS.START_MONEY;
     this.kills = 0;
     this.deaths = 0;
@@ -861,9 +1033,10 @@ export class FpsEngine {
     this.killFeed = [];
     this.roundBannerText = null;
     this.roundBannerWin = null;
+    this.bomberTeam = getBomberTeamForRound(1);
 
     this.primaryId = null;
-    this.pistolId = 'usps';
+    this.pistolId = this.bomberTeam === 'blue' ? 'glock18' : 'usps';
     this.hasTaser = false;
     this.grenades = [];
     this.armor = 0;
@@ -879,21 +1052,79 @@ export class FpsEngine {
       b.headshots = 0;
       b.armor = 0;
       b.hasHelmet = false;
-      b.weaponId = b.team === 'blue' ? 'usps' : 'glock18';
+      b.hasDefuseKit = false;
+      b.grenades = [];
+      b.weaponId = b.team === this.bomberTeam ? 'glock18' : 'usps';
     });
 
     this.startNewRound(true);
   }
 
+  private getPlantedSite() {
+    if (this.plantedSiteId) {
+      return this.map.bombSites.find((s) => s.id === this.plantedSiteId) ?? this.map.bombSites[0];
+    }
+    return this.map.bombSites[0];
+  }
+
   private startNewRound(initial = false): void {
     this.clearActiveHazards();
+    const prevBomberTeam = this.bomberTeam;
+    this.bomberTeam = getBomberTeamForRound(this.roundNumber);
+    const roleSwap = !initial && isRoleSwapRound(this.roundNumber) && prevBomberTeam !== this.bomberTeam;
+
+    if (roleSwap) {
+      this.money = FPS_CONSTANTS.START_MONEY;
+      this.blueLossStreak = 0;
+      this.redLossStreak = 0;
+      this.primaryId = null;
+      this.hasTaser = false;
+      this.grenades = [];
+      this.armor = 0;
+      this.hasHelmet = false;
+      this.hasDefuseKit = false;
+      this.pistolId = this.bomberTeam === 'blue' ? 'glock18' : 'usps';
+      this.stocks.clear();
+      this.ensureStock(this.pistolId);
+
+      this.bots.forEach((b) => {
+        b.money = FPS_CONSTANTS.START_MONEY;
+        b.armor = 0;
+        b.hasHelmet = false;
+        b.hasDefuseKit = false;
+        b.grenades = [];
+        b.weaponId = b.team === this.bomberTeam ? 'glock18' : 'usps';
+      });
+    }
+
     this.bombPlanted = false;
+    this.plantedSiteId = null;
+    this.bombDropped = false;
+    this.bombCarrierId = null;
     this.bombTimer = 0;
+    this.bombBeepTimer = 0;
+    this.bombLedFlash = 0;
+    this.plantProgress = 0;
     this.defuseProgress = 0;
     this.bombMesh.visible = false;
+    this.bombBeaconRing.visible = false;
+    this.explosionShockwave.visible = false;
+    this.explosionShockTimer = 0;
     this.roundPhase = 'buy';
     this.phaseTimer = FPS_CONSTANTS.BUY_PHASE_TIME;
-    this.roundBannerText = initial ? null : this.roundBannerText;
+    if (roleSwap) {
+      const playerIsBomber = this.bomberTeam === 'blue';
+      this.roundBannerText = playerIsBomber
+        ? 'تعویض نقش! شما بمب‌گذار شدید · پول ریست شد'
+        : 'تعویض نقش! شما خنثی‌ساز شدید · پول ریست شد';
+      this.roundBannerWin = null;
+    } else if (!initial && isSuddenDeathRound(this.blueRounds, this.redRounds, this.roundNumber)) {
+      this.roundBannerText = 'راند سرنوشت‌ساز ۵-۵! برنده قهرمان می‌شود';
+      this.roundBannerWin = null;
+    } else {
+      this.roundBannerText = initial ? null : this.roundBannerText;
+    }
+
     this.damageFlash = 0;
     this.flashBlind = 0;
     this.hitMarkerTimer = 0;
@@ -913,7 +1144,7 @@ export class FpsEngine {
     this.dualLeftMuzzleTimer = 0;
     this.dualLeftRecoil = 0;
 
-    // Reset player to Blue spawn, keeping surviving guns & armor!
+    // Reset player to Blue spawn, keeping surviving guns & armor (unless role swapped)!
     const sp = this.map.blueSpawns[0];
     this.px = sp.x;
     this.py = sp.y;
@@ -941,7 +1172,10 @@ export class FpsEngine {
     this.stocks.set(this.pistolId, { mag: pSpec.magSize, reserve: pSpec.maxReserve });
     this.applyActiveViewModelVisibility();
 
-    // Bots buy equipment based on economy & difficulty!
+    // Assign one site priority per round for coordinated bomber bots & split defusers across A and B
+    const roundBomberSite: 'A' | 'B' = Math.random() < 0.5 ? 'A' : 'B';
+
+    // Bots buy equipment based on economy, role & difficulty!
     let blueIdx = 1;
     let redIdx = 0;
     for (const b of this.bots) {
@@ -976,6 +1210,7 @@ export class FpsEngine {
       b.escapeTimer = 0;
       const teamIdx = b.team === 'blue' ? blueIdx - 2 : redIdx - 1;
       const totalTeam = b.team === 'blue' ? BLUE_BOT_ROSTER.length : RED_BOT_ROSTER.length;
+      b.targetBombSiteId = b.team === this.bomberTeam ? roundBomberSite : teamIdx % 2 === 0 ? 'A' : 'B';
       const startWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
       const laneWp = assignTeamLaneWaypoint(this.map.waypoints, b.team, Math.max(0, teamIdx), totalTeam);
       b.waypointId = startWp;
@@ -987,7 +1222,7 @@ export class FpsEngine {
       b.rig.bodyPivot.rotation.set(0, b.yaw, 0);
       b.rig.hpBarBg.visible = false;
       b.fireCooldown = 0.5 + Math.random() * 0.4;
-      this.botAutoBuy(b);
+      this.botAutoBuy(b, roleSwap);
       const wSpec = getItem(b.weaponId);
       b.ammoInMag = wSpec.magSize;
       b.reloadDuration = wSpec.reloadTime;
@@ -999,6 +1234,18 @@ export class FpsEngine {
         dead: false, deathProgress: 0, deathVariant: b.deathVariant,
       });
     }
+
+    // Assign bomb to ONE random member of bomberTeam
+    const carrierPool: string[] = [];
+    if (this.bomberTeam === 'blue') carrierPool.push('player');
+    for (const b of this.bots) {
+      if (b.team === this.bomberTeam) carrierPool.push(b.id);
+    }
+    this.bombCarrierId = carrierPool[Math.floor(Math.random() * carrierPool.length)] ?? null;
+    for (const b of this.bots) {
+      b.rig.setCarryingBomb(b.id === this.bombCarrierId);
+    }
+
     this.teamLastSeen.blue.timer = 0;
     this.teamLastSeen.red.timer = 0;
     this.emitHud(true);
@@ -1014,16 +1261,18 @@ export class FpsEngine {
     return 'rifle';
   }
 
-  private botAutoBuy(b: BotEntity): void {
+  private botAutoBuy(b: BotEntity, roleSwap = false): void {
+    const isDefuser = b.team !== this.bomberTeam;
     const plan = planBotBuy(
       b.team,
       b.money,
-      this.roundNumber,
+      roleSwap ? 1 : this.roundNumber,
       b.personality,
       this.settings.difficulty,
       b.weaponId,
       b.armor,
       b.hasHelmet,
+      isDefuser,
     );
     b.money = Math.max(0, b.money - plan.cost);
     if (plan.buyArmor) b.armor = 100;
@@ -1112,6 +1361,10 @@ export class FpsEngine {
         this.armor = 100;
         this.hasHelmet = true;
       } else if (item.gearKind === 'defuse_kit') {
+        if (this.bomberTeam === 'blue') {
+          this.audio.playBuy(false);
+          return { ok: false, reasonFa: 'در نقش بمب‌گذار نیاز به کیت نیست' };
+        }
         if (this.hasDefuseKit) return { ok: false, reasonFa: 'کیت خنثی‌سازی دارید' };
         this.hasDefuseKit = true;
       }
@@ -1119,7 +1372,8 @@ export class FpsEngine {
       if (this.hasTaser) return { ok: false, reasonFa: 'شوکر زئوس دارید' };
       this.hasTaser = true;
       this.stocks.set('zeus_x27', { mag: 1, reserve: 0 });
-      this.activeSlot = 3;
+      this.prevActiveSlot = this.activeSlot;
+      this.activeSlot = 5;
     } else if (item.subType === 'grenade' && item.grenadeKind) {
       if (this.grenades.length >= FPS_CONSTANTS.MAX_GRENADES) {
         this.audio.playBuy(false);
@@ -1167,6 +1421,7 @@ export class FpsEngine {
       this.blueLossStreak = 0;
       this.redLossStreak += 1;
       this.profile.roundsWon += 1;
+      this.onMissionEvent?.('rounds_won', 1);
     } else {
       this.redRounds += 1;
       this.redLossStreak = 0;
@@ -1249,6 +1504,10 @@ export class FpsEngine {
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
     this.resizeObserver?.disconnect();
+    this.skinHalos.forEach((h) => {
+      h.mesh.geometry.dispose();
+      (h.mesh.material as THREE.Material).dispose();
+    });
     this.textures.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
@@ -1309,7 +1568,11 @@ export class FpsEngine {
       this.fireHeldMouse = true;
       this.fireJustPressed = true;
     } else if (e.button === 2) {
-      this.toggleScope();
+      if (this.activeSlot === 3) {
+        if (this.alive && this.fireCooldown <= 0) this.firePlayerKnife(true);
+      } else {
+        this.toggleScope();
+      }
     }
   };
 
@@ -1350,8 +1613,15 @@ export class FpsEngine {
       if (code === 'Digit2') this.selectSlot(2);
       if (code === 'Digit3') this.selectSlot(3);
       if (code === 'Digit4') this.selectSlot(4);
-      if (code === 'KeyQ') this.cycleSlot(-1);
-      if (code === 'KeyF') this.toggleScope();
+      if (code === 'Digit5') this.selectSlot(5);
+      if (code === 'KeyQ') this.quickSwitchSlot();
+      if (code === 'KeyF') {
+        if (this.activeSlot === 3) {
+          if (this.alive && this.fireCooldown <= 0) this.firePlayerKnife(true);
+        } else {
+          this.toggleScope();
+        }
+      }
       if (code === 'KeyE') this.defuseHeld = true;
     }
   };
@@ -1493,6 +1763,10 @@ export class FpsEngine {
 
   public toggleScope(): void {
     if (this.mode !== 'playing' || !this.alive || this.reloading) return;
+    if (this.activeSlot === 3) {
+      if (this.fireCooldown <= 0) this.firePlayerKnife(true);
+      return;
+    }
     const spec = getItem(this.getActiveItemId());
     if (spec.subType === 'grenade' || spec.subType === 'taser') return;
     if (spec.scopeLevels === 2) {
@@ -1514,7 +1788,7 @@ export class FpsEngine {
   public selectSlot(slot: ActiveSlot): void {
     if (this.mode !== 'playing' || !this.alive) return;
     if (slot === 1 && !this.primaryId) return;
-    if (slot === 3 && !this.hasTaser) return;
+    if (slot === 5 && !this.hasTaser) return;
     if (slot === 4) {
       if (this.grenades.length === 0) return;
       if (this.activeSlot === 4) {
@@ -1522,11 +1796,13 @@ export class FpsEngine {
       }
     }
     if (this.activeSlot === slot && slot !== 4) return;
+    if (this.activeSlot !== slot) this.prevActiveSlot = this.activeSlot;
     this.activeSlot = slot;
     this.reloading = false;
     this.reloadTimer = 0;
     this.scopeZoomLevel = 0;
     this.inspectTimer = 0;
+    this.meleeAnimTimer = 0;
     this.switchAnim = 1.0;
     this.fireCooldown = Math.min(this.fireCooldown, 0.14);
     this.applyActiveViewModelVisibility();
@@ -1534,19 +1810,36 @@ export class FpsEngine {
     this.emitHud(true);
   }
 
+  public quickSwitchSlot(): void {
+    if (this.mode !== 'playing' || !this.alive) return;
+    const isSlotAvailable = (slot: ActiveSlot): boolean => {
+      if (slot === 1) return Boolean(this.primaryId);
+      if (slot === 2 || slot === 3) return true;
+      if (slot === 4) return this.grenades.length > 0;
+      if (slot === 5) return this.hasTaser;
+      return false;
+    };
+    if (this.prevActiveSlot !== this.activeSlot && isSlotAvailable(this.prevActiveSlot)) {
+      this.selectSlot(this.prevActiveSlot);
+    } else {
+      this.cycleSlot(-1);
+    }
+  }
+
   public cycleSlot(dir: 1 | -1): void {
     const avail: ActiveSlot[] = [];
     if (this.primaryId) avail.push(1);
     avail.push(2);
-    if (this.hasTaser) avail.push(3);
+    avail.push(3);
     if (this.grenades.length > 0) avail.push(4);
+    if (this.hasTaser) avail.push(5);
     const idx = avail.indexOf(this.activeSlot);
     const next = avail[(idx + dir + avail.length) % avail.length];
     this.selectSlot(next);
   }
 
   public triggerReload(): void {
-    if (this.mode !== 'playing' || !this.alive || this.reloading) return;
+    if (this.mode !== 'playing' || !this.alive || this.reloading || this.activeSlot === 3) return;
     const id = this.getActiveItemId();
     const spec = getItem(id);
     if (spec.subType === 'grenade' || spec.subType === 'taser') return;
@@ -1642,6 +1935,7 @@ export class FpsEngine {
     this.updateParticles(dt);
     this.updateShells(dt);
     this.updateBursts(dt);
+    this.updateSkinHalos(dt);
     this.renderer.render(this.scene, this.camera);
 
     this.hudTimer += dt;
@@ -1670,6 +1964,14 @@ export class FpsEngine {
 
     this.phaseTimer = Math.max(0, this.phaseTimer - dt);
 
+    if (this.explosionShockTimer > 0) {
+      this.explosionShockTimer -= dt;
+      const p = Math.max(0, 1 - this.explosionShockTimer / 0.85);
+      this.explosionShockwave.scale.setScalar(1 + p * 16);
+      (this.explosionShockwave.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.72 * (1 - p));
+      if (this.explosionShockTimer <= 0) this.explosionShockwave.visible = false;
+    }
+
     if (this.roundPhase === 'buy') {
       if (this.phaseTimer <= 0) {
         this.roundPhase = 'live';
@@ -1677,53 +1979,171 @@ export class FpsEngine {
         this.roundBannerText = null;
       }
     } else if (this.roundPhase === 'live') {
-      // Bomb auto-plant event at site A when time passes 38s left and red is still alive
-      const redAliveCount = this.bots.filter((b) => b.team === 'red' && b.alive).length;
-      if (!this.bombPlanted && this.phaseTimer < 52 && redAliveCount > 0) {
-        this.bombPlanted = true;
-        this.bombTimer = FPS_CONSTANTS.BOMB_TIMER;
-        this.bombMesh.position.set(this.map.bombSite.x, this.map.bombSite.y, this.map.bombSite.z);
-        this.bombMesh.visible = true;
-        this.roundBannerText = 'بمب در سایت A کار گذاشته شد!';
-        this.roundBannerWin = false;
+      // Dropped bomb pickup check (only bomberTeam members can pick up dropped bomb)
+      if (this.bombDropped && !this.bombPlanted) {
+        this.bombBeaconRing.rotation.z += dt * 2.4;
+        const pulse = 0.88 + Math.sin(this.titleTime * 7) * 0.14;
+        this.bombBeaconRing.scale.setScalar(pulse);
+
+        if (
+          this.bomberTeam === 'blue' &&
+          this.alive &&
+          Math.hypot(this.px - this.bombDropX, this.pz - this.bombDropZ) <= 1.85 &&
+          Math.abs(this.py - this.bombDropY) < 1.6
+        ) {
+          this.bombCarrierId = 'player';
+          this.bombDropped = false;
+          this.bombMesh.visible = false;
+          this.bombBeaconRing.visible = false;
+          this.audio.playSwitch();
+          this.roundBannerText = 'شما بمب را برداشتید!';
+          this.roundBannerWin = true;
+        } else {
+          const pickerBot = this.bots.find(
+            (b) =>
+              b.alive &&
+              b.team === this.bomberTeam &&
+              Math.hypot(b.x - this.bombDropX, b.z - this.bombDropZ) <= 1.85 &&
+              Math.abs(b.y - this.bombDropY) < 1.6,
+          );
+          if (pickerBot) {
+            this.bombCarrierId = pickerBot.id;
+            this.bombDropped = false;
+            this.bombMesh.visible = false;
+            this.bombBeaconRing.visible = false;
+            pickerBot.rig.setCarryingBomb(true);
+            this.audio.playSwitch();
+          }
+        }
       }
+
+      // Bomb Planting (Player or Bomber Bot carrying the bomb inside Site A or B)
+      if (!this.bombPlanted && !this.bombDropped && this.bombCarrierId) {
+        let plantedNow = false;
+        let activePlantSite: (typeof this.map.bombSites)[number] | null = null;
+        let planterName = '';
+
+        if (this.bombCarrierId === 'player' && this.bomberTeam === 'blue' && this.alive) {
+          const nearSite = this.map.bombSites.find(
+            (s) => Math.hypot(this.px - s.x, this.pz - s.z) <= s.radius + 0.5 && Math.abs(this.py - s.y) < 1.8,
+          );
+          if (nearSite && this.defuseHeld) {
+            activePlantSite = nearSite;
+            planterName = 'شما';
+          }
+        } else {
+          const carrierBot = this.bots.find(
+            (b) => b.alive && b.id === this.bombCarrierId && b.aiState === 'plant',
+          );
+          if (carrierBot) {
+            const site =
+              this.map.bombSites.find((s) => s.id === carrierBot.targetBombSiteId) ?? this.map.bombSites[0];
+            if (Math.hypot(carrierBot.x - site.x, carrierBot.z - site.z) <= site.radius + 0.45) {
+              activePlantSite = site;
+              planterName = carrierBot.nameFa;
+            }
+          }
+        }
+
+        if (activePlantSite) {
+          this.plantProgress += dt / FPS_CONSTANTS.BOMB_PLANT_TIME;
+          if (this.plantProgress >= 1) {
+            this.plantBombAtSite(activePlantSite, planterName);
+            plantedNow = true;
+          }
+        } else {
+          this.plantProgress = 0;
+        }
+        void plantedNow;
+      } else {
+        this.plantProgress = 0;
+      }
+
+      // Planted bomb countdown, accelerating beep + LED flash, defuse (with kit bonus), and explosion
       if (this.bombPlanted) {
         this.bombTimer -= dt;
-        const distBomb = Math.hypot(this.px - this.map.bombSite.x, this.pz - this.map.bombSite.z);
-        const playerDefusing = this.alive && distBomb <= this.map.bombSite.radius + 0.6 && this.defuseHeld;
-        const defusingBot = this.bots.find((b) => b.alive && b.team === 'blue' && b.aiState === 'defuse' && Math.hypot(b.x - this.map.bombSite.x, b.z - this.map.bombSite.z) <= this.map.bombSite.radius + 0.9);
+        this.bombBeepTimer -= dt;
+        this.bombLedFlash = Math.max(0, this.bombLedFlash - dt);
+
+        if (this.bombBeepTimer <= 0 && this.bombTimer > 0) {
+          const interval = getBombBeepInterval(this.bombTimer, FPS_CONSTANTS.BOMB_TIMER);
+          this.bombBeepTimer = interval;
+          this.bombLedFlash = Math.min(0.11, interval * 0.48);
+          const urgency = 1 - Math.max(0, Math.min(1, this.bombTimer / FPS_CONSTANTS.BOMB_TIMER));
+          const site = this.getPlantedSite();
+          const dist = Math.hypot(site.x - this.px, site.z - this.pz);
+          const vol = Math.max(0.06, 0.36 * (1 - Math.min(1, dist / 52)));
+          const pan = computeStereoPan(this.px, this.pz, this.yaw, site.x, site.z);
+          this.audio.playBombBeep(urgency, vol, pan);
+        }
+        this.bombLedMat.color.setHex(this.bombLedFlash > 0 ? 0xff3838 : 0x4a0b0b);
+
+        const site = this.getPlantedSite();
+        const defuserTeam: TeamId = this.bomberTeam === 'red' ? 'blue' : 'red';
+        const distBomb = Math.hypot(this.px - site.x, this.pz - site.z);
+        const playerDefusing =
+          defuserTeam === 'blue' &&
+          this.alive &&
+          distBomb <= site.radius + 0.6 &&
+          this.defuseHeld;
+        const defusingBot = this.bots.find(
+          (b) =>
+            b.alive &&
+            b.team === defuserTeam &&
+            b.aiState === 'defuse' &&
+            Math.hypot(b.x - site.x, b.z - site.z) <= site.radius + 0.9,
+        );
         if (playerDefusing) {
           this.defuseProgress += dt / getDefuseDuration(this.hasDefuseKit);
           if (this.defuseProgress >= 1) {
-            this.endRound('blue', 'بمب خنثی شد');
+            this.onMissionEvent?.('bomb_actions', 1);
+            this.endRound(defuserTeam, 'بمب خنثی شد');
           }
         } else if (defusingBot) {
           this.defuseProgress += dt / getDefuseDuration(defusingBot.hasDefuseKit);
           if (this.defuseProgress >= 1) {
-            this.endRound('blue', `${defusingBot.nameFa} بمب را خنثی کرد`);
+            this.endRound(defuserTeam, `${defusingBot.nameFa} بمب را خنثی کرد`);
           }
         } else {
           this.defuseProgress = 0;
         }
-        if (this.bombTimer <= 0) {
-          this.spawnParticles(this.map.bombSite.x, 1.2, this.map.bombSite.z, 26, 0xff7043, 12);
-          this.audio.playGrenade('he');
-          this.endRound('red', 'بمب منفجر شد');
+
+        if (this.bombTimer <= 0 && this.roundPhase === 'live') {
+          this.triggerBigBombExplosion(site);
+          this.endRound(this.bomberTeam, 'بمب منفجر شد');
         }
       } else if (this.phaseTimer <= 0) {
-        this.endRound('blue', 'پایان زمان');
+        const defuserTeam: TeamId = this.bomberTeam === 'red' ? 'blue' : 'red';
+        this.endRound(defuserTeam, 'پایان زمان');
       }
 
-      // Team elimination checks
+      // Team elimination checks (respecting bomber/defuser swap!)
       const blueAlive = (this.alive ? 1 : 0) + this.bots.filter((b) => b.team === 'blue' && b.alive).length;
-      if (redAliveCount === 0 && !this.bombPlanted) this.endRound('blue', 'حذف تیم حریف');
-      else if (blueAlive === 0) this.endRound('red', 'حذف تیم شما');
+      const redAlive = this.bots.filter((b) => b.team === 'red' && b.alive).length;
+      const bomberAlive = this.bomberTeam === 'blue' ? blueAlive : redAlive;
+      const defuserAlive = this.bomberTeam === 'blue' ? redAlive : blueAlive;
+      const defuserTeam: TeamId = this.bomberTeam === 'red' ? 'blue' : 'red';
+
+      if (this.roundPhase === 'live') {
+        if (defuserAlive === 0) {
+          this.endRound(this.bomberTeam, defuserTeam === 'red' ? 'حذف تیم حریف' : 'حذف تیم شما');
+        } else if (bomberAlive === 0 && !this.bombPlanted) {
+          this.endRound(defuserTeam, this.bomberTeam === 'red' ? 'حذف تیم بمب‌گذار' : 'حذف تیم شما');
+        }
+      }
     } else if (this.roundPhase === 'round_end') {
       if (this.phaseTimer <= 0) {
-        if (this.blueRounds >= FPS_CONSTANTS.ROUNDS_TO_WIN || this.redRounds >= FPS_CONSTANTS.ROUNDS_TO_WIN) {
-          const won = this.blueRounds >= FPS_CONSTANTS.ROUNDS_TO_WIN;
+        const outcome = evaluateMatchOutcome(this.blueRounds, this.redRounds, this.roundNumber);
+        if (outcome.over && outcome.winner) {
+          const won = outcome.winner === 'blue';
+          const reward = computeMatchWinCoins(won);
+          this.matchRewardCoins = reward;
           this.profile.matchesPlayed += 1;
-          if (won) this.profile.matchesWon += 1;
+          if (won) {
+            this.profile.matchesWon += 1;
+            this.onMissionEvent?.('matches_won', 1);
+          }
+          if (reward > 0) this.profile.coins += reward;
           this.saveCurrentProfile();
           document.exitPointerLock?.();
           this.handleBlur();
@@ -1745,6 +2165,82 @@ export class FpsEngine {
     this.updateGrenades(dt);
     this.updateHazards(dt);
     this.updateViewModel(dt);
+  }
+
+  private plantBombAtSite(site: { id: 'A' | 'B'; x: number; y: number; z: number }, planterName: string): void {
+    this.bombPlanted = true;
+    this.plantedSiteId = site.id;
+    this.bombDropped = false;
+    this.bombCarrierId = null;
+    this.plantProgress = 0;
+    this.defuseProgress = 0;
+    this.bombTimer = FPS_CONSTANTS.BOMB_TIMER;
+    this.bombBeepTimer = 0.25;
+    this.bombLedFlash = 0.14;
+    this.bombMesh.position.set(site.x, site.y, site.z);
+    this.bombMesh.visible = true;
+    this.bombBeaconRing.visible = false;
+    for (const b of this.bots) b.rig.setCarryingBomb(false);
+    this.audio.playBombPlanted();
+    if (planterName === 'شما') this.onMissionEvent?.('bomb_actions', 1);
+    this.roundBannerText = `${planterName} بمب را در سایت ${site.id} کار گذاشت!`;
+    this.roundBannerWin = this.bomberTeam === 'blue';
+    this.emitHud(true);
+  }
+
+  private triggerBigBombExplosion(site: { x: number; y: number; z: number }): void {
+    const pan = computeStereoPan(this.px, this.pz, this.yaw, site.x, site.z);
+    this.audio.playBombExplosion(pan);
+    this.bombMesh.visible = false;
+    this.explosionShockwave.position.set(site.x, site.y + 0.5, site.z);
+    this.explosionShockwave.scale.setScalar(1);
+    this.explosionShockwave.visible = true;
+    this.explosionShockTimer = 0.85;
+    this.screenShake = 1.0;
+
+    // Multi-layered fireball + debris cloud
+    this.spawnParticles(site.x, site.y + 1.0, site.z, 48, 0xff6b35, 16);
+    this.spawnParticles(site.x, site.y + 1.8, site.z, 36, 0xffd54f, 13);
+    this.spawnParticles(site.x, site.y + 2.4, site.z, 32, 0x3d3d3d, 9.5);
+    this.spawnCartoonBurst(site.x, site.y + 2.2, site.z, true);
+
+    const blastSpec = getItem('he_grenade');
+    for (const b of this.bots) {
+      if (!b.alive) continue;
+      const d = Math.hypot(b.x - site.x, b.z - site.z);
+      if (d < 16) {
+        const dmg = Math.round(220 * (1 - d / 17.5));
+        this.damageBot(b, dmg, false, blastSpec, 'بمب C4', false);
+      }
+    }
+    if (this.alive) {
+      const dp = Math.hypot(this.px - site.x, this.pz - site.z);
+      if (dp < 16) {
+        const pDmg = Math.round(200 * (1 - dp / 17.5));
+        this.hp = Math.max(0, this.hp - pDmg);
+        this.damageFlash = 1.0;
+        if (this.hp <= 0) {
+          this.alive = false;
+          this.deaths += 1;
+          this.profile.deaths += 1;
+        }
+      }
+    }
+  }
+
+  private handleBombCarrierDeath(victimId: string, x: number, y: number, z: number): void {
+    if (this.bombPlanted || this.bombCarrierId !== victimId) return;
+    this.bombCarrierId = null;
+    this.bombDropped = true;
+    this.plantProgress = 0;
+    this.bombDropX = x;
+    this.bombDropY = sampleFloorHeight(x, y + 0.3, z, 0.3, this.map);
+    this.bombDropZ = z;
+    this.bombMesh.position.set(this.bombDropX, this.bombDropY, this.bombDropZ);
+    this.bombMesh.visible = true;
+    this.bombBeaconRing.visible = true;
+    this.bombLedMat.color.setHex(0xffd54f);
+    for (const b of this.bots) b.rig.setCarryingBomb(false);
   }
 
   private updatePlayer(dt: number): void {
@@ -1777,7 +2273,10 @@ export class FpsEngine {
     const wishX = fwdX * fIn + rightX * rIn;
     const wishZ = fwdZ * fIn + rightZ * rIn;
 
-    const spec = getItem(this.getActiveItemId());
+    const isKnife = this.activeSlot === 3;
+    const knifeSpec = isKnife ? getKnifeDef(this.cosmetics.equippedKnifeId) : null;
+    const spec = isKnife ? getItem('glock18') : getItem(this.getActiveItemId());
+    const activeMoveSpeedMult = knifeSpec ? knifeSpec.moveSpeedMult : spec.moveSpeedMult;
     const autoSprint = Math.hypot(this.touchMoveX, this.touchMoveY) > 0.9 && this.touchMoveY > 0.55;
     this.sprinting = !this.crouching && this.scopeZoomLevel === 0 && !this.sliding && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || autoSprint) && fIn > 0.2;
 
@@ -1790,7 +2289,7 @@ export class FpsEngine {
       if (this.slideTimer <= 0 || !this.grounded) this.sliding = false;
     } else {
       const baseSpeed = this.crouching ? FPS_CONSTANTS.CROUCH_SPEED : this.sprinting ? FPS_CONSTANTS.SPRINT_SPEED : FPS_CONSTANTS.WALK_SPEED;
-      const targetSpeed = baseSpeed * spec.moveSpeedMult * (this.scopeZoomLevel > 0 ? 0.58 : 1.0);
+      const targetSpeed = baseSpeed * activeMoveSpeedMult * (this.scopeZoomLevel > 0 ? 0.58 : 1.0);
       const accel = this.grounded ? FPS_CONSTANTS.GROUND_ACCEL : FPS_CONSTANTS.AIR_ACCEL;
       if (len > 0.05) {
         const tx = wishX * targetSpeed;
@@ -1855,8 +2354,9 @@ export class FpsEngine {
     this.triggerAnim = Math.max(0, this.triggerAnim - dt * 14);
     this.switchAnim = Math.max(0, this.switchAnim - dt * 4.8);
     this.inspectTimer = Math.max(0, this.inspectTimer - dt);
+    this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
 
-    if (this.reloading) {
+    if (this.reloading && !isKnife) {
       this.reloadTimer -= dt;
       const prog = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
       if (!this.reloadMagInPlayed && prog >= 0.52) {
@@ -1880,9 +2380,15 @@ export class FpsEngine {
     }
 
     const held = this.fireHeldMouse || this.fireHeldTouch;
-    const wantsFire = spec.auto ? held : this.fireJustPressed || (this.fireHeldTouch && this.fireCooldown <= 0);
+    const wantsFire = isKnife
+      ? held || this.fireJustPressed
+      : spec.auto
+        ? held
+        : this.fireJustPressed || (this.fireHeldTouch && this.fireCooldown <= 0);
     if (wantsFire && this.fireCooldown <= 0 && !this.reloading) {
-      if (spec.subType === 'grenade' && spec.grenadeKind) {
+      if (isKnife) {
+        this.firePlayerKnife(false);
+      } else if (spec.subType === 'grenade' && spec.grenadeKind) {
         this.throwPlayerGrenade();
       } else {
         const st = this.ensureStock(spec.id);
@@ -1897,7 +2403,7 @@ export class FpsEngine {
     this.fireJustPressed = false;
 
     // ADS blend + exact FOV interpolation
-    const adsTarget = this.scopeZoomLevel > 0 ? 1 : 0;
+    const adsTarget = !isKnife && this.scopeZoomLevel > 0 ? 1 : 0;
     this.adsBlend = THREE.MathUtils.damp(this.adsBlend, adsTarget, 26, dt);
     const baseFov = this.sliding ? FPS_CONSTANTS.SLIDE_FOV : this.sprinting ? FPS_CONSTANTS.SPRINT_FOV : FPS_CONSTANTS.DEFAULT_FOV;
     const targetZoomFov = this.scopeZoomLevel === 2 ? Math.max(12, spec.adsFov * 0.56) : spec.adsFov;
@@ -1919,7 +2425,7 @@ export class FpsEngine {
     this.camera.updateMatrixWorld();
 
     // Hide 3D model when inside full-screen telescopic sniper scope overlay
-    this.viewModelAnchor.visible = !(spec.hasScopeOverlay && this.adsBlend > 0.65);
+    this.viewModelAnchor.visible = !(!isKnife && spec.hasScopeOverlay && this.adsBlend > 0.65);
     const hSpeed = Math.hypot(this.pvx, this.pvz);
     if (this.grounded && hSpeed > 0.8 && !this.sliding) {
       this.walkBob += hSpeed * dt * 1.45;
@@ -1994,9 +2500,9 @@ export class FpsEngine {
     const baseSpread = THREE.MathUtils.lerp(spec.hipSpread, spec.adsSpread, this.adsBlend);
     const spreadRad = baseSpread + spec.moveSpread * moveFactor * (1 - this.adsBlend * 0.78) + this.recoilAccum * spec.recoilYaw * 0.45;
 
-    // Build orthonormal basis around camera exact center ray
-    const right = new THREE.Vector3().crossVectors(camDir, _up).normalize();
-    const up = new THREE.Vector3().crossVectors(right, camDir).normalize();
+    // Build orthonormal basis around camera exact center ray without allocating
+    const right = _vC.crossVectors(camDir, _up).normalize();
+    const up = _vD.crossVectors(right, camDir).normalize();
 
     let anyHit = false;
     let anyHeadshot = false;
@@ -2032,7 +2538,9 @@ export class FpsEngine {
       const endX = ox + ndx * bestDist;
       const endY = oy + ndy * bestDist;
       const endZ = oz + ndz * bestDist;
-      this.spawnTracer(muzzleWorld.x, muzzleWorld.y, muzzleWorld.z, endX, endY, endZ, spec.tracerColor, spec.subType === 'sniper' || spec.subType === 'taser' ? 0.22 : 0.085);
+      const eqSkin = getEquippedSkinForTarget(spec.id, this.cosmetics);
+      const tracerCol = eqSkin?.tracerColor ?? spec.tracerColor;
+      this.spawnTracer(muzzleWorld.x, muzzleWorld.y, muzzleWorld.z, endX, endY, endZ, tracerCol, spec.subType === 'sniper' || spec.subType === 'taser' ? 0.22 : 0.085);
 
       if (hitBot) {
         anyHit = true;
@@ -2063,6 +2571,76 @@ export class FpsEngine {
 
     if (st.mag === 0 && st.reserve > 0 && !this.reloading && spec.subType !== 'taser') {
       if (!spec.hasScopeOverlay) this.triggerReload();
+    }
+    this.emitHud(true);
+  }
+
+  private firePlayerKnife(heavy: boolean): void {
+    const knife = getKnifeDef(this.cosmetics.equippedKnifeId);
+    this.fireCooldown = heavy ? knife.stabCooldown : knife.slashCooldown;
+    this.meleeAnimDuration = heavy ? 0.34 : 0.24;
+    this.meleeAnimTimer = this.meleeAnimDuration;
+    this.meleeAnimHeavy = heavy;
+    this.inspectTimer = 0;
+    this.audio.playKnifeSlash(heavy);
+
+    this.camera.updateMatrixWorld();
+    const ox = this.camera.position.x;
+    const oy = this.camera.position.y;
+    const oz = this.camera.position.z;
+    const camDir = this.camera.getWorldDirection(_dir);
+
+    const worldDist = rayHitWorldDistance(ox, oy, oz, camDir.x, camDir.y, camDir.z, knife.range, this.map.solids);
+    let bestDist = worldDist;
+    let hitBot: BotEntity | null = null;
+    let hitHead = false;
+
+    for (const b of this.bots) {
+      if (!b.alive || b.team === 'blue') continue;
+      const h = rayHitTarget(ox, oy, oz, camDir.x, camDir.y, camDir.z, b.x, b.y, b.z, bestDist);
+      if (h && h.dist < bestDist) {
+        bestDist = h.dist;
+        hitBot = b;
+        hitHead = h.headshot;
+      }
+    }
+
+    const endX = ox + camDir.x * bestDist;
+    const endY = oy + camDir.y * bestDist;
+    const endZ = oz + camDir.z * bestDist;
+
+    if (hitBot) {
+      const bFwdX = -Math.sin(hitBot.yaw);
+      const bFwdZ = -Math.cos(hitBot.yaw);
+      const backstabDot = camDir.x * bFwdX + camDir.z * bFwdZ;
+      const isBackstab = backstabDot > 0.35;
+      const dmg = heavy ? (isBackstab ? knife.backstabDamage : knife.stabDamage) : knife.slashDamage;
+
+      const knifeSpec = {
+        ...getItem('glock18'),
+        id: knife.id,
+        subType: 'knife',
+        nameFa: knife.nameFa,
+        shortFa: knife.shortFa,
+        killReward: 1500,
+      } as ArsenalItem;
+
+      const killed = this.damageBot(hitBot, dmg, hitHead || isBackstab, knifeSpec, 'شما', true);
+      this.audio.playKnifeHit(true);
+      this.spawnParticles(endX, endY, endZ, isBackstab ? 12 : 7, isBackstab ? 0xffd54f : 0xff5252, 5.2);
+      this.hitMarkerTimer = 0.22;
+      this.hitMarkerHeadshot = isBackstab || hitHead;
+      this.hitMarkerKill = killed;
+      this.hitMarkerSeq += 1;
+      this.damageNumberText = isBackstab ? `پشت‌خنجر ${dmg}` : `${dmg}`;
+      this.damageNumberHeadshot = isBackstab;
+      this.damageNumberTimer = 0.65;
+      this.damageNumberSeq += 1;
+      this.audio.playHitMarker(isBackstab, killed);
+    } else if (bestDist < knife.range - 0.05) {
+      // Metallic spark shower against walls/crates
+      this.audio.playKnifeHit(false);
+      this.spawnParticles(endX, endY, endZ, 8, 0xffd54f, 6.2);
     }
     this.emitHud(true);
   }
@@ -2255,6 +2833,7 @@ export class FpsEngine {
       bot.deathVariant = (Math.floor(Math.random() * 3) as BotDeathVariant);
       bot.rig.hpBarBg.visible = false;
       bot.rig.gunFlash.visible = false;
+      this.handleBombCarrierDeath(bot.id, bot.x, bot.y, bot.z);
       this.spawnParticles(bot.x, bot.y + 1.1, bot.z, 14, headshot ? 0xffd54f : 0xff5252, 6.8);
       this.spawnCartoonBurst(bot.x, bot.y + 1.18, bot.z, headshot);
 
@@ -2266,6 +2845,17 @@ export class FpsEngine {
         this.profile.moneyEarned += spec.killReward;
         this.profile.killsByWeapon[spec.id] = (this.profile.killsByWeapon[spec.id] ?? 0) + 1;
         if (headshot) { this.headshots += 1; this.profile.headshots += 1; }
+
+        this.onMissionEvent?.('kills', 1);
+        if (headshot) this.onMissionEvent?.('headshots', 1);
+        if (spec.subType === 'knife' || spec.subType === 'pistol') {
+          this.onMissionEvent?.('melee_pistol_kills', 1);
+        }
+
+        const killSkin = getEquippedSkinForTarget(spec.id, this.cosmetics);
+        if (killSkin?.killEffect) {
+          this.spawnSkinKillEffect(bot.x, bot.y + 1.15, bot.z, killSkin.killEffect);
+        }
 
         this.lastKillSeq += 1;
         this.lastKillTimer = 2.2;
@@ -2320,6 +2910,7 @@ export class FpsEngine {
       this.deaths += 1;
       this.profile.deaths += 1;
       this.scopeZoomLevel = 0;
+      this.handleBombCarrierDeath('player', this.px, this.py, this.pz);
       attacker.kills += 1;
       if (headshot) attacker.headshots += 1;
       const aSpec = getItem(attacker.weaponId);
@@ -2494,8 +3085,23 @@ export class FpsEngine {
         }
       }
 
+      // Determine closest bomber bot to dropped bomb if bomb is on the ground
+      let closestDropPickerId: string | null = null;
+      if (this.bombDropped && !this.bombPlanted) {
+        let bestDropD = Infinity;
+        for (const cand of this.bots) {
+          if (!cand.alive || cand.team !== this.bomberTeam) continue;
+          const dd = Math.hypot(cand.x - this.bombDropX, cand.z - this.bombDropZ);
+          if (dd < bestDropD) { bestDropD = dd; closestDropPickerId = cand.id; }
+        }
+      }
+
       // Determine Tactical AI State
-      const distBomb = Math.hypot(this.map.bombSite.x - b.x, this.map.bombSite.z - b.z);
+      const isBomber = b.team === this.bomberTeam;
+      const activeSite = this.bombPlanted
+        ? this.getPlantedSite()
+        : this.map.bombSites.find((s) => s.id === b.targetBombSiteId) ?? this.map.bombSites[0];
+
       if (b.reloadTimer > 0 && b.coverTimer <= 0 && hasTarget && Math.random() < cfg.useCoverProb) {
         const cover = pickCoverSpot(b.x, b.y, b.z, targetX, targetZ, this.map.solids, this.map.halfSize);
         if (cover) {
@@ -2504,9 +3110,24 @@ export class FpsEngine {
           b.coverTimer = Math.max(1.2, b.reloadTimer);
           b.aiState = 'take_cover';
         }
-      } else if (this.roundPhase === 'live' && b.team === 'blue' && this.bombPlanted && !hasTarget && b.hp > 25) {
+      } else if (this.roundPhase === 'live' && !isBomber && this.bombPlanted && !hasTarget && b.hp > 18) {
         b.aiState = 'defuse';
-      } else if (this.roundPhase === 'live' && b.team === 'red' && !this.bombPlanted && this.phaseTimer < 62 && !hasTarget && distBomb > 3.5) {
+      } else if (
+        this.roundPhase === 'live' &&
+        isBomber &&
+        this.bombDropped &&
+        !this.bombPlanted &&
+        b.id === closestDropPickerId &&
+        !hasTarget
+      ) {
+        b.aiState = 'pickup_bomb';
+      } else if (
+        this.roundPhase === 'live' &&
+        isBomber &&
+        !this.bombPlanted &&
+        this.bombCarrierId === b.id &&
+        !hasTarget
+      ) {
         b.aiState = 'plant';
       } else if (b.coverTimer > 0) {
         b.aiState = b.hp < 32 ? 'retreat' : 'take_cover';
@@ -2541,7 +3162,12 @@ export class FpsEngine {
         b.aiState = 'patrol';
       }
 
-      const baseSpeed = (b.aiState === 'engage' ? 4.85 : 5.75) * cfg.moveSpeedMult;
+      const knifeSprint =
+        !hasTarget &&
+        b.lastSeenTimer <= 0 &&
+        b.reloadTimer <= 0 &&
+        (b.aiState === 'patrol' || b.aiState === 'pickup_bomb');
+      const baseSpeed = (b.aiState === 'engage' ? 4.85 : knifeSprint ? 6.45 : 5.75) * cfg.moveSpeedMult;
       b.crouching = false;
 
       // Wall-tangent stuck escape overrides steering briefly if jammed
@@ -2561,15 +3187,31 @@ export class FpsEngine {
           b.vz = 0;
           b.crouching = true;
         }
-      } else if (b.aiState === 'defuse' || b.aiState === 'plant') {
-        const dx = this.map.bombSite.x - b.x;
-        const dz = this.map.bombSite.z - b.z;
+      } else if (b.aiState === 'pickup_bomb') {
+        const dx = this.bombDropX - b.x;
+        const dz = this.bombDropZ - b.z;
         const d = Math.hypot(dx, dz);
-        if (d > 2.4) {
-          if (b.path.length === 0) {
-            const sWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
-            const gWp = nearestWaypointId(this.map.waypoints, this.map.bombSite.x, this.map.bombSite.y, this.map.bombSite.z);
-            b.path = findWaypointPath(this.map.waypoints, sWp, gWp);
+        if (d > 3.5) {
+          const gWp = nearestWaypointId(this.map.waypoints, this.bombDropX, this.bombDropY, this.bombDropZ);
+          if (b.goalWaypointId !== gWp || b.path.length === 0) {
+            b.goalWaypointId = gWp;
+            b.path = findWaypointPath(this.map.waypoints, nearestWaypointId(this.map.waypoints, b.x, b.y, b.z), gWp);
+          }
+          followPathToward(b, baseSpeed * 1.06);
+        } else if (d > 0.1) {
+          b.vx = (dx / d) * baseSpeed * 1.06;
+          b.vz = (dz / d) * baseSpeed * 1.06;
+          b.yaw += normalizeAngle(Math.atan2(-dx, -dz) - b.yaw) * Math.min(1, dt * 8);
+        }
+      } else if (b.aiState === 'defuse' || b.aiState === 'plant') {
+        const dx = activeSite.x - b.x;
+        const dz = activeSite.z - b.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 2.3) {
+          const gWp = nearestWaypointId(this.map.waypoints, activeSite.x, activeSite.y, activeSite.z);
+          if (b.goalWaypointId !== gWp || b.path.length === 0) {
+            b.goalWaypointId = gWp;
+            b.path = findWaypointPath(this.map.waypoints, nearestWaypointId(this.map.waypoints, b.x, b.y, b.z), gWp);
           }
           followPathToward(b, baseSpeed);
         } else {
@@ -2736,7 +3378,8 @@ export class FpsEngine {
         b.z - this.camera.position.z,
       );
       b.rig.setLod(distToCam > 22);
-      b.rig.setWeaponKind(this.weaponVisualKind(b.weaponId));
+      b.rig.setWeaponKind(knifeSprint ? 'knife' : this.weaponVisualKind(b.weaponId));
+      b.rig.updateCarrierBombBlink(this.titleTime);
       b.rig.applyAnim({
         horizSpeed: spd,
         strafeRatio,
@@ -2793,41 +3436,76 @@ export class FpsEngine {
 
   private updateViewModel(dt: number): void {
     const activeId = this.getActiveItemId();
-    const spec = getItem(activeId);
+    const isKnife = this.activeSlot === 3;
+    const spec = isKnife ? getItem('glock18') : getItem(activeId);
     const rig = this.getOrCreateViewModel(activeId);
-    rig.muzzleFlash.visible = this.muzzleTimer > 0;
+    rig.muzzleFlash.visible = !isKnife && this.muzzleTimer > 0;
     this.recoilKick = THREE.MathUtils.damp(this.recoilKick, 0, 16, dt);
     this.dualLeftRecoil = THREE.MathUtils.damp(this.dualLeftRecoil, 0, 16, dt);
+
+    updateWeaponRigEffects(rig, this.titleTime, dt);
 
     // Smoothly move from hip pose to EXACT sight-aligned ADS pose!
     const bobFade = Math.max(0, 1 - this.adsBlend * 1.15);
     const bobX = Math.sin(this.walkBob) * 0.011 * bobFade;
     const bobY = Math.abs(Math.cos(this.walkBob)) * 0.014 * bobFade;
-    const reloadDip = this.reloading ? Math.sin((1 - this.reloadTimer / this.reloadDuration) * Math.PI) * 0.2 : 0;
+    const reloadDip = !isKnife && this.reloading ? Math.sin((1 - this.reloadTimer / this.reloadDuration) * Math.PI) * 0.2 : 0;
     const switchDip = this.switchAnim * 0.22;
 
     const ix = THREE.MathUtils.lerp(rig.hipLocalPos.x, rig.adsLocalPos.x, this.adsBlend);
     const iy = THREE.MathUtils.lerp(rig.hipLocalPos.y, rig.adsLocalPos.y, this.adsBlend);
     const iz = THREE.MathUtils.lerp(rig.hipLocalPos.z, rig.adsLocalPos.z, this.adsBlend);
 
-    // Inspect weapon rotation showcase!
+    // Inspect & melee swing animations
     let insYaw = 0;
     let insRoll = 0;
     let insLift = 0;
-    if (this.inspectTimer > 0) {
+    let meleeFwd = 0;
+    let meleeLeft = 0;
+    let meleePitch = 0;
+    let meleeYaw = 0;
+    let meleeRoll = 0;
+
+    if (this.meleeAnimTimer > 0) {
+      const p = 1 - this.meleeAnimTimer / Math.max(0.05, this.meleeAnimDuration);
+      const wave = Math.sin(p * Math.PI);
+      if (this.meleeAnimHeavy) {
+        meleeFwd = -0.22 * wave;
+        meleeLeft = -0.05 * wave;
+        meleePitch = -0.45 * wave;
+        meleeRoll = 0.15 * wave;
+      } else {
+        meleeFwd = -0.15 * wave;
+        meleeLeft = -0.16 * wave;
+        meleeYaw = 0.72 * wave;
+        meleeRoll = -0.68 * wave;
+      }
+    } else if (this.inspectTimer > 0) {
       const p = 1 - this.inspectTimer / 1.9;
       const env = Math.sin(p * Math.PI);
-      insYaw = Math.sin(p * Math.PI * 2) * 0.55;
-      insRoll = -0.45 * env;
-      insLift = 0.05 * env;
+      if (isKnife) {
+        insYaw = p * Math.PI * 2;
+        insRoll = -0.55 * env;
+        insLift = 0.06 * env;
+      } else {
+        insYaw = Math.sin(p * Math.PI * 2) * 0.62;
+        insRoll = -0.52 * env;
+        insLift = 0.055 * env;
+      }
     }
 
-    this.viewModelAnchor.position.set(ix + bobX, iy - bobY - reloadDip - switchDip + insLift, iz + this.recoilKick * 0.11);
-    this.viewModelAnchor.rotation.set(
-      this.recoilKick * 0.11 - reloadDip * 1.15 - switchDip * 1.4,
-      (this.sprinting ? 0.14 : 0) + insYaw,
-      (this.sliding ? 0.22 : this.reloading ? -0.32 : 0) + insRoll,
+    this.viewModelAnchor.position.set(
+      ix + bobX + meleeLeft,
+      iy - bobY - reloadDip - switchDip + insLift,
+      iz + this.recoilKick * 0.11 + meleeFwd,
     );
+    this.viewModelAnchor.rotation.set(
+      this.recoilKick * 0.11 - reloadDip * 1.15 - switchDip * 1.4 + meleePitch,
+      (this.sprinting ? 0.14 : 0) + insYaw + meleeYaw,
+      (this.sliding ? 0.22 : this.reloading && !isKnife ? -0.32 : 0) + insRoll + meleeRoll,
+    );
+
+    if (isKnife) return;
 
     // Reload mag animation
     if (this.reloading) {
@@ -2840,8 +3518,17 @@ export class FpsEngine {
 
     // Bolt/slide blowback, shotgun pump rack, hammer snap, trigger pull, & dual-wield left pistol!
     if (rig.boltMesh) {
-      const kick = spec.model.boltAction ? Math.sin(this.pumpTimer * Math.PI * 2.2) * 0.07 * (this.pumpTimer > 0 ? 1 : 0) : this.recoilKick * 0.045;
-      rig.boltMesh.position.z = rig.boltRestZ + kick;
+      if (spec.model.boltAction) {
+        const activeBolt = this.pumpTimer > 0;
+        const bp = activeBolt ? 1 - this.pumpTimer / 0.45 : 0;
+        const slideBack = activeBolt ? Math.sin(bp * Math.PI) * 0.075 : 0;
+        const liftSpin = activeBolt ? Math.sin(Math.min(1, bp * 1.25) * Math.PI) * 0.62 : 0;
+        rig.boltMesh.position.z = rig.boltRestZ + slideBack;
+        rig.boltMesh.rotation.z = liftSpin;
+      } else {
+        rig.boltMesh.position.z = rig.boltRestZ + this.recoilKick * 0.045;
+        rig.boltMesh.rotation.z = 0;
+      }
     }
     if (rig.pumpMesh) {
       rig.pumpMesh.position.z = rig.pumpRestZ + Math.sin(this.pumpTimer * Math.PI * 2.2) * 0.075 * (this.pumpTimer > 0 ? 1 : 0);
@@ -2951,6 +3638,65 @@ export class FpsEngine {
     if (dirty) this.shellMesh.instanceMatrix.needsUpdate = true;
   }
 
+  private spawnSkinKillEffect(
+    x: number,
+    y: number,
+    z: number,
+    kind: 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald',
+  ): void {
+    const colorMap: Record<typeof kind, [number, number]> = {
+      saturn: [0xff3838, 0xffd54f],
+      starlight: [0xffd54f, 0xfff59d],
+      galaxy: [0x00e5ff, 0x9b59b6],
+      nebula: [0xc084fc, 0x7e22ce],
+      emerald: [0x2ed573, 0x55efc4],
+    };
+    const [primary, secondary] = colorMap[kind];
+    this.spawnParticles(x, y, z, 22, primary, 9.2);
+    this.spawnParticles(x, y + 0.3, z, 14, secondary, 7.6);
+    const halo = this.skinHalos[this.skinHaloCursor];
+    this.skinHaloCursor = (this.skinHaloCursor + 1) % this.skinHalos.length;
+    halo.active = true;
+    halo.maxLife = kind === 'saturn' ? 0.68 : 0.48;
+    halo.life = halo.maxLife;
+    halo.mesh.position.set(x, y, z);
+    halo.mesh.rotation.set(Math.PI / 2 + (kind === 'saturn' ? 0.35 : 0), 0, 0);
+    halo.mesh.scale.setScalar(0.5);
+    (halo.mesh.material as THREE.MeshBasicMaterial).color.setHex(secondary);
+    (halo.mesh.material as THREE.MeshBasicMaterial).opacity = 0.94;
+    halo.mesh.visible = true;
+
+    if (kind === 'saturn') {
+      const halo2 = this.skinHalos[this.skinHaloCursor];
+      this.skinHaloCursor = (this.skinHaloCursor + 1) % this.skinHalos.length;
+      halo2.active = true;
+      halo2.maxLife = 0.58;
+      halo2.life = 0.58;
+      halo2.mesh.position.set(x, y, z);
+      halo2.mesh.rotation.set(Math.PI / 2 - 0.38, 0.25, 0);
+      halo2.mesh.scale.setScalar(0.35);
+      (halo2.mesh.material as THREE.MeshBasicMaterial).color.setHex(primary);
+      (halo2.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9;
+      halo2.mesh.visible = true;
+    }
+  }
+
+  private updateSkinHalos(dt: number): void {
+    for (const h of this.skinHalos) {
+      if (!h.active) continue;
+      h.life -= dt;
+      if (h.life <= 0) {
+        h.active = false;
+        h.mesh.visible = false;
+        continue;
+      }
+      const p = 1 - h.life / h.maxLife;
+      h.mesh.scale.setScalar(0.5 + p * 3.8);
+      h.mesh.rotation.z += dt * 3.2;
+      (h.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 * (1 - p));
+    }
+  }
+
   private spawnCartoonBurst(x: number, y: number, z: number, headshot: boolean): void {
     const slot = this.bursts[this.burstCursor];
     this.burstCursor = (this.burstCursor + 1) % MAX_BURSTS;
@@ -3047,8 +3793,11 @@ export class FpsEngine {
   private emitHud(force: boolean): void {
     if (this.disposed && !force) return;
     const activeId = this.getActiveItemId();
-    const spec = getItem(activeId);
+    const isKnife = this.activeSlot === 3;
+    const knife = getKnifeDef(this.cosmetics.equippedKnifeId);
+    const spec = isKnife ? getItem('glock18') : getItem(activeId);
     const st = this.ensureStock(activeId);
+    const eqSkin = getEquippedSkinForTarget(activeId, this.cosmetics);
     const speedRatio = Math.min(1, Math.hypot(this.pvx, this.pvz) / FPS_CONSTANTS.SPRINT_SPEED);
     const spreadPx = Math.round(THREE.MathUtils.lerp(11 + speedRatio * 10 + this.recoilKick * 20, 3 + this.recoilKick * 8, this.adsBlend));
 
@@ -3063,22 +3812,29 @@ export class FpsEngine {
       const ss = this.ensureStock(this.pistolId);
       ownedSlots.push({ slot: 2, itemId: s.id, nameFa: s.nameFa, shortFa: s.shortFa, mag: ss.mag, reserve: ss.reserve });
     }
-    if (this.hasTaser) {
-      const s = getItem('zeus_x27');
-      const ss = this.ensureStock('zeus_x27');
-      ownedSlots.push({ slot: 3, itemId: s.id, nameFa: s.nameFa, shortFa: s.shortFa, mag: ss.mag, reserve: ss.reserve });
+    {
+      ownedSlots.push({ slot: 3, itemId: knife.id, nameFa: knife.nameFa, shortFa: knife.shortFa, mag: 0, reserve: 0 });
     }
     if (this.grenades.length > 0) {
       const g = this.grenades[Math.min(this.activeGrenadeIdx, this.grenades.length - 1)];
       ownedSlots.push({ slot: 4, itemId: g.id, nameFa: g.nameFa, shortFa: g.shortFa, mag: this.grenades.length, reserve: 0 });
     }
+    if (this.hasTaser) {
+      const s = getItem('zeus_x27');
+      const ss = this.ensureStock('zeus_x27');
+      ownedSlots.push({ slot: 5, itemId: s.id, nameFa: s.nameFa, shortFa: s.shortFa, mag: ss.mag, reserve: ss.reserve });
+    }
 
     const minimapBlips: MinimapBlip[] = [
-      { x: this.px, z: this.pz, yaw: this.yaw, isPlayer: true, team: 'blue', alive: this.alive, color: '#2ED573', spotted: true },
+      {
+        x: this.px, z: this.pz, yaw: this.yaw, isPlayer: true, team: 'blue', alive: this.alive,
+        color: '#2ED573', spotted: true, isCarrier: this.bombCarrierId === 'player',
+      },
       ...this.bots.map((b) => ({
         x: b.x, z: b.z, yaw: b.yaw, isPlayer: false, team: b.team, alive: b.alive,
         color: b.team === 'blue' ? '#4FC3F7' : '#FF3838',
         spotted: b.team === 'blue' || b.spottedTimer > 0 || Math.hypot(b.x - this.px, b.z - this.pz) < 18,
+        isCarrier: this.bombCarrierId === b.id && (b.team === 'blue' || b.spottedTimer > 0),
       })),
       ...this.activeHazards.filter((h) => h.kind === 'decoy').map((h) => ({
         x: h.x, z: h.z, yaw: 0, isPlayer: false, team: 'red' as TeamId, alive: true, color: '#FF3838', spotted: true, isDecoy: true,
@@ -3086,7 +3842,42 @@ export class FpsEngine {
     ];
 
     const inSmoke = this.activeHazards.some((h) => h.kind === 'smoke' && Math.hypot(this.px - h.x, this.pz - h.z) < h.radius * 0.9);
-    const nearBombDefuse = this.bombPlanted && this.alive && Math.hypot(this.px - this.map.bombSite.x, this.pz - this.map.bombSite.z) <= this.map.bombSite.radius + 0.6;
+    const plantedSite = this.getPlantedSite();
+    const nearBombDefuse =
+      this.bombPlanted &&
+      this.bomberTeam !== 'blue' &&
+      this.alive &&
+      Math.hypot(this.px - plantedSite.x, this.pz - plantedSite.z) <= plantedSite.radius + 0.6;
+
+    const nearPlantSite =
+      !this.bombPlanted &&
+      this.bomberTeam === 'blue' &&
+      this.bombCarrierId === 'player' &&
+      this.alive &&
+      this.roundPhase === 'live'
+        ? this.map.bombSites.find(
+            (s) => Math.hypot(this.px - s.x, this.pz - s.z) <= s.radius + 0.5 && Math.abs(this.py - s.y) < 1.8,
+          )?.id ?? null
+        : null;
+
+    let bombCarrierNameFa: string | null = null;
+    let bombPos: { x: number; z: number } | null = null;
+    if (this.bombPlanted) {
+      bombPos = { x: plantedSite.x, z: plantedSite.z };
+    } else if (this.bombDropped) {
+      bombPos = { x: this.bombDropX, z: this.bombDropZ };
+    } else if (this.bombCarrierId === 'player') {
+      bombCarrierNameFa = 'شما';
+      bombPos = { x: this.px, z: this.pz };
+    } else if (this.bombCarrierId) {
+      const carrierBot = this.bots.find((b) => b.id === this.bombCarrierId);
+      if (carrierBot) {
+        bombCarrierNameFa = carrierBot.nameFa;
+        if (carrierBot.team === 'blue' || carrierBot.spottedTimer > 0) {
+          bombPos = { x: carrierBot.x, z: carrierBot.z };
+        }
+      }
+    }
 
     this.onHudUpdate({
       mode: this.mode,
@@ -3112,28 +3903,45 @@ export class FpsEngine {
       sprinting: this.sprinting,
       pointerLocked: this.pointerLocked,
       activeSlot: this.activeSlot,
-      activeWeaponId: spec.id,
-      activeWeaponNameFa: spec.shortFa,
-      activeWeaponHasScope: spec.hasScopeOverlay,
-      activeWeaponScopeLevels: spec.scopeLevels,
-      scopeZoomLevel: this.scopeZoomLevel,
-      mag: spec.subType === 'grenade' ? this.grenades.length : st.mag,
-      magSize: spec.magSize,
-      reserve: st.reserve,
-      reloading: this.reloading,
-      reloadProgress: this.reloading ? THREE.MathUtils.clamp(1 - this.reloadTimer / Math.max(0.01, this.reloadDuration), 0, 1) : 0,
+      activeWeaponId: isKnife ? knife.id : spec.id,
+      activeWeaponNameFa: isKnife ? knife.shortFa : spec.shortFa,
+      activeWeaponHasScope: isKnife ? false : spec.hasScopeOverlay,
+      activeWeaponScopeLevels: isKnife ? 0 : spec.scopeLevels,
+      scopeZoomLevel: isKnife ? 0 : this.scopeZoomLevel,
+      mag: isKnife ? 0 : spec.subType === 'grenade' ? this.grenades.length : st.mag,
+      magSize: isKnife ? 0 : spec.magSize,
+      reserve: isKnife ? 0 : st.reserve,
+      reloading: !isKnife && this.reloading,
+      reloadProgress: !isKnife && this.reloading ? THREE.MathUtils.clamp(1 - this.reloadTimer / Math.max(0.01, this.reloadDuration), 0, 1) : 0,
       inspecting: this.inspectTimer > 0,
-      scoped: this.scopeZoomLevel > 0,
-      adsBlend: this.adsBlend,
-      crosshairSpread: spreadPx,
+      scoped: !isKnife && this.scopeZoomLevel > 0,
+      adsBlend: isKnife ? 0 : this.adsBlend,
+      crosshairSpread: isKnife ? 8 : spreadPx,
       hitMarker: { active: this.hitMarkerTimer > 0, headshot: this.hitMarkerHeadshot, kill: this.hitMarkerKill, seq: this.hitMarkerSeq },
       damageFlash: this.damageFlash,
       flashBlind: this.flashBlind,
       inSmoke,
+      bomberTeam: this.bomberTeam,
+      playerRole: this.bomberTeam === 'blue' ? 'bomber' : 'defuser',
+      isSuddenDeath: isSuddenDeathRound(this.blueRounds, this.redRounds, this.roundNumber),
+      playerHasBomb: this.bombCarrierId === 'player' && !this.bombPlanted,
+      bombCarrierId: this.bombCarrierId,
+      bombCarrierNameFa,
+      bombDropped: this.bombDropped,
+      bombPos,
       bombPlanted: this.bombPlanted,
+      plantedSiteId: this.plantedSiteId,
       bombTimer: Math.max(0, this.bombTimer),
+      nearBombPlantSite: nearPlantSite,
+      plantProgress: this.plantProgress,
       nearBombDefuse,
       defuseProgress: this.defuseProgress,
+      matchRewardCoins: this.matchRewardCoins,
+      coinsBalance: this.profile.coins,
+      knifeId: knife.id,
+      knifeNameFa: knife.shortFa,
+      equippedSkinNameFa: eqSkin?.nameFa ?? null,
+      equippedCharacterId: this.cosmetics.equippedCharacterId,
       kills: this.kills,
       deaths: this.deaths,
       headshots: this.headshots,

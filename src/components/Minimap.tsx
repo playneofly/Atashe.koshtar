@@ -8,9 +8,22 @@ interface MinimapProps {
   playerZ: number;
   playerYaw: number;
   bombPlanted?: boolean;
+  plantedSiteId?: 'A' | 'B' | null;
+  bombDropped?: boolean;
+  bombPos?: { x: number; z: number } | null;
 }
 
-export function Minimap({ map, blips, playerX, playerZ, playerYaw, bombPlanted = false }: MinimapProps) {
+export function Minimap({
+  map,
+  blips,
+  playerX,
+  playerZ,
+  playerYaw,
+  bombPlanted = false,
+  plantedSiteId = null,
+  bombDropped = false,
+  bombPos = null,
+}: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -59,32 +72,58 @@ export function Minimap({ map, blips, playerX, playerZ, playerYaw, bombPlanted =
       ctx.fillRect(toX(b.minX), toY(b.minZ), (b.maxX - b.minX) * scale, (b.maxZ - b.minZ) * scale);
     }
 
-    // Bomb site A ring
-    const bx = toX(map.bombSite.x);
-    const by = toY(map.bombSite.z);
-    const br = Math.max(6, map.bombSite.radius * scale);
-    ctx.strokeStyle = bombPlanted ? '#FF3838' : '#FFD54F';
-    ctx.fillStyle = bombPlanted ? 'rgba(255, 56, 56, 0.35)' : 'rgba(255, 213, 79, 0.25)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(bx, by, br, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#1A1820';
-    ctx.font = 'bold 8px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('A', bx, by + 0.5);
+    // Bomb Sites A & B rings
+    for (const site of map.bombSites) {
+      const bx = toX(site.x);
+      const by = toY(site.z);
+      const br = Math.max(6, site.radius * scale);
+      const isPlantedHere = bombPlanted && (plantedSiteId ? plantedSiteId === site.id : site.id === 'A');
+      ctx.strokeStyle = isPlantedHere ? '#FF3838' : site.id === 'A' ? '#FF7675' : '#FF9F43';
+      ctx.fillStyle = isPlantedHere
+        ? 'rgba(255, 56, 56, 0.38)'
+        : site.id === 'A'
+          ? 'rgba(255, 118, 117, 0.22)'
+          : 'rgba(255, 159, 67, 0.24)';
+      ctx.lineWidth = isPlantedHere ? 2.4 : 1.8;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#1A1820';
+      ctx.font = 'bold 8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(site.id, bx, by + 0.5);
+    }
+
+    // Dropped or Planted C4 Bomb marker
+    if ((bombDropped || bombPlanted) && bombPos) {
+      const mx = toX(bombPos.x);
+      const my = toY(bombPos.z);
+      ctx.fillStyle = bombPlanted ? '#FF3838' : '#FFD54F';
+      ctx.strokeStyle = '#1A1820';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(mx, my - 4.5);
+      ctx.lineTo(mx + 4.5, my);
+      ctx.lineTo(mx, my + 4.5);
+      ctx.lineTo(mx - 4.5, my);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
 
     // Allies (Blue) & Spotted Enemies / Decoys (Red)
     for (const blip of blips) {
       if (blip.isPlayer || !blip.alive) continue;
+      const bx = toX(blip.x);
+      const by = toY(blip.z);
       if (blip.team === 'blue') {
         ctx.fillStyle = '#4FC3F7';
         ctx.strokeStyle = '#1A1820';
         ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(toX(blip.x), toY(blip.z), 3.3, 0, Math.PI * 2);
+        ctx.arc(bx, by, 3.3, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       } else if (blip.spotted || blip.isDecoy) {
@@ -92,7 +131,16 @@ export function Minimap({ map, blips, playerX, playerZ, playerYaw, bombPlanted =
         ctx.strokeStyle = '#1A1820';
         ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(toX(blip.x), toY(blip.z), 3.5, 0, Math.PI * 2);
+        ctx.arc(bx, by, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      if (blip.isCarrier && !bombPlanted) {
+        ctx.fillStyle = '#FFD54F';
+        ctx.strokeStyle = '#1A1820';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(bx + 3.2, by - 3.2, 2.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
@@ -124,7 +172,7 @@ export function Minimap({ map, blips, playerX, playerZ, playerYaw, bombPlanted =
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-  }, [map, blips, playerX, playerZ, playerYaw, bombPlanted]);
+  }, [map, blips, playerX, playerZ, playerYaw, bombPlanted, plantedSiteId, bombDropped, bombPos]);
 
   return (
     <div className="comic-box rounded-2xl overflow-hidden bg-[#E8D5B0] w-[86px] h-[86px] sm:w-[112px] sm:h-[112px] shrink-0">

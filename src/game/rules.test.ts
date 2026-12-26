@@ -4,15 +4,22 @@ import { buildArenaMap, MAP_LIST } from './map';
 import {
   calculateGentleAimAssistYawPitch,
   clampMoney,
+  computeMatchWinCoins,
   computeRoundReward,
   computeStereoPan,
   computeWeaponDamage,
+  evaluateMatchOutcome,
+  formatCoinsFa,
   formatMoneyFa,
   formatTimeFa,
+  getBombBeepInterval,
+  getBomberTeamForRound,
   getDefuseDuration,
   getRampHeightAt,
   getStreakBannerText,
   hasLineOfSight,
+  isRoleSwapRound,
+  isSuddenDeathRound,
   pickSafestSpawn,
   rayHitTarget,
   resolveHorizontalCollisions,
@@ -21,13 +28,18 @@ import {
 } from './rules';
 import { FPS_CONSTANTS } from './types';
 
-test('all 3 maps build cleanly with team spawns, bomb site, ramps, and connected waypoints', () => {
+test('all 3 maps build cleanly with team spawns, two bomb sites A & B, ramps, and connected waypoints', () => {
   assert.equal(MAP_LIST.length, 3);
   for (const m of MAP_LIST) {
     const map = buildArenaMap(m.id);
     assert.ok(map.blueSpawns.length >= 4, `${m.id} blue spawns`);
     assert.ok(map.redSpawns.length >= 4, `${m.id} red spawns`);
     assert.ok(map.ramps.length >= 2, `${m.id} ramps`);
+    assert.equal(map.bombSites.length, 2, `${m.id} has 2 bomb sites`);
+    assert.equal(map.bombSites[0].id, 'A');
+    assert.equal(map.bombSites[1].id, 'B');
+    const siteDist = Math.hypot(map.bombSites[0].x - map.bombSites[1].x, map.bombSites[0].z - map.bombSites[1].z);
+    assert.ok(siteDist > 15, `${m.id} bomb sites are well separated`);
     assert.ok(map.bombSite.radius > 0, `${m.id} bomb site`);
     assert.ok(map.waypoints.every((w) => w.neighbors.length > 0), `${m.id} waypoints`);
   }
@@ -136,3 +148,39 @@ test('stereo panning and kill streak banners return expected values', () => {
   assert.equal(getStreakBannerText(3), 'تریپل کیل! (۳×)');
   assert.ok(getStreakBannerText(4)?.includes('ACE'));
 });
+
+test('Phase 1 match rules: 6 wins, 2-round role swap, 5-5 sudden death, bomb beep acceleration, and 2000 coins', () => {
+  // Swaps every 2 rounds
+  assert.equal(getBomberTeamForRound(1), 'red');
+  assert.equal(getBomberTeamForRound(2), 'red');
+  assert.equal(getBomberTeamForRound(3), 'blue');
+  assert.equal(getBomberTeamForRound(4), 'blue');
+  assert.equal(getBomberTeamForRound(5), 'red');
+  assert.equal(getBomberTeamForRound(11), 'blue');
+
+  assert.equal(isRoleSwapRound(1), false);
+  assert.equal(isRoleSwapRound(2), false);
+  assert.equal(isRoleSwapRound(3), true);
+  assert.equal(isRoleSwapRound(4), false);
+  assert.equal(isRoleSwapRound(5), true);
+  assert.equal(isRoleSwapRound(11), true);
+
+  // First to 6 wins
+  assert.deepEqual(evaluateMatchOutcome(6, 2, 8), { over: true, winner: 'blue', suddenDeathNext: false });
+  assert.deepEqual(evaluateMatchOutcome(4, 6, 10), { over: true, winner: 'red', suddenDeathNext: false });
+  // 5-5 after 10 rounds triggers sudden death (round 11)
+  assert.deepEqual(evaluateMatchOutcome(5, 5, 10), { over: false, winner: null, suddenDeathNext: true });
+  assert.equal(isSuddenDeathRound(5, 5, 11), true);
+  assert.deepEqual(evaluateMatchOutcome(6, 5, 11), { over: true, winner: 'blue', suddenDeathNext: false });
+
+  // Bomb beep accelerates as timer shrinks
+  const earlyBeep = getBombBeepInterval(36, 38);
+  const lateBeep = getBombBeepInterval(2, 38);
+  assert.ok(earlyBeep > 0.7 && lateBeep < 0.25 && lateBeep < earlyBeep);
+
+  // 2000 coins on match win
+  assert.equal(computeMatchWinCoins(true), 2000);
+  assert.equal(computeMatchWinCoins(false), 0);
+  assert.ok(formatCoinsFa(2000).includes('۲,۰۰۰'));
+});
+

@@ -1,0 +1,932 @@
+export type SkinTier = 'default' | 'uncommon' | 'epic' | 'legendary' | 'mythic';
+export type CosmeticTargetType = 'weapon' | 'knife' | 'grenade' | 'character';
+export type SkinPatternKind = 'solid' | 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'crimson' | 'gold';
+
+export interface CosmeticSkinDef {
+  id: string;
+  targetType: CosmeticTargetType;
+  targetId: string; // weaponId, knifeId, grenadeId, or characterId
+  nameFa: string;
+  codeName: string;
+  tier: SkinTier;
+  primaryColor: number;
+  secondaryColor: number;
+  accentColor: number;
+  emissiveColor?: number;
+  emissiveIntensity?: number;
+  metalness: number;
+  roughness: number;
+  pattern: SkinPatternKind;
+  tracerColor?: number;
+  killEffect?: 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald';
+  saturnRings?: boolean;
+  purpleAura?: boolean;
+  shopPriceCoins?: number; // optional direct unlock in Equipment
+  drawOnly?: boolean;
+}
+
+export interface KnifeDef {
+  id: string;
+  nameFa: string;
+  shortFa: string;
+  codeName: string;
+  style: 'tactical' | 'karambit' | 'butterfly' | 'bayonet';
+  slashDamage: number;
+  stabDamage: number;
+  backstabDamage: number;
+  range: number;
+  slashCooldown: number;
+  stabCooldown: number;
+  moveSpeedMult: number;
+  unlockCoins: number;
+  defaultMetal: number;
+  defaultHandle: number;
+  defaultAccent: number;
+}
+
+export interface CharacterSkinDef {
+  id: string;
+  nameFa: string;
+  descFa: string;
+  tier: SkinTier;
+  bodyColor: number;
+  trimColor: number;
+  vestColor: number;
+  sleeveColor: number;
+  gloveColor: number;
+  visorColor: number;
+  unlockCoins: number;
+  drawOnly?: boolean;
+}
+
+export interface GalaxyDrawSlot {
+  slotIndex: number;
+  skinId: string;
+  weight: number;
+  tier: SkinTier;
+}
+
+export type MissionMetric = 'kills' | 'headshots' | 'rounds_won' | 'matches_won' | 'bomb_actions' | 'melee_pistol_kills';
+
+export interface DailyMissionDef {
+  id: string;
+  titleFa: string;
+  metric: MissionMetric;
+  target: number;
+  rewardCoins: number;
+}
+
+export interface DailyMissionProgress {
+  progress: number;
+  claimed: boolean;
+}
+
+export interface CosmeticSaveState {
+  ownedKnifeIds: string[];
+  ownedSkinIds: string[];
+  ownedCharacterIds: string[];
+  equippedKnifeId: string;
+  equippedCharacterId: string;
+  equippedSkins: Record<string, string>; // targetId (weaponId / knifeId / grenadeId) -> skinId
+  luckyDrawWonIds: string[]; // skinIds already won from Galaxy Draw (max 10, no duplicates)
+  missions: Record<string, DailyMissionProgress>;
+}
+
+export const TIER_META: Record<
+  SkinTier,
+  { labelFa: string; bgHex: string; borderHex: string; textHex: string; badgeBg: string }
+> = {
+  default: {
+    labelFa: 'کلاسیک',
+    bgHex: '#ECEFF1',
+    borderHex: '#78909C',
+    textHex: '#2D3436',
+    badgeBg: '#B0BEC5',
+  },
+  uncommon: {
+    labelFa: 'کمیاب',
+    bgHex: '#E8F5E9',
+    borderHex: '#2ED573',
+    textHex: '#1E8449',
+    badgeBg: '#2ED573',
+  },
+  epic: {
+    labelFa: 'حماسی',
+    bgHex: '#F3E5F5',
+    borderHex: '#9B59B6',
+    textHex: '#6C3483',
+    badgeBg: '#9B59B6',
+  },
+  legendary: {
+    labelFa: 'طلایی',
+    bgHex: '#FFF8E1',
+    borderHex: '#FFD54F',
+    textHex: '#B7791F',
+    badgeBg: '#FFD54F',
+  },
+  mythic: {
+    labelFa: 'میتیک',
+    bgHex: '#FFEBEE',
+    borderHex: '#FF3838',
+    textHex: '#B71C1C',
+    badgeBg: '#FF3838',
+  },
+};
+
+export const KNIVES: KnifeDef[] = [
+  {
+    id: 'knife_tactical',
+    nameFa: 'چاقوی تاکتیکی',
+    shortFa: 'چاقو',
+    codeName: 'Tactical Knife',
+    style: 'tactical',
+    slashDamage: 55,
+    stabDamage: 90,
+    backstabDamage: 165,
+    range: 2.35,
+    slashCooldown: 0.42,
+    stabCooldown: 0.78,
+    moveSpeedMult: 1.15,
+    unlockCoins: 0,
+    defaultMetal: 0xb0bec5,
+    defaultHandle: 0x263238,
+    defaultAccent: 0xff9f43,
+  },
+  {
+    id: 'knife_karambit',
+    nameFa: 'کارامبیت خمیده',
+    shortFa: 'کارامبیت',
+    codeName: 'Karambit',
+    style: 'karambit',
+    slashDamage: 58,
+    stabDamage: 95,
+    backstabDamage: 175,
+    range: 2.3,
+    slashCooldown: 0.39,
+    stabCooldown: 0.74,
+    moveSpeedMult: 1.16,
+    unlockCoins: 900,
+    defaultMetal: 0x37474f,
+    defaultHandle: 0x1a1820,
+    defaultAccent: 0x4fc3f7,
+  },
+  {
+    id: 'knife_butterfly',
+    nameFa: 'چاقوی پروانه‌ای',
+    shortFa: 'پروانه‌ای',
+    codeName: 'Butterfly Knife',
+    style: 'butterfly',
+    slashDamage: 56,
+    stabDamage: 92,
+    backstabDamage: 170,
+    range: 2.35,
+    slashCooldown: 0.4,
+    stabCooldown: 0.75,
+    moveSpeedMult: 1.16,
+    unlockCoins: 1200,
+    defaultMetal: 0xcfd8dc,
+    defaultHandle: 0x2d3436,
+    defaultAccent: 0x2ed573,
+  },
+  {
+    id: 'knife_bayonet',
+    nameFa: 'سرنیزه M9',
+    shortFa: 'سرنیزه M9',
+    codeName: 'M9 Bayonet',
+    style: 'bayonet',
+    slashDamage: 60,
+    stabDamage: 98,
+    backstabDamage: 180,
+    range: 2.48,
+    slashCooldown: 0.44,
+    stabCooldown: 0.8,
+    moveSpeedMult: 1.14,
+    unlockCoins: 1000,
+    defaultMetal: 0x455a64,
+    defaultHandle: 0x3e4c3a,
+    defaultAccent: 0xffd54f,
+  },
+];
+
+export const CHARACTER_SKINS: CharacterSkinDef[] = [
+  {
+    id: 'char_classic',
+    nameFa: 'سرباز آبی کلاسیک',
+    descFa: 'لباس تاکتیکی استاندارد یگان ویژه آبی',
+    tier: 'default',
+    bodyColor: 0x2980b9,
+    trimColor: 0x74b9ff,
+    vestColor: 0x243447,
+    sleeveColor: 0x2471a3,
+    gloveColor: 0x1b2631,
+    visorColor: 0x4fc3f7,
+    unlockCoins: 0,
+  },
+  {
+    id: 'char_commando',
+    nameFa: 'کماندوی جنگل',
+    descFa: 'زره سبز زیتونی با عینک تاکتیکی طلایی',
+    tier: 'uncommon',
+    bodyColor: 0x27ae60,
+    trimColor: 0xf1c40f,
+    vestColor: 0x1e3f2b,
+    sleeveColor: 0x229954,
+    gloveColor: 0x2c3e50,
+    visorColor: 0xffd54f,
+    unlockCoins: 800,
+  },
+  {
+    id: 'char_shadow',
+    nameFa: 'شبح عملیات شب',
+    descFa: 'زره مات ابسیدین با نوارهای سرخ',
+    tier: 'epic',
+    bodyColor: 0x212529,
+    trimColor: 0xff4757,
+    vestColor: 0x16181c,
+    sleeveColor: 0x262a30,
+    gloveColor: 0x111317,
+    visorColor: 0xff3838,
+    unlockCoins: 1400,
+  },
+  {
+    id: 'char_cosmic',
+    nameFa: 'فرمانده کهکشانی',
+    descFa: 'زره بنفش کیهانی و کلاه درخشان (جایزه قرعه‌کشی کهکشانی)',
+    tier: 'epic',
+    bodyColor: 0x5b2c6f,
+    trimColor: 0xffd54f,
+    vestColor: 0x2c1654,
+    sleeveColor: 0x6c3483,
+    gloveColor: 0x1f1235,
+    visorColor: 0x00e5ff,
+    unlockCoins: 0,
+    drawOnly: true,
+  },
+];
+
+export const COSMETIC_SKINS: CosmeticSkinDef[] = [
+  // ==================== GALAXY LUCKY DRAW (10 UNIQUE ITEMS) ====================
+  {
+    id: 'awp_saturn',
+    targetType: 'weapon',
+    targetId: 'awp',
+    nameFa: 'زحل (Saturn)',
+    codeName: 'AWP Saturn',
+    tier: 'mythic',
+    primaryColor: 0x6b1026,
+    secondaryColor: 0x1b0d24,
+    accentColor: 0xffd54f,
+    emissiveColor: 0xff3838,
+    emissiveIntensity: 0.45,
+    metalness: 0.9,
+    roughness: 0.18,
+    pattern: 'saturn',
+    tracerColor: 0xff4757,
+    killEffect: 'saturn',
+    saturnRings: true,
+    drawOnly: true,
+  },
+  {
+    id: 'usps_starlight',
+    targetType: 'weapon',
+    targetId: 'usps',
+    nameFa: 'نور ستاره (Starlight)',
+    codeName: 'USP-S Starlight',
+    tier: 'legendary',
+    primaryColor: 0x1b2234,
+    secondaryColor: 0xd4af37,
+    accentColor: 0xfff176,
+    emissiveColor: 0xffd54f,
+    emissiveIntensity: 0.36,
+    metalness: 0.94,
+    roughness: 0.16,
+    pattern: 'starlight',
+    tracerColor: 0xffd54f,
+    killEffect: 'starlight',
+    purpleAura: true,
+    drawOnly: true,
+  },
+  {
+    id: 'knife_karambit_galaxy',
+    targetType: 'knife',
+    targetId: 'knife_karambit',
+    nameFa: 'کهکشان (Galaxy)',
+    codeName: 'Karambit Galaxy',
+    tier: 'legendary',
+    primaryColor: 0x3b1e6d,
+    secondaryColor: 0xffd54f,
+    accentColor: 0x00e5ff,
+    emissiveColor: 0xffd54f,
+    emissiveIntensity: 0.34,
+    metalness: 0.94,
+    roughness: 0.15,
+    pattern: 'galaxy',
+    killEffect: 'galaxy',
+    purpleAura: true,
+    drawOnly: true,
+  },
+  {
+    id: 'skin_char_cosmic',
+    targetType: 'character',
+    targetId: 'char_cosmic',
+    nameFa: 'فرمانده کهکشانی',
+    codeName: 'Cosmic Commander',
+    tier: 'epic',
+    primaryColor: 0x5b2c6f,
+    secondaryColor: 0x2c1654,
+    accentColor: 0xffd54f,
+    emissiveColor: 0x9b59b6,
+    emissiveIntensity: 0.25,
+    metalness: 0.55,
+    roughness: 0.35,
+    pattern: 'nebula',
+    drawOnly: true,
+  },
+  {
+    id: 'ak47_nebula',
+    targetType: 'weapon',
+    targetId: 'ak47',
+    nameFa: 'سحابی بنفش (Nebula)',
+    codeName: 'AK-47 Nebula',
+    tier: 'epic',
+    primaryColor: 0x4a1d7a,
+    secondaryColor: 0x1c1230,
+    accentColor: 0xc084fc,
+    emissiveColor: 0x9b59b6,
+    emissiveIntensity: 0.28,
+    metalness: 0.85,
+    roughness: 0.24,
+    pattern: 'nebula',
+    tracerColor: 0xc084fc,
+    killEffect: 'nebula',
+    drawOnly: true,
+  },
+  {
+    id: 'm4a1s_meteor',
+    targetType: 'weapon',
+    targetId: 'm4a1s',
+    nameFa: 'شهاب‌سنگ (Meteor)',
+    codeName: 'M4A1-S Meteor',
+    tier: 'epic',
+    primaryColor: 0x25204d,
+    secondaryColor: 0x12192c,
+    accentColor: 0x38bdf8,
+    emissiveColor: 0x38bdf8,
+    emissiveIntensity: 0.26,
+    metalness: 0.88,
+    roughness: 0.22,
+    pattern: 'galaxy',
+    tracerColor: 0x38bdf8,
+    killEffect: 'galaxy',
+    drawOnly: true,
+  },
+  {
+    id: 'deagle_eclipse',
+    targetType: 'weapon',
+    targetId: 'deagle',
+    nameFa: 'کسوف طلایی (Eclipse)',
+    codeName: 'Deagle Eclipse',
+    tier: 'epic',
+    primaryColor: 0x4c1d95,
+    secondaryColor: 0x1f1235,
+    accentColor: 0xfbbf24,
+    emissiveColor: 0x7e22ce,
+    emissiveIntensity: 0.22,
+    metalness: 0.92,
+    roughness: 0.19,
+    pattern: 'starlight',
+    tracerColor: 0xfbbf24,
+    killEffect: 'nebula',
+    drawOnly: true,
+  },
+  {
+    id: 'glock18_emerald',
+    targetType: 'weapon',
+    targetId: 'glock18',
+    nameFa: 'زمرد فضایی',
+    codeName: 'Glock Emerald',
+    tier: 'uncommon',
+    primaryColor: 0x136f47,
+    secondaryColor: 0x0f241c,
+    accentColor: 0x2ed573,
+    metalness: 0.72,
+    roughness: 0.34,
+    pattern: 'emerald',
+    tracerColor: 0x2ed573,
+    killEffect: 'emerald',
+    drawOnly: true,
+  },
+  {
+    id: 'mp7_aurora',
+    targetType: 'weapon',
+    targetId: 'mp7',
+    nameFa: 'شفق سبز',
+    codeName: 'MP7 Aurora',
+    tier: 'uncommon',
+    primaryColor: 0x145a4a,
+    secondaryColor: 0x162228,
+    accentColor: 0x55efc4,
+    metalness: 0.74,
+    roughness: 0.32,
+    pattern: 'emerald',
+    tracerColor: 0x55efc4,
+    drawOnly: true,
+  },
+  {
+    id: 'he_nova',
+    targetType: 'grenade',
+    targetId: 'he_grenade',
+    nameFa: 'ستاره سبز (Nova)',
+    codeName: 'HE Nova',
+    tier: 'uncommon',
+    primaryColor: 0x1b6b46,
+    secondaryColor: 0x112a1e,
+    accentColor: 0x2ed573,
+    emissiveColor: 0x2ed573,
+    emissiveIntensity: 0.25,
+    metalness: 0.68,
+    roughness: 0.36,
+    pattern: 'emerald',
+    drawOnly: true,
+  },
+
+  // ==================== DIRECT COIN-UNLOCKABLE SKINS IN EQUIPMENT ====================
+  {
+    id: 'm4a4_crimson',
+    targetType: 'weapon',
+    targetId: 'm4a4',
+    nameFa: 'شعله سرخ',
+    codeName: 'M4A4 Crimson',
+    tier: 'epic',
+    primaryColor: 0x8e1d24,
+    secondaryColor: 0x202328,
+    accentColor: 0xff6b6b,
+    metalness: 0.84,
+    roughness: 0.28,
+    pattern: 'crimson',
+    tracerColor: 0xff6b6b,
+    shopPriceCoins: 900,
+  },
+  {
+    id: 'awp_cobalt',
+    targetType: 'weapon',
+    targetId: 'awp',
+    nameFa: 'کبالت برقی',
+    codeName: 'AWP Cobalt',
+    tier: 'uncommon',
+    primaryColor: 0x1e4e79,
+    secondaryColor: 0x1c2228,
+    accentColor: 0x4fc3f7,
+    metalness: 0.82,
+    roughness: 0.28,
+    pattern: 'solid',
+    tracerColor: 0x4fc3f7,
+    shopPriceCoins: 650,
+  },
+  {
+    id: 'knife_tactical_cobalt',
+    targetType: 'knife',
+    targetId: 'knife_tactical',
+    nameFa: 'فولاد آبی',
+    codeName: 'Cobalt Edge',
+    tier: 'uncommon',
+    primaryColor: 0x2471a3,
+    secondaryColor: 0x1a252f,
+    accentColor: 0x74b9ff,
+    metalness: 0.88,
+    roughness: 0.24,
+    pattern: 'solid',
+    shopPriceCoins: 450,
+  },
+  {
+    id: 'knife_butterfly_emerald',
+    targetType: 'knife',
+    targetId: 'knife_butterfly',
+    nameFa: 'یشم درخشان',
+    codeName: 'Jade Phase',
+    tier: 'epic',
+    primaryColor: 0x198754,
+    secondaryColor: 0x14241b,
+    accentColor: 0x55efc4,
+    metalness: 0.9,
+    roughness: 0.2,
+    pattern: 'emerald',
+    shopPriceCoins: 950,
+  },
+  {
+    id: 'knife_bayonet_gold',
+    targetType: 'knife',
+    targetId: 'knife_bayonet',
+    nameFa: 'طلای سلطنتی',
+    codeName: 'Royal Gold',
+    tier: 'legendary',
+    primaryColor: 0xd4af37,
+    secondaryColor: 0x2c2214,
+    accentColor: 0xfff176,
+    emissiveColor: 0xffd54f,
+    emissiveIntensity: 0.2,
+    metalness: 0.95,
+    roughness: 0.16,
+    pattern: 'gold',
+    shopPriceCoins: 1400,
+  },
+  {
+    id: 'smoke_emerald',
+    targetType: 'grenade',
+    targetId: 'smoke',
+    nameFa: 'کپسول زمردی',
+    codeName: 'Emerald Smoke',
+    tier: 'uncommon',
+    primaryColor: 0x1b7a58,
+    secondaryColor: 0x1b2420,
+    accentColor: 0x2ed573,
+    metalness: 0.7,
+    roughness: 0.35,
+    pattern: 'emerald',
+    shopPriceCoins: 350,
+  },
+  {
+    id: 'flashbang_gold',
+    targetType: 'grenade',
+    targetId: 'flashbang',
+    nameFa: 'فلش طلایی',
+    codeName: 'Gold Flash',
+    tier: 'epic',
+    primaryColor: 0xd4af37,
+    secondaryColor: 0x26231c,
+    accentColor: 0xfff59d,
+    metalness: 0.9,
+    roughness: 0.22,
+    pattern: 'gold',
+    shopPriceCoins: 550,
+  },
+  {
+    id: 'p90_neon',
+    targetType: 'weapon',
+    targetId: 'p90',
+    nameFa: 'بنفش کیهانی',
+    codeName: 'P90 Cosmic',
+    tier: 'epic',
+    primaryColor: 0x512da8,
+    secondaryColor: 0x1c1828,
+    accentColor: 0xe040fb,
+    metalness: 0.65,
+    roughness: 0.38,
+    pattern: 'nebula',
+    tracerColor: 0xe040fb,
+    shopPriceCoins: 750,
+  },
+];
+
+export const SKIN_MAP: Record<string, CosmeticSkinDef> = Object.fromEntries(
+  COSMETIC_SKINS.map((s) => [s.id, s]),
+);
+
+export const KNIFE_MAP: Record<string, KnifeDef> = Object.fromEntries(KNIVES.map((k) => [k.id, k]));
+export const CHARACTER_MAP: Record<string, CharacterSkinDef> = Object.fromEntries(
+  CHARACTER_SKINS.map((c) => [c.id, c]),
+);
+
+export const GALAXY_DRAW_PRICES = [500, 800, 1200, 1600, 2200, 3000, 4000, 5500, 7500, 10000] as const;
+
+export const GALAXY_DRAW_POOL: GalaxyDrawSlot[] = [
+  { slotIndex: 0, skinId: 'awp_saturn', weight: 1, tier: 'mythic' },
+  { slotIndex: 1, skinId: 'usps_starlight', weight: 3, tier: 'legendary' },
+  { slotIndex: 2, skinId: 'knife_karambit_galaxy', weight: 4, tier: 'legendary' },
+  { slotIndex: 3, skinId: 'skin_char_cosmic', weight: 8, tier: 'epic' },
+  { slotIndex: 4, skinId: 'ak47_nebula', weight: 10, tier: 'epic' },
+  { slotIndex: 5, skinId: 'm4a1s_meteor', weight: 12, tier: 'epic' },
+  { slotIndex: 6, skinId: 'deagle_eclipse', weight: 14, tier: 'epic' },
+  { slotIndex: 7, skinId: 'glock18_emerald', weight: 18, tier: 'uncommon' },
+  { slotIndex: 8, skinId: 'mp7_aurora', weight: 20, tier: 'uncommon' },
+  { slotIndex: 9, skinId: 'he_nova', weight: 20, tier: 'uncommon' },
+];
+
+export const DAILY_MISSIONS: DailyMissionDef[] = [
+  { id: 'm_kills', titleFa: '۱۰ دشمن را حذف کن', metric: 'kills', target: 10, rewardCoins: 300 },
+  { id: 'm_headshots', titleFa: '۳ هدشات دقیق بزن', metric: 'headshots', target: 3, rewardCoins: 350 },
+  { id: 'm_rounds', titleFa: '۳ راند برنده شو', metric: 'rounds_won', target: 3, rewardCoins: 300 },
+  { id: 'm_melee_pistol', titleFa: '۲ کشتار با چاقو یا کلت', metric: 'melee_pistol_kills', target: 2, rewardCoins: 400 },
+  { id: 'm_bomb', titleFa: '۱ بار بمب بکار یا خنثی کن', metric: 'bomb_actions', target: 1, rewardCoins: 450 },
+  { id: 'm_match', titleFa: '۱ مسابقه را با پیروزی تمام کن', metric: 'matches_won', target: 1, rewardCoins: 600 },
+];
+
+const COSMETICS_KEY = 'meydan_atash_cosmetics_v1';
+
+export function getDefaultCosmeticState(): CosmeticSaveState {
+  const missions: Record<string, DailyMissionProgress> = {};
+  for (const m of DAILY_MISSIONS) {
+    missions[m.id] = { progress: 0, claimed: false };
+  }
+  return {
+    ownedKnifeIds: ['knife_tactical'],
+    ownedSkinIds: [],
+    ownedCharacterIds: ['char_classic'],
+    equippedKnifeId: 'knife_tactical',
+    equippedCharacterId: 'char_classic',
+    equippedSkins: {},
+    luckyDrawWonIds: [],
+    missions,
+  };
+}
+
+export function loadCosmeticState(): CosmeticSaveState {
+  const def = getDefaultCosmeticState();
+  try {
+    const raw = localStorage.getItem(COSMETICS_KEY);
+    if (!raw) return def;
+    const p = JSON.parse(raw) as Partial<CosmeticSaveState>;
+    const ownedKnifeIds = Array.isArray(p.ownedKnifeIds)
+      ? Array.from(new Set(['knife_tactical', ...p.ownedKnifeIds.filter((id) => KNIFE_MAP[id])]))
+      : def.ownedKnifeIds;
+    const ownedCharacterIds = Array.isArray(p.ownedCharacterIds)
+      ? Array.from(new Set(['char_classic', ...p.ownedCharacterIds.filter((id) => CHARACTER_MAP[id])]))
+      : def.ownedCharacterIds;
+    const ownedSkinIds = Array.isArray(p.ownedSkinIds)
+      ? Array.from(new Set(p.ownedSkinIds.filter((id) => SKIN_MAP[id])))
+      : [];
+    const luckyDrawWonIds = Array.isArray(p.luckyDrawWonIds)
+      ? Array.from(new Set(p.luckyDrawWonIds.filter((id) => GALAXY_DRAW_POOL.some((s) => s.skinId === id))))
+      : [];
+    const equippedKnifeId =
+      typeof p.equippedKnifeId === 'string' && ownedKnifeIds.includes(p.equippedKnifeId)
+        ? p.equippedKnifeId
+        : 'knife_tactical';
+    const equippedCharacterId =
+      typeof p.equippedCharacterId === 'string' && ownedCharacterIds.includes(p.equippedCharacterId)
+        ? p.equippedCharacterId
+        : 'char_classic';
+    const equippedSkins: Record<string, string> = {};
+    if (p.equippedSkins && typeof p.equippedSkins === 'object') {
+      for (const [k, v] of Object.entries(p.equippedSkins)) {
+        if (typeof v === 'string' && ownedSkinIds.includes(v)) {
+          equippedSkins[k] = v;
+        }
+      }
+    }
+    const missions: Record<string, DailyMissionProgress> = { ...def.missions };
+    if (p.missions && typeof p.missions === 'object') {
+      for (const m of DAILY_MISSIONS) {
+        const entry = p.missions[m.id];
+        if (entry && typeof entry === 'object') {
+          missions[m.id] = {
+            progress: Math.max(0, Math.min(m.target, Math.floor(Number(entry.progress) || 0))),
+            claimed: Boolean(entry.claimed),
+          };
+        }
+      }
+    }
+    return {
+      ownedKnifeIds,
+      ownedSkinIds,
+      ownedCharacterIds,
+      equippedKnifeId,
+      equippedCharacterId,
+      equippedSkins,
+      luckyDrawWonIds,
+      missions,
+    };
+  } catch {
+    return def;
+  }
+}
+
+export function saveCosmeticState(state: CosmeticSaveState): void {
+  try {
+    localStorage.setItem(COSMETICS_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getKnifeDef(knifeId: string): KnifeDef {
+  return KNIFE_MAP[knifeId] ?? KNIFE_MAP.knife_tactical;
+}
+
+export function getCharacterDef(charId: string): CharacterSkinDef {
+  return CHARACTER_MAP[charId] ?? CHARACTER_MAP.char_classic;
+}
+
+export function getSkinsForTarget(targetId: string): CosmeticSkinDef[] {
+  return COSMETIC_SKINS.filter((s) => s.targetId === targetId);
+}
+
+export function getEquippedSkinForTarget(
+  targetId: string,
+  state: CosmeticSaveState,
+): CosmeticSkinDef | null {
+  const skinId = state.equippedSkins[targetId];
+  if (!skinId) return null;
+  if (!state.ownedSkinIds.includes(skinId)) return null;
+  return SKIN_MAP[skinId] ?? null;
+}
+
+export function equipCosmeticSkin(
+  state: CosmeticSaveState,
+  targetId: string,
+  skinId: string | null,
+): CosmeticSaveState {
+  const nextEquipped = { ...state.equippedSkins };
+  if (!skinId) {
+    delete nextEquipped[targetId];
+  } else if (state.ownedSkinIds.includes(skinId) && SKIN_MAP[skinId]?.targetId === targetId) {
+    nextEquipped[targetId] = skinId;
+  }
+  return { ...state, equippedSkins: nextEquipped };
+}
+
+export function getGalaxyDrawSpinPrice(wonCount: number): number | null {
+  if (wonCount < 0 || wonCount >= GALAXY_DRAW_PRICES.length) return null;
+  return GALAXY_DRAW_PRICES[wonCount];
+}
+
+export function getRemainingGalaxyPool(state: CosmeticSaveState): GalaxyDrawSlot[] {
+  const won = new Set(state.luckyDrawWonIds);
+  return GALAXY_DRAW_POOL.filter((slot) => !won.has(slot.skinId));
+}
+
+export function getGalaxySlotOddsPct(slot: GalaxyDrawSlot, remaining: GalaxyDrawSlot[]): number {
+  if (!remaining.some((r) => r.skinId === slot.skinId)) return 0;
+  const totalW = remaining.reduce((sum, s) => sum + s.weight, 0);
+  if (totalW <= 0) return 0;
+  return (slot.weight / totalW) * 100;
+}
+
+export function grantCosmeticUnlock(state: CosmeticSaveState, skinId: string): CosmeticSaveState {
+  const skin = SKIN_MAP[skinId];
+  if (!skin) return state;
+
+  const ownedSkinIds = state.ownedSkinIds.includes(skinId)
+    ? state.ownedSkinIds
+    : [...state.ownedSkinIds, skinId];
+
+  let ownedKnifeIds = state.ownedKnifeIds;
+  let ownedCharacterIds = state.ownedCharacterIds;
+
+  if (skin.targetType === 'knife' && KNIFE_MAP[skin.targetId] && !ownedKnifeIds.includes(skin.targetId)) {
+    ownedKnifeIds = [...ownedKnifeIds, skin.targetId];
+  }
+  if (skin.targetType === 'character' && CHARACTER_MAP[skin.targetId] && !ownedCharacterIds.includes(skin.targetId)) {
+    ownedCharacterIds = [...ownedCharacterIds, skin.targetId];
+  }
+
+  return {
+    ...state,
+    ownedSkinIds,
+    ownedKnifeIds,
+    ownedCharacterIds,
+  };
+}
+
+export function performGalaxyDrawSpin(
+  state: CosmeticSaveState,
+  coins: number,
+  rand = Math.random(),
+): {
+  ok: boolean;
+  reasonFa?: string;
+  wonSlot?: GalaxyDrawSlot;
+  wonSkin?: CosmeticSkinDef;
+  cost: number;
+  nextCoins: number;
+  nextState: CosmeticSaveState;
+} {
+  const remaining = getRemainingGalaxyPool(state);
+  const price = getGalaxyDrawSpinPrice(state.luckyDrawWonIds.length);
+  if (remaining.length === 0 || price === null) {
+    return {
+      ok: false,
+      reasonFa: 'همه جوایز قرعه‌کشی کهکشانی دریافت شده‌اند!',
+      cost: 0,
+      nextCoins: coins,
+      nextState: state,
+    };
+  }
+  if (coins < price) {
+    const missingFa = String(price - coins).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+    return {
+      ok: false,
+      reasonFa: `به ${missingFa} سکه بیشتر نیاز داری!`,
+      cost: price,
+      nextCoins: coins,
+      nextState: state,
+    };
+  }
+
+  const totalWeight = remaining.reduce((acc, s) => acc + s.weight, 0);
+  let pick = Math.max(0, Math.min(0.999999, rand)) * totalWeight;
+  let chosen = remaining[remaining.length - 1];
+  for (const item of remaining) {
+    pick -= item.weight;
+    if (pick <= 0) {
+      chosen = item;
+      break;
+    }
+  }
+
+  let nextState = grantCosmeticUnlock(state, chosen.skinId);
+  nextState = {
+    ...nextState,
+    luckyDrawWonIds: [...nextState.luckyDrawWonIds, chosen.skinId],
+  };
+
+  return {
+    ok: true,
+    wonSlot: chosen,
+    wonSkin: SKIN_MAP[chosen.skinId],
+    cost: price,
+    nextCoins: coins - price,
+    nextState,
+  };
+}
+
+export function recordMissionProgress(
+  state: CosmeticSaveState,
+  metric: MissionMetric,
+  delta: number,
+): CosmeticSaveState {
+  if (delta <= 0) return state;
+  let changed = false;
+  const missions = { ...state.missions };
+  for (const m of DAILY_MISSIONS) {
+    if (m.metric !== metric) continue;
+    const prev = missions[m.id] ?? { progress: 0, claimed: false };
+    const nextProgress = Math.min(m.target, prev.progress + delta);
+    if (nextProgress !== prev.progress) {
+      missions[m.id] = { ...prev, progress: nextProgress };
+      changed = true;
+    }
+  }
+  return changed ? { ...state, missions } : state;
+}
+
+export function claimMissionReward(
+  state: CosmeticSaveState,
+  missionId: string,
+  coins: number,
+): { ok: boolean; reward: number; nextCoins: number; nextState: CosmeticSaveState } {
+  const def = DAILY_MISSIONS.find((m) => m.id === missionId);
+  const prog = state.missions[missionId];
+  if (!def || !prog || prog.claimed || prog.progress < def.target) {
+    return { ok: false, reward: 0, nextCoins: coins, nextState: state };
+  }
+  const nextState: CosmeticSaveState = {
+    ...state,
+    missions: {
+      ...state.missions,
+      [missionId]: { ...prog, claimed: true },
+    },
+  };
+  return {
+    ok: true,
+    reward: def.rewardCoins,
+    nextCoins: coins + def.rewardCoins,
+    nextState,
+  };
+}
+
+export function resetDailyMissions(state: CosmeticSaveState): CosmeticSaveState {
+  const missions: Record<string, DailyMissionProgress> = {};
+  for (const m of DAILY_MISSIONS) {
+    missions[m.id] = { progress: 0, claimed: false };
+  }
+  return { ...state, missions };
+}
+
+export const PROMO_CODES: Record<string, number> = {
+  coinadtioko: 40000,
+};
+
+export interface RedeemResult {
+  ok: boolean;
+  reward: number;
+  nextCoins: number;
+  messageFa: string;
+}
+
+export function redeemPromoCode(rawCode: string, currentCoins: number): RedeemResult {
+  const normalized = rawCode.trim().toLowerCase();
+  if (!normalized) {
+    return {
+      ok: false,
+      reward: 0,
+      nextCoins: currentCoins,
+      messageFa: 'لطفاً کد هدیه را وارد کنید!',
+    };
+  }
+  const reward = PROMO_CODES[normalized];
+  if (!reward) {
+    return {
+      ok: false,
+      reward: 0,
+      nextCoins: currentCoins,
+      messageFa: 'کد وارد شده نامعتبر یا اشتباه است!',
+    };
+  }
+  return {
+    ok: true,
+    reward,
+    nextCoins: currentCoins + reward,
+    messageFa: '+۴۰,۰۰۰ سکه با موفقیت به حساب شما اضافه شد!',
+  };
+}

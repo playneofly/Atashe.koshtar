@@ -157,7 +157,11 @@ function buildHarborMap(): ArenaMapData {
     spawns: [...blueSpawns, ...redSpawns],
     blueSpawns,
     redSpawns,
-    bombSite: { x: 0, y: 0, z: 0, radius: 3.6 },
+    bombSite: { id: 'A', labelFa: 'A', x: -13.2, y: 0, z: 0, radius: 3.2 },
+    bombSites: [
+      { id: 'A', labelFa: 'A', x: -13.2, y: 0, z: 0, radius: 3.2 },
+      { id: 'B', labelFa: 'B', x: 13.2, y: 0, z: 0, radius: 3.2 },
+    ],
     waypoints,
     propSpots: [
       { x: -16.9, y: 0, z: -17.5, kind: 'barrel', rot: 0, scale: 1.0 },
@@ -270,7 +274,11 @@ function buildDesertMap(): ArenaMapData {
     spawns: [...blueSpawns, ...redSpawns],
     blueSpawns,
     redSpawns,
-    bombSite: { x: 0, y: 0, z: 0, radius: 4.0 },
+    bombSite: { id: 'A', labelFa: 'A', x: -13.5, y: 0, z: -3.5, radius: 3.2 },
+    bombSites: [
+      { id: 'A', labelFa: 'A', x: -13.5, y: 0, z: -3.5, radius: 3.2 },
+      { id: 'B', labelFa: 'B', x: 13.5, y: 0, z: 3.5, radius: 3.2 },
+    ],
     waypoints,
     propSpots: [
       { x: -15.5, y: 0, z: -15, kind: 'barrel', rot: 0.4, scale: 1.0 },
@@ -366,7 +374,11 @@ function buildIndustrialMap(): ArenaMapData {
     spawns: [...blueSpawns, ...redSpawns],
     blueSpawns,
     redSpawns,
-    bombSite: { x: 0, y: 0, z: 0, radius: 3.6 },
+    bombSite: { id: 'A', labelFa: 'A', x: -12.5, y: 0, z: -7.5, radius: 3.2 },
+    bombSites: [
+      { id: 'A', labelFa: 'A', x: -12.5, y: 0, z: -7.5, radius: 3.2 },
+      { id: 'B', labelFa: 'B', x: 12.5, y: 0, z: 7.5, radius: 3.2 },
+    ],
     waypoints,
     propSpots: [
       { x: -14.8, y: 0, z: -14, kind: 'barrel', rot: 0.2, scale: 1.0 },

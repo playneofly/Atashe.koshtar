@@ -6,7 +6,7 @@ export type MapId = 'harbor' | 'desert' | 'industrial';
 export type BotDifficulty = 'easy' | 'medium' | 'hard' | 'pro';
 export type QualityLevel = 'low' | 'medium' | 'high';
 export type TeamId = 'blue' | 'red';
-export type ActiveSlot = 1 | 2 | 3 | 4;
+export type ActiveSlot = 1 | 2 | 3 | 4 | 5;
 
 export interface TouchLayoutSettings {
   buttonScale: number; // 0.75 .. 1.35
@@ -39,6 +39,7 @@ export interface ProfileStats {
   shotsFired: number;
   shotsHit: number;
   moneyEarned: number;
+  coins: number;
   killsByWeapon: Record<string, number>;
 }
 
@@ -82,6 +83,15 @@ export interface WaypointNode {
   neighbors: number[];
 }
 
+export interface BombSiteDef {
+  id: 'A' | 'B';
+  labelFa: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
 export interface ArenaMapPalette {
   skyTop: number;
   skyMid: number;
@@ -107,7 +117,8 @@ export interface ArenaMapData {
   spawns: SpawnPoint[];
   blueSpawns: SpawnPoint[];
   redSpawns: SpawnPoint[];
-  bombSite: { x: number; y: number; z: number; radius: number };
+  bombSite: BombSiteDef;
+  bombSites: [BombSiteDef, BombSiteDef];
   waypoints: WaypointNode[];
   propSpots: { x: number; y: number; z: number; kind: 'barrel' | 'cone' | 'bollard' | 'bush'; rot: number; scale: number }[];
 }
@@ -163,6 +174,7 @@ export interface MinimapBlip {
   color: string;
   spotted: boolean;
   isDecoy?: boolean;
+  isCarrier?: boolean;
 }
 
 export interface HitMarkerState {
@@ -223,10 +235,23 @@ export interface HudSnapshot {
   damageFlash: number;
   flashBlind: number; // 0..1 white flashbang screen
   inSmoke: boolean;
+  bomberTeam: TeamId;
+  playerRole: 'bomber' | 'defuser';
+  isSuddenDeath: boolean;
+  playerHasBomb: boolean;
+  bombCarrierId: string | null;
+  bombCarrierNameFa: string | null;
+  bombDropped: boolean;
+  bombPos: { x: number; z: number } | null;
   bombPlanted: boolean;
+  plantedSiteId: 'A' | 'B' | null;
   bombTimer: number;
+  nearBombPlantSite: 'A' | 'B' | null;
+  plantProgress: number; // 0..1
   nearBombDefuse: boolean;
   defuseProgress: number; // 0..1
+  matchRewardCoins: number;
+  coinsBalance: number;
   kills: number;
   deaths: number;
   headshots: number;
@@ -242,7 +267,11 @@ export interface HudSnapshot {
   playerYaw: number;
   primaryId: string | null;
   pistolId: string;
+  knifeId: string;
+  knifeNameFa: string;
   hasTaser: boolean;
+  equippedSkinNameFa: string | null;
+  equippedCharacterId: string;
   grenades: { id: string; kind: GrenadeKind; nameFa: string; shortFa: string }[];
   activeGrenadeIdx: number;
   ownedSlots: WeaponSlotSnapshot[];
@@ -263,7 +292,9 @@ export type BuyCategoryFilter = WeaponCategory;
 export type { ArsenalItem };
 
 export const FPS_CONSTANTS = {
-  ROUNDS_TO_WIN: 8,
+  ROUNDS_TO_WIN: 6,
+  MAX_REGULAR_ROUNDS: 10,
+  MATCH_WIN_COINS: 2000,
   BUY_PHASE_TIME: 14,
   LIVE_ROUND_TIME: 95,
   ROUND_END_TIME: 3.4,
@@ -273,6 +304,7 @@ export const FPS_CONSTANTS = {
   LOSS_BASE_REWARD: 1400,
   LOSS_STEP_REWARD: 500,
   LOSS_MAX_REWARD: 3400,
+  BOMB_PLANT_TIME: 3.0,
   DEFUSE_TIME_BASE: 6.0,
   DEFUSE_TIME_KIT: 3.0,
   BOMB_TIMER: 38,

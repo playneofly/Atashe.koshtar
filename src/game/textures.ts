@@ -18,6 +18,9 @@ export interface FpsTextures {
   polymerBumpTex: THREE.CanvasTexture;
   woodGrainTex: THREE.CanvasTexture;
   brassTex: THREE.CanvasTexture;
+  saturnNebulaTex: THREE.CanvasTexture;
+  saturnConstellationTex: THREE.CanvasTexture;
+  skinTextures: Record<'saturn' | 'galaxy' | 'nebula' | 'emerald' | 'gold', THREE.CanvasTexture>;
   dispose: () => void;
 }
 
@@ -361,6 +364,203 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   }
   const brassTex = finalizeColor(brC, 2, 1, maxAniso);
 
+  // ==================== COSMETIC SKIN TEXTURES (PHASE 2-4) ====================
+  // 1. Mythic Saturn (Crimson nebula + golden orbital arcs + stars)
+  const [satC, satCtx] = makeCanvas(256, 256);
+  const satGrad = satCtx.createLinearGradient(0, 0, 256, 256);
+  satGrad.addColorStop(0, '#5B0B21');
+  satGrad.addColorStop(0.5, '#8F1D34');
+  satGrad.addColorStop(1, '#1B0D24');
+  satCtx.fillStyle = satGrad;
+  satCtx.fillRect(0, 0, 256, 256);
+  satCtx.strokeStyle = 'rgba(255, 213, 79, 0.72)';
+  satCtx.lineWidth = 4;
+  for (let i = 0; i < 4; i++) {
+    satCtx.beginPath();
+    satCtx.ellipse(128, 128, 52 + i * 26, 22 + i * 10, -0.35, 0, Math.PI * 2);
+    satCtx.stroke();
+  }
+  for (let i = 0; i < 42; i++) {
+    satCtx.fillStyle = i % 3 === 0 ? '#FFD54F' : '#FFFFFF';
+    satCtx.fillRect(pseudoNoise(i, 91) * 250, pseudoNoise(i, 97) * 250, 2.5, 2.5);
+  }
+  const saturnTex = finalizeColor(satC, 1, 1, maxAniso);
+
+  // 2. Legendary Galaxy / Starlight (Deep space + golden constellation swirls)
+  const [galC, galCtx] = makeCanvas(256, 256);
+  const galGrad = galCtx.createLinearGradient(0, 0, 256, 256);
+  galGrad.addColorStop(0, '#14192E');
+  galGrad.addColorStop(0.5, '#3B1E6D');
+  galGrad.addColorStop(1, '#1A1820');
+  galCtx.fillStyle = galGrad;
+  galCtx.fillRect(0, 0, 256, 256);
+  galCtx.strokeStyle = 'rgba(255, 213, 79, 0.55)';
+  galCtx.lineWidth = 2;
+  for (let i = 0; i < 6; i++) {
+    galCtx.beginPath();
+    galCtx.moveTo(pseudoNoise(i, 101) * 256, pseudoNoise(i, 103) * 256);
+    galCtx.lineTo(pseudoNoise(i + 1, 107) * 256, pseudoNoise(i + 1, 109) * 256);
+    galCtx.stroke();
+  }
+  for (let i = 0; i < 60; i++) {
+    galCtx.fillStyle = i % 4 === 0 ? '#FFD54F' : i % 2 === 0 ? '#74B9FF' : '#FFFFFF';
+    const sz = i % 5 === 0 ? 3.5 : 2;
+    galCtx.fillRect(pseudoNoise(i, 113) * 252, pseudoNoise(i, 127) * 252, sz, sz);
+  }
+  const galaxyTex = finalizeColor(galC, 1, 1, maxAniso);
+
+  // 3. Epic Nebula (Violet energy waves)
+  const [nebC, nebCtx] = makeCanvas(256, 256);
+  nebCtx.fillStyle = '#24143B';
+  nebCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 8) {
+    nebCtx.fillStyle = y % 16 === 0 ? 'rgba(192, 132, 252, 0.35)' : 'rgba(56, 189, 248, 0.22)';
+    nebCtx.beginPath();
+    nebCtx.moveTo(0, y);
+    for (let x = 0; x <= 256; x += 32) {
+      nebCtx.lineTo(x, y + Math.sin(x * 0.04 + y * 0.05) * 10);
+    }
+    nebCtx.lineTo(256, y + 6);
+    nebCtx.lineTo(0, y + 6);
+    nebCtx.closePath();
+    nebCtx.fill();
+  }
+  const nebulaTex = finalizeColor(nebC, 1, 1, maxAniso);
+
+  // 4. Uncommon Emerald / Aurora (Hex-tech emerald camo)
+  const [emC, emCtx] = makeCanvas(256, 256);
+  emCtx.fillStyle = '#144D36';
+  emCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 24) {
+    for (let x = 0; x < 256; x += 24) {
+      emCtx.fillStyle = (x + y) % 48 === 0 ? '#2ED573' : '#1E8449';
+      emCtx.globalAlpha = 0.35 + pseudoNoise(x, y) * 0.35;
+      emCtx.fillRect(x + 2, y + 2, 18, 18);
+    }
+  }
+  emCtx.globalAlpha = 1;
+  const emeraldTex = finalizeColor(emC, 1, 1, maxAniso);
+
+  // 5. Gold Filigree
+  const [gfC, gfCtx] = makeCanvas(256, 256);
+  gfCtx.fillStyle = '#D4AF37';
+  gfCtx.fillRect(0, 0, 256, 256);
+  gfCtx.strokeStyle = 'rgba(255, 249, 196, 0.6)';
+  gfCtx.lineWidth = 3;
+  for (let i = -64; i < 320; i += 32) {
+    gfCtx.beginPath();
+    gfCtx.moveTo(i, 0);
+    gfCtx.lineTo(i + 128, 256);
+    gfCtx.stroke();
+  }
+  const goldFiligreeTex = finalizeColor(gfC, 1, 1, maxAniso);
+
+  // 6. Seamless Animated Cosmic Nebula Texture (tileable for UV scrolling on Mythic AWP Saturn)
+  const [snC, snCtx] = makeCanvas(256, 256);
+  snCtx.fillStyle = '#140624';
+  snCtx.fillRect(0, 0, 256, 256);
+  // Seamless tiled radial nebula puffs (wrapped across 256px edges)
+  const puffs = [
+    { x: 64, y: 64, r: 86, c0: 'rgba(192, 38, 211, 0.52)', c1: 'rgba(126, 34, 206, 0.0)' },
+    { x: 192, y: 128, r: 94, c0: 'rgba(168, 85, 247, 0.48)', c1: 'rgba(88, 28, 135, 0.0)' },
+    { x: 128, y: 204, r: 76, c0: 'rgba(244, 63, 94, 0.36)', c1: 'rgba(136, 19, 55, 0.0)' },
+    { x: 36, y: 188, r: 64, c0: 'rgba(56, 189, 248, 0.28)', c1: 'rgba(14, 116, 144, 0.0)' },
+  ];
+  for (const p of puffs) {
+    for (const ox of [-256, 0, 256]) {
+      for (const oy of [-256, 0, 256]) {
+        const rg = snCtx.createRadialGradient(p.x + ox, p.y + oy, 4, p.x + ox, p.y + oy, p.r);
+        rg.addColorStop(0, p.c0);
+        rg.addColorStop(1, p.c1);
+        snCtx.fillStyle = rg;
+        snCtx.fillRect(0, 0, 256, 256);
+      }
+    }
+  }
+  // Swirling cosmic plasma ribbons (periodic across x=0..256)
+  for (let band = 0; band < 4; band++) {
+    snCtx.strokeStyle = band % 2 === 0 ? 'rgba(232, 121, 249, 0.38)' : 'rgba(253, 224, 71, 0.24)';
+    snCtx.lineWidth = 3 + (band % 2) * 2;
+    snCtx.beginPath();
+    for (let x = 0; x <= 256; x += 8) {
+      const a = (x / 256) * Math.PI * 2;
+      const y = ((band * 64 + Math.sin(a * 2 + band) * 24 + Math.cos(a + band * 1.7) * 14) % 256 + 256) % 256;
+      if (x === 0) snCtx.moveTo(x, y);
+      else snCtx.lineTo(x, y);
+    }
+    snCtx.stroke();
+  }
+  // Stardust sparkles
+  for (let i = 0; i < 85; i++) {
+    const sx = pseudoNoise(i, 131) * 254;
+    const sy = pseudoNoise(i, 137) * 254;
+    snCtx.fillStyle = i % 5 === 0 ? '#FFD54F' : i % 3 === 0 ? '#E879F9' : '#FFFFFF';
+    const sz = i % 7 === 0 ? 3 : 1.8;
+    snCtx.fillRect(sx, sy, sz, sz);
+  }
+  const saturnNebulaTex = finalizeColor(snC, 1.5, 1.5, maxAniso);
+
+  // 7. Engraved Constellation Armor Texture (deep crimson-obsidian + golden engraved star maps)
+  const [scC, scCtx] = makeCanvas(256, 256);
+  const scGrad = scCtx.createLinearGradient(0, 0, 256, 256);
+  scGrad.addColorStop(0, '#2A0818');
+  scGrad.addColorStop(0.5, '#4A0F28');
+  scGrad.addColorStop(1, '#160922');
+  scCtx.fillStyle = scGrad;
+  scCtx.fillRect(0, 0, 256, 256);
+
+  // Geometric armor panel seams
+  scCtx.strokeStyle = 'rgba(255, 213, 79, 0.32)';
+  scCtx.lineWidth = 2;
+  scCtx.beginPath();
+  scCtx.moveTo(0, 48);
+  scCtx.lineTo(96, 48);
+  scCtx.lineTo(128, 80);
+  scCtx.lineTo(256, 80);
+  scCtx.moveTo(0, 196);
+  scCtx.lineTo(148, 196);
+  scCtx.lineTo(180, 168);
+  scCtx.lineTo(256, 168);
+  scCtx.stroke();
+
+  // Connected golden & violet engraved constellations
+  const constellations: [number, number][][] = [
+    [[24, 92], [58, 72], [92, 108], [134, 88], [166, 122], [218, 96]],
+    [[36, 168], [76, 146], [116, 174], [142, 142], [192, 152]],
+    [[148, 28], [184, 52], [224, 34], [240, 62]],
+  ];
+  for (const chain of constellations) {
+    scCtx.strokeStyle = 'rgba(255, 224, 130, 0.86)';
+    scCtx.lineWidth = 1.8;
+    scCtx.beginPath();
+    chain.forEach(([px, py], idx) => {
+      if (idx === 0) scCtx.moveTo(px, py);
+      else scCtx.lineTo(px, py);
+    });
+    scCtx.stroke();
+
+    for (const [px, py] of chain) {
+      scCtx.fillStyle = '#FFE082';
+      scCtx.beginPath();
+      scCtx.arc(px, py, 3.2, 0, Math.PI * 2);
+      scCtx.fill();
+      scCtx.strokeStyle = 'rgba(192, 132, 252, 0.8)';
+      scCtx.lineWidth = 1.2;
+      scCtx.beginPath();
+      scCtx.arc(px, py, 6, 0, Math.PI * 2);
+      scCtx.stroke();
+    }
+  }
+  const saturnConstellationTex = finalizeColor(scC, 1, 1, maxAniso);
+
+  const skinTextures = {
+    saturn: saturnTex,
+    galaxy: galaxyTex,
+    nebula: nebulaTex,
+    emerald: emeraldTex,
+    gold: goldFiligreeTex,
+  };
+
   return {
     toonGradient,
     floorTex,
@@ -379,6 +579,9 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
     polymerBumpTex,
     woodGrainTex,
     brassTex,
+    saturnNebulaTex,
+    saturnConstellationTex,
+    skinTextures,
     dispose: () => {
       toonGradient.dispose();
       floorTex.dispose();
@@ -397,6 +600,13 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
       polymerBumpTex.dispose();
       woodGrainTex.dispose();
       brassTex.dispose();
+      saturnNebulaTex.dispose();
+      saturnConstellationTex.dispose();
+      saturnTex.dispose();
+      galaxyTex.dispose();
+      nebulaTex.dispose();
+      emeraldTex.dispose();
+      goldFiligreeTex.dispose();
     },
   };
 }

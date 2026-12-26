@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, Crosshair, Map, Settings } from 'lucide-react';
+import { Award, Coins, Crosshair, Map, Plus, Settings, Target } from 'lucide-react';
 import { BuyMenu } from './components/BuyMenu';
+import { EquipmentModal } from './components/EquipmentModal';
+import { GalaxyDrawBanner } from './components/GalaxyDrawBanner';
+import { GalaxyDrawModal } from './components/GalaxyDrawModal';
 import { Hud } from './components/Hud';
 import { ArenaTitleEmblem } from './components/Icons';
+import { MissionsModal } from './components/MissionsModal';
 import {
-  LoadoutModal,
   MapDifficultyModal,
   MatchEndModal,
   PauseModal,
@@ -13,6 +16,7 @@ import {
   SettingsModal,
 } from './components/Modals';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { RedeemModal } from './components/RedeemModal';
 import { RotateOverlay } from './components/RotateOverlay';
 import { TouchControls } from './components/TouchControls';
 import {
@@ -21,8 +25,24 @@ import {
   isPortraitViewport,
   toggleFullscreenAndLandscape,
 } from './utils/fullscreen';
+import {
+  CharacterSkinDef,
+  claimMissionReward,
+  CosmeticSaveState,
+  CosmeticSkinDef,
+  DAILY_MISSIONS,
+  DailyMissionDef,
+  equipCosmeticSkin,
+  KnifeDef,
+  loadCosmeticState,
+  MissionMetric,
+  recordMissionProgress,
+  resetDailyMissions,
+  saveCosmeticState,
+} from './game/cosmetics';
 import { FpsEngine } from './game/engine';
 import { MAP_LIST } from './game/map';
+import { formatCoinsFa, toFaDigits } from './game/rules';
 import {
   detectDefaultTouch,
   getEmptyProfile,
@@ -82,10 +102,27 @@ const EMPTY_HUD: HudSnapshot = {
   damageFlash: 0,
   flashBlind: 0,
   inSmoke: false,
+  bomberTeam: 'red',
+  playerRole: 'defuser',
+  isSuddenDeath: false,
+  playerHasBomb: false,
+  bombCarrierId: null,
+  bombCarrierNameFa: null,
+  bombDropped: false,
+  bombPos: null,
   bombPlanted: false,
+  plantedSiteId: null,
   bombTimer: 0,
+  nearBombPlantSite: null,
+  plantProgress: 0,
   nearBombDefuse: false,
   defuseProgress: 0,
+  matchRewardCoins: 0,
+  coinsBalance: 0,
+  knifeId: 'knife_tactical',
+  knifeNameFa: 'چاقو',
+  equippedSkinNameFa: null,
+  equippedCharacterId: 'char_classic',
   kills: 0,
   deaths: 0,
   headshots: 0,
@@ -120,12 +157,16 @@ export default function App() {
 
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [profile, setProfile] = useState<ProfileStats>(() => loadProfile());
+  const [cosmetics, setCosmetics] = useState<CosmeticSaveState>(() => loadCosmeticState());
   const [hud, setHud] = useState<HudSnapshot>(EMPTY_HUD);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [loadoutOpen, setLoadoutOpen] = useState(false);
+  const [galaxyDrawOpen, setGalaxyDrawOpen] = useState(false);
+  const [missionsOpen, setMissionsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [redeemOpen, setRedeemOpen] = useState(false);
   const [buyMenuOpen, setBuyMenuOpen] = useState(false);
   const [scoreboardOpen, setScoreboardOpen] = useState(false);
   const [tabHeld, setTabHeld] = useState(false);
@@ -135,7 +176,15 @@ export default function App() {
   );
   const [isFullscreen, setIsFullscreen] = useState(() => isFullscreenActive());
 
-  const anyModalOpen = settingsOpen || mapModalOpen || loadoutOpen || profileOpen || buyMenuOpen;
+  const anyModalOpen =
+    settingsOpen ||
+    mapModalOpen ||
+    loadoutOpen ||
+    galaxyDrawOpen ||
+    missionsOpen ||
+    profileOpen ||
+    redeemOpen ||
+    buyMenuOpen;
 
   // Global mobile hardening: block context menu + track portrait/fullscreen/resize
   useEffect(() => {
@@ -171,6 +220,13 @@ export default function App() {
     const el = mountRef.current;
     if (!el) return;
     const autoStart = new URLSearchParams(window.location.search).get('autostart') === '1';
+    const handleMissionEvt = (metric: MissionMetric, delta: number) => {
+      setCosmetics((prev) => {
+        const next = recordMissionProgress(prev, metric, delta);
+        if (next !== prev) saveCosmeticState(next);
+        return next;
+      });
+    };
     const engine = new FpsEngine(
       el,
       settings,
@@ -180,6 +236,8 @@ export default function App() {
       },
       (nextProfile) => setProfile(nextProfile),
       autoStart,
+      cosmetics,
+      handleMissionEvt,
     );
     engineRef.current = engine;
     mapRef.current = engine.getArenaMap();
@@ -198,7 +256,17 @@ export default function App() {
         e.preventDefault();
         setTabHeld(true);
       }
-      if (e.code === 'KeyB' && hud.mode === 'playing' && !settingsOpen && !mapModalOpen && !loadoutOpen && !profileOpen) {
+      if (
+        e.code === 'KeyB' &&
+        hud.mode === 'playing' &&
+        !settingsOpen &&
+        !mapModalOpen &&
+        !loadoutOpen &&
+        !galaxyDrawOpen &&
+        !missionsOpen &&
+        !profileOpen &&
+        !redeemOpen
+      ) {
         e.preventDefault();
         setBuyMenuOpen((prev) => {
           const next = !prev;
@@ -220,7 +288,7 @@ export default function App() {
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
     };
-  }, [hud.mode, buyMenuOpen, settingsOpen, mapModalOpen, loadoutOpen, profileOpen]);
+  }, [hud.mode, buyMenuOpen, settingsOpen, mapModalOpen, loadoutOpen, galaxyDrawOpen, missionsOpen, profileOpen]);
 
   // Close buy menu automatically once round enters live phase? Keep accessible so user can inspect prices anytime!
   const handleSettingsChange = (next: GameSettings) => {
@@ -240,6 +308,99 @@ export default function App() {
     saveProfile(empty);
     setProfile(empty);
   };
+
+  const applyCosmeticsUpdate = (next: CosmeticSaveState) => {
+    setCosmetics(next);
+    saveCosmeticState(next);
+    engineRef.current?.setCosmetics(next);
+  };
+
+  const spendProfileCoins = (cost: number): boolean => {
+    if (profile.coins < cost) return false;
+    const nextProfile = { ...profile, coins: profile.coins - cost };
+    setProfile(nextProfile);
+    saveProfile(nextProfile);
+    return true;
+  };
+
+  const handleEquipKnife = (knifeId: string) => {
+    if (!cosmetics.ownedKnifeIds.includes(knifeId)) return;
+    applyCosmeticsUpdate({ ...cosmetics, equippedKnifeId: knifeId });
+  };
+
+  const handleBuyKnife = (knife: KnifeDef) => {
+    if (cosmetics.ownedKnifeIds.includes(knife.id) || !spendProfileCoins(knife.unlockCoins)) return;
+    applyCosmeticsUpdate({
+      ...cosmetics,
+      ownedKnifeIds: [...cosmetics.ownedKnifeIds, knife.id],
+      equippedKnifeId: knife.id,
+    });
+  };
+
+  const handleEquipCharacter = (charId: string) => {
+    if (!cosmetics.ownedCharacterIds.includes(charId)) return;
+    applyCosmeticsUpdate({ ...cosmetics, equippedCharacterId: charId });
+  };
+
+  const handleBuyCharacter = (char: CharacterSkinDef) => {
+    if (cosmetics.ownedCharacterIds.includes(char.id) || !spendProfileCoins(char.unlockCoins)) return;
+    applyCosmeticsUpdate({
+      ...cosmetics,
+      ownedCharacterIds: [...cosmetics.ownedCharacterIds, char.id],
+      equippedCharacterId: char.id,
+    });
+  };
+
+  const handleEquipSkin = (targetId: string, skinId: string | null) => {
+    applyCosmeticsUpdate(equipCosmeticSkin(cosmetics, targetId, skinId));
+  };
+
+  const handleBuySkin = (skin: CosmeticSkinDef) => {
+    if (!skin.shopPriceCoins || cosmetics.ownedSkinIds.includes(skin.id)) return;
+    if (!spendProfileCoins(skin.shopPriceCoins)) return;
+    const unlocked: CosmeticSaveState = {
+      ...cosmetics,
+      ownedSkinIds: [...cosmetics.ownedSkinIds, skin.id],
+    };
+    applyCosmeticsUpdate(equipCosmeticSkin(unlocked, skin.targetId, skin.id));
+  };
+
+  const handleGalaxySpinComplete = (nextState: CosmeticSaveState, nextCoins: number) => {
+    const nextProfile = { ...profile, coins: nextCoins };
+    setProfile(nextProfile);
+    saveProfile(nextProfile);
+    applyCosmeticsUpdate(nextState);
+  };
+
+  const handleEquipWonSkin = (skin: CosmeticSkinDef) => {
+    if (skin.targetType === 'character') {
+      applyCosmeticsUpdate({ ...cosmetics, equippedCharacterId: skin.targetId });
+    } else if (skin.targetType === 'knife') {
+      const nextWithKnife: CosmeticSaveState = { ...cosmetics, equippedKnifeId: skin.targetId };
+      applyCosmeticsUpdate(equipCosmeticSkin(nextWithKnife, skin.targetId, skin.id));
+    } else {
+      applyCosmeticsUpdate(equipCosmeticSkin(cosmetics, skin.targetId, skin.id));
+    }
+  };
+
+  const handleClaimMission = (mission: DailyMissionDef) => {
+    const res = claimMissionReward(cosmetics, mission.id, profile.coins);
+    if (!res.ok) return;
+    const nextProfile = { ...profile, coins: res.nextCoins };
+    setProfile(nextProfile);
+    saveProfile(nextProfile);
+    applyCosmeticsUpdate(res.nextState);
+    engineRef.current?.playDrawWin('legendary');
+  };
+
+  const handleResetMissions = () => {
+    applyCosmeticsUpdate(resetDailyMissions(cosmetics));
+  };
+
+  const claimableMissionsCount = DAILY_MISSIONS.filter((m) => {
+    const p = cosmetics.missions[m.id];
+    return p && !p.claimed && p.progress >= m.target;
+  }).length;
 
   const touchVisible =
     settings.showTouchControls === 'on' ||
@@ -264,18 +425,39 @@ export default function App() {
 
       {/* Main Menu Overlay over live animated 3D background */}
       {hud.mode === 'title' && !anyModalOpen && (
-        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col items-center justify-between safe-hud-pad py-4 sm:py-8 px-4">
+        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col items-center justify-between safe-hud-pad py-3 sm:py-8 px-4">
+          {/* Top-Left Galaxy Draw Banner with real Mythic AWP Saturn 3D render */}
+          <GalaxyDrawBanner onClick={() => setGalaxyDrawOpen(true)} />
+
           <div className="mt-0.5 sm:mt-2 flex flex-col items-center gap-2 sm:gap-2.5">
-            <div className="scale-90 sm:scale-100 origin-top">
+            <div className="scale-75 sm:scale-100 origin-top">
               <ArenaTitleEmblem />
             </div>
-            <div className="flex items-center gap-2 text-[11px] sm:text-xs font-black -mt-1 sm:mt-0">
+            <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] sm:text-xs font-black -mt-3 sm:mt-0">
               <span className="comic-box bg-[#FFFDF2]/92 text-[#1A1820] px-2.5 py-0.5 rounded-xl">
                 نقشه: {currentMapMeta.nameFa}
               </span>
               <span className="comic-box bg-[#FFD54F]/95 text-[#1A1820] px-2.5 py-0.5 rounded-xl">
                 ربات‌ها: {currentDiffMeta.labelFa}
               </span>
+              <div className="inline-flex items-center gap-1 pointer-events-auto">
+                <span
+                  className="comic-box bg-[#FFFDF2]/95 text-[#1A1820] px-2.5 py-0.5 rounded-xl inline-flex items-center gap-1 tabular-nums"
+                  data-testid="menu-coins"
+                >
+                  <Coins className="w-3.5 h-3.5 text-[#F39C12]" />
+                  <span>{formatCoinsFa(profile.coins)}</span>
+                </span>
+                <button
+                  type="button"
+                  data-testid="btn-open-redeem"
+                  aria-label="وارد کردن کد هدیه سکه"
+                  onClick={() => setRedeemOpen(true)}
+                  className="comic-btn w-7 h-7 rounded-xl bg-[#2ED573] hover:bg-[#3BE682] text-white flex items-center justify-center font-black cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 stroke-[3]" />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -312,6 +494,21 @@ export default function App() {
 
               <button
                 type="button"
+                data-testid="btn-open-missions"
+                onClick={() => setMissionsOpen(true)}
+                className="relative comic-btn px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-[#FFFDF2] hover:bg-[#E8F8F0] text-[#1A1820] text-sm sm:text-base font-black flex items-center gap-1.5 cursor-pointer"
+              >
+                <Target className="w-4 h-4 sm:w-5 sm:h-5 text-[#1E8449]" />
+                <span>مأموریت‌ها</span>
+                {claimableMissionsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#FF3838] text-white text-[10px] font-black leading-none tabular-nums">
+                    {toFaDigits(claimableMissionsCount)}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 data-testid="btn-open-profile"
                 onClick={() => setProfileOpen(true)}
                 className="comic-btn px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-[#FFFDF2] hover:bg-[#FFD54F] text-[#1A1820] text-sm sm:text-base font-black flex items-center gap-1.5 cursor-pointer"
@@ -335,7 +532,7 @@ export default function App() {
             </div>
 
             <p className="text-[11px] sm:text-xs font-black text-[#FFFDF2] bg-[#1A1820]/65 px-3 py-1 rounded-lg text-center">
-              حرکت: WASD · خرید: B · پرش: Space · نشستن/اسلاید: C · خشاب: R · بازرسی: I · ADS: کلیک راست / F · خنثی: E
+              حرکت: WASD · خرید: B · پرش: Space · نشستن/اسلاید: C · خشاب: R · بازرسی: I · ADS: کلیک راست / F · بمب: E
             </p>
           </div>
         </div>
@@ -368,6 +565,8 @@ export default function App() {
             crouching={hud.crouching}
             canBuy={hud.roundPhase === 'buy' && hud.alive}
             nearBombDefuse={hud.nearBombDefuse && hud.alive}
+            nearBombPlant={Boolean(hud.nearBombPlantSite && hud.playerHasBomb && hud.alive)}
+            activeSlot={hud.activeSlot}
             touchLayout={settings.touchLayout}
             onMove={(x, y) => engineRef.current?.setTouchMove(x, y)}
             onLookDelta={(dx, dy) => engineRef.current?.applyTouchLookDelta(dx, dy)}
@@ -378,6 +577,7 @@ export default function App() {
             onReload={() => engineRef.current?.triggerReload()}
             onScope={() => engineRef.current?.toggleScope()}
             onInspect={() => engineRef.current?.triggerInspect()}
+            onQuickSwitch={() => engineRef.current?.quickSwitchSlot()}
             onOpenBuy={handleOpenBuy}
             onDefuse={(held) => engineRef.current?.setTouchDefuse(held)}
           />
@@ -385,6 +585,7 @@ export default function App() {
           {buyMenuOpen && (
             <BuyMenu
               hud={hud}
+              cosmetics={cosmetics}
               onBuy={(id) => engineRef.current?.buyItem(id) ?? { ok: false, reasonFa: 'خطا' }}
               onSkipBuy={() => engineRef.current?.skipBuyPhase()}
               onClose={() => setBuyMenuOpen(false)}
@@ -448,10 +649,44 @@ export default function App() {
       )}
 
       {loadoutOpen && (
-        <LoadoutModal
+        <EquipmentModal
+          coins={profile.coins}
           favoriteId={settings.favoriteLoadoutId}
+          cosmetics={cosmetics}
           onSelectFavorite={(favoriteLoadoutId) => handleSettingsChange({ ...settings, favoriteLoadoutId })}
+          onEquipKnife={handleEquipKnife}
+          onBuyKnife={handleBuyKnife}
+          onEquipCharacter={handleEquipCharacter}
+          onBuyCharacter={handleBuyCharacter}
+          onEquipSkin={handleEquipSkin}
+          onBuySkin={handleBuySkin}
+          onOpenGalaxyDraw={() => {
+            setLoadoutOpen(false);
+            setGalaxyDrawOpen(true);
+          }}
           onClose={() => setLoadoutOpen(false)}
+        />
+      )}
+
+      {galaxyDrawOpen && (
+        <GalaxyDrawModal
+          coins={profile.coins}
+          cosmetics={cosmetics}
+          onSpinComplete={handleGalaxySpinComplete}
+          onEquipWonSkin={handleEquipWonSkin}
+          onSoundTick={(step) => engineRef.current?.playDrawTick(step)}
+          onSoundWin={(tier) => engineRef.current?.playDrawWin(tier)}
+          onClose={() => setGalaxyDrawOpen(false)}
+        />
+      )}
+
+      {missionsOpen && (
+        <MissionsModal
+          coins={profile.coins}
+          cosmetics={cosmetics}
+          onClaimMission={handleClaimMission}
+          onResetMissions={handleResetMissions}
+          onClose={() => setMissionsOpen(false)}
         />
       )}
 
@@ -461,6 +696,19 @@ export default function App() {
           favoriteLoadoutId={settings.favoriteLoadoutId}
           onReset={handleResetProfile}
           onClose={() => setProfileOpen(false)}
+        />
+      )}
+
+      {redeemOpen && (
+        <RedeemModal
+          coins={profile.coins}
+          onCoinsGranted={(nextCoins) => {
+            const nextProfile = { ...profile, coins: nextCoins };
+            setProfile(nextProfile);
+            saveProfile(nextProfile);
+          }}
+          onSuccessSound={() => engineRef.current?.playDrawWin('legendary')}
+          onClose={() => setRedeemOpen(false)}
         />
       )}
 

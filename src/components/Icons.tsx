@@ -163,6 +163,26 @@ export function WeaponSilhouette({
       </svg>
     );
   }
+  if (subType === 'knife') {
+    return (
+      <svg viewBox="0 0 40 20" className={className} aria-hidden="true">
+        <path
+          d="M4 11h10v4H4z"
+          fill="#263238"
+          stroke="#1A1820"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M14 9l22-3-5 8-17 1V9z"
+          fill="#CFD8DC"
+          stroke="#1A1820"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 44 20" className={className} aria-hidden="true">
       <path

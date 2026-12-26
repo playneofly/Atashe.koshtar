@@ -1,6 +1,7 @@
 import React from 'react';
 import { Eye, ListOrdered, Pause, Play, Settings, ShoppingCart, Volume2, VolumeX } from 'lucide-react';
 import { getItem } from '../game/arsenal';
+import { getKnifeDef } from '../game/cosmetics';
 import { formatMoneyFa, formatTimeFa, toFaDigits } from '../game/rules';
 import { ActiveSlot, ArenaMapData, HudSnapshot } from '../game/types';
 import { HeadshotIcon, HeartIcon, ShieldIcon, WeaponSilhouette } from './Icons';
@@ -35,7 +36,11 @@ export function Hud({
   onPause,
   onLockPointer,
 }: HudProps) {
-  const activeItem = getItem(hud.activeWeaponId);
+  const isKnife = hud.activeSlot === 3;
+  const activeKnife = isKnife ? getKnifeDef(hud.knifeId) : null;
+  const activeItem = isKnife ? null : getItem(hud.activeWeaponId);
+  const activeSubType = isKnife ? 'knife' : activeItem!.subType;
+  const activeShortFa = isKnife ? activeKnife!.shortFa : activeItem!.shortFa;
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
   const armorPct = Math.max(0, Math.min(100, hud.armor));
   const showSniperScope = hud.activeWeaponHasScope && hud.scopeZoomLevel > 0 && hud.adsBlend > 0.55 && hud.alive;
@@ -160,6 +165,9 @@ export function Hud({
             playerZ={hud.playerZ}
             playerYaw={hud.playerYaw}
             bombPlanted={hud.bombPlanted}
+            plantedSiteId={hud.plantedSiteId}
+            bombDropped={hud.bombDropped}
+            bombPos={hud.bombPos}
           />
           <div className="flex flex-col gap-1 min-w-[126px] sm:min-w-[158px]">
             <div className="comic-box bg-[#FFFDF2]/94 rounded-xl px-2 py-1">
@@ -234,7 +242,9 @@ export function Hud({
                 }`}
                 data-testid="hud-timer"
               >
-                {hud.bombPlanted ? `بمب ${toFaDigits(Math.ceil(hud.bombTimer))}` : formatTimeFa(hud.phaseTimer)}
+                {hud.bombPlanted
+                  ? `بمب ${hud.plantedSiteId ?? 'A'} · ${toFaDigits(Math.ceil(hud.bombTimer))}`
+                  : formatTimeFa(hud.phaseTimer)}
               </span>
             </div>
 
@@ -246,14 +256,49 @@ export function Hud({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 text-[9px] sm:text-[10px] font-black">
+          <div className="flex flex-wrap items-center justify-center gap-1 text-[9px] sm:text-[10px] font-black">
             <span className="px-1.5 py-0.5 rounded bg-[#4FC3F7]/90 border border-[#1A1820] text-[#1A1820] tabular-nums">
               زنده آبی: {toFaDigits(hud.blueAlive)}
+            </span>
+            <span
+              data-testid="hud-role"
+              className={`px-1.5 py-0.5 rounded border border-[#1A1820] ${
+                hud.playerRole === 'bomber'
+                  ? 'bg-[#FF9F43] text-[#1A1820]'
+                  : 'bg-[#FFFDF2] text-[#0984E3]'
+              }`}
+            >
+              {hud.playerRole === 'bomber' ? 'نقش: بمب‌گذار' : 'نقش: خنثی‌ساز'}
             </span>
             <span className="px-1.5 py-0.5 rounded bg-[#FF5252]/90 border border-[#1A1820] text-white tabular-nums">
               زنده قرمز: {toFaDigits(hud.redAlive)}
             </span>
           </div>
+
+          {(hud.isSuddenDeath || (hud.playerRole === 'bomber' && !hud.bombPlanted && (hud.playerHasBomb || hud.bombDropped || hud.bombCarrierNameFa))) && (
+            <div className="flex flex-wrap items-center justify-center gap-1 text-[9px] sm:text-[10px] font-black">
+              {hud.isSuddenDeath && (
+                <span className="px-2 py-0.5 rounded bg-[#FFD54F] border border-[#1A1820] text-[#D63031]">
+                  راند سرنوشت‌ساز ۵-۵!
+                </span>
+              )}
+              {hud.playerRole === 'bomber' && !hud.bombPlanted && hud.playerHasBomb && (
+                <span className="px-2 py-0.5 rounded bg-[#FF5252] border border-[#1A1820] text-white">
+                  بمب همراه شماست (در سایت A یا B بکارید)
+                </span>
+              )}
+              {hud.playerRole === 'bomber' && !hud.bombPlanted && !hud.playerHasBomb && hud.bombDropped && (
+                <span className="px-2 py-0.5 rounded bg-[#FFD54F] border border-[#1A1820] text-[#1A1820]">
+                  بمب روی زمین افتاده است!
+                </span>
+              )}
+              {hud.playerRole === 'bomber' && !hud.bombPlanted && !hud.playerHasBomb && !hud.bombDropped && hud.bombCarrierNameFa && (
+                <span className="px-2 py-0.5 rounded bg-[#FFFDF2]/90 border border-[#1A1820] text-[#1A1820]">
+                  حامل بمب: {hud.bombCarrierNameFa}
+                </span>
+              )}
+            </div>
+          )}
 
           {hud.roundPhase === 'buy' && (
             <div className="flex items-center gap-1.5 pointer-events-auto mt-0.5">
@@ -407,6 +452,20 @@ export function Hud({
         </div>
       )}
 
+      {/* Bomb Plant Progress */}
+      {hud.nearBombPlantSite && hud.playerHasBomb && hud.alive && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 w-56 comic-box bg-[#FFFDF2] rounded-2xl p-2 text-center">
+          <div className="text-xs font-black text-[#D63031] mb-1">
+            {hud.plantProgress > 0
+              ? `در حال کارگذاری بمب (سایت ${hud.nearBombPlantSite})...`
+              : `برای کارگذاری در سایت ${hud.nearBombPlantSite} کلید E را نگه دار`}
+          </div>
+          <div className="h-2 rounded-full bg-[#2D3436] overflow-hidden">
+            <div className="h-full bg-[#FF5252]" style={{ width: `${Math.round(hud.plantProgress * 100)}%` }} />
+          </div>
+        </div>
+      )}
+
       {/* Bomb Defuse Progress */}
       {hud.nearBombDefuse && hud.alive && (
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 w-52 comic-box bg-[#FFFDF2] rounded-2xl p-2 text-center">
@@ -468,15 +527,28 @@ export function Hud({
 
         <div className="comic-box bg-[#FFFDF2]/95 rounded-2xl px-2 py-1 flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
           <div className="flex items-center gap-1.5 pl-1.5 sm:pl-2 border-l-2 border-[#1A1820]/20">
-            <WeaponSilhouette subType={activeItem.subType} className="w-7 h-3.5 sm:w-8 sm:h-4 shrink-0" />
+            <WeaponSilhouette subType={activeSubType} className="w-7 h-3.5 sm:w-8 sm:h-4 shrink-0" />
             <div className="flex flex-col leading-none">
-              <span className="text-[9px] font-black text-[#57606F] truncate max-w-[82px]">{activeItem.shortFa}</span>
+              <div className="flex items-center gap-1">
+                <span className="text-[9px] font-black text-[#57606F] truncate max-w-[82px]">{activeShortFa}</span>
+                {hud.equippedSkinNameFa && (
+                  <span className="text-[8px] font-black px-1 py-0.2 rounded bg-[#9B59B6]/15 text-[#6C3483] truncate max-w-[68px]">
+                    {hud.equippedSkinNameFa}
+                  </span>
+                )}
+              </div>
               <div className="flex items-baseline gap-1 tabular-nums" data-testid="hud-ammo">
-                <span className={`text-sm sm:text-base font-black ${hud.mag === 0 ? 'text-[#FF3838]' : 'text-[#1A1820]'}`}>
-                  {toFaDigits(hud.mag)}
-                </span>
-                {hud.activeSlot !== 4 && (
-                  <span className="text-[10px] font-bold text-[#57606F]">/ {toFaDigits(hud.reserve)}</span>
+                {isKnife ? (
+                  <span className="text-xs sm:text-sm font-black text-[#1E8449]">ضربه / ∞</span>
+                ) : (
+                  <>
+                    <span className={`text-sm sm:text-base font-black ${hud.mag === 0 ? 'text-[#FF3838]' : 'text-[#1A1820]'}`}>
+                      {toFaDigits(hud.mag)}
+                    </span>
+                    {hud.activeSlot !== 4 && (
+                      <span className="text-[10px] font-bold text-[#57606F]">/ {toFaDigits(hud.reserve)}</span>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -515,7 +587,7 @@ export function Hud({
             onClick={onLockPointer}
             className="hidden lg:inline-flex pointer-events-auto px-2.5 py-0.5 rounded-lg bg-[#1A1820]/75 text-[#FFFDF2] text-[10px] font-bold cursor-pointer"
           >
-            برای قفل ماوس کلیک کنید · خرید: B · بازرسی: I · خنثی‌سازی: E
+            قفل ماوس: کلیک · خرید: B · چاقو: 3 · سوئیچ: Q · بازرسی: I · کاشت/خنثی: E
           </button>
         )}
       </div>

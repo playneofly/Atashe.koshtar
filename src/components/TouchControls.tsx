@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowUp, Crosshair, Eye, RotateCw, ShieldAlert, ShoppingCart, Wind } from 'lucide-react';
-import { TouchLayoutSettings } from '../game/types';
+import { ArrowDownToLine, ArrowUp, Crosshair, Eye, Repeat, RotateCw, ShieldAlert, ShoppingCart, Swords, Wind } from 'lucide-react';
+import { ActiveSlot, TouchLayoutSettings } from '../game/types';
 
 interface TouchControlsProps {
   visible: boolean;
@@ -8,6 +8,8 @@ interface TouchControlsProps {
   crouching: boolean;
   canBuy: boolean;
   nearBombDefuse: boolean;
+  nearBombPlant?: boolean;
+  activeSlot?: ActiveSlot;
   touchLayout: TouchLayoutSettings;
   onMove: (x: number, y: number) => void;
   onLookDelta: (dx: number, dy: number) => void;
@@ -18,6 +20,7 @@ interface TouchControlsProps {
   onReload: () => void;
   onScope: () => void;
   onInspect: () => void;
+  onQuickSwitch?: () => void;
   onOpenBuy: () => void;
   onDefuse: (held: boolean) => void;
 }
@@ -38,6 +41,8 @@ export function TouchControls({
   crouching,
   canBuy,
   nearBombDefuse,
+  nearBombPlant = false,
+  activeSlot = 2,
   touchLayout,
   onMove,
   onLookDelta,
@@ -48,6 +53,7 @@ export function TouchControls({
   onReload,
   onScope,
   onInspect,
+  onQuickSwitch,
   onOpenBuy,
   onDefuse,
 }: TouchControlsProps) {
@@ -296,11 +302,11 @@ export function TouchControls({
             </button>
           )}
 
-          {nearBombDefuse && (
+          {(nearBombDefuse || nearBombPlant) && (
             <button
               type="button"
               tabIndex={-1}
-              aria-label="خنثی‌سازی"
+              aria-label={nearBombPlant ? 'کارگذاری بمب' : 'خنثی‌سازی'}
               style={{ touchAction: 'none' }}
               onPointerDown={(e) => {
                 e.preventDefault();
@@ -322,10 +328,32 @@ export function TouchControls({
                   onDefuse(false);
                 }
               }}
-              className="comic-btn w-12 h-11 rounded-xl bg-[#FF9F43] flex flex-col items-center justify-center text-[#1A1820]"
+              className={`comic-btn w-12 h-11 rounded-xl flex flex-col items-center justify-center ${
+                nearBombPlant ? 'bg-[#FF5252] text-white comic-outline-sm' : 'bg-[#FF9F43] text-[#1A1820]'
+              }`}
             >
               <ShieldAlert className="w-4 h-4" />
-              <span className="text-[8px] font-black leading-none mt-0.5">خنثی</span>
+              <span className="text-[8px] font-black leading-none mt-0.5">
+                {nearBombPlant ? 'کارگذاری' : 'خنثی'}
+              </span>
+            </button>
+          )}
+
+          {onQuickSwitch && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="تغییر سریع سلاح"
+              style={{ touchAction: 'none' }}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onQuickSwitch();
+              }}
+              className="comic-btn w-10 h-10 rounded-xl bg-[#A29BFE]/90 flex flex-col items-center justify-center text-[#1A1820]"
+            >
+              <Repeat className="w-3.5 h-3.5" />
+              <span className="text-[8px] font-black leading-none mt-0.5">سوئیچ</span>
             </button>
           )}
 
@@ -348,7 +376,7 @@ export function TouchControls({
           <button
             type="button"
             tabIndex={-1}
-            aria-label="اسکوپ"
+            aria-label={activeSlot === 3 ? 'ضربه سنگین چاقو' : 'اسکوپ'}
             style={{ touchAction: 'none' }}
             onPointerDown={(e) => {
               e.preventDefault();
@@ -356,11 +384,13 @@ export function TouchControls({
               onScope();
             }}
             className={`comic-btn w-11 h-11 rounded-xl flex flex-col items-center justify-center text-[#1A1820] ${
-              scoped ? 'bg-[#FFD54F]' : 'bg-[#FFFDF2]/85'
+              activeSlot === 3 ? 'bg-[#FF9F43]' : scoped ? 'bg-[#FFD54F]' : 'bg-[#FFFDF2]/85'
             }`}
           >
-            <ScopeIcon />
-            <span className="text-[9px] font-black leading-none mt-0.5">اسکوپ</span>
+            {activeSlot === 3 ? <Swords className="w-4 h-4" /> : <ScopeIcon />}
+            <span className="text-[9px] font-black leading-none mt-0.5">
+              {activeSlot === 3 ? 'سنگین' : 'اسکوپ'}
+            </span>
           </button>
 
           <button

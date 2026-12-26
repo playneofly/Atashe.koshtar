@@ -12,7 +12,8 @@ export type BotAiState =
   | 'flank'
   | 'retreat'
   | 'defuse'
-  | 'plant';
+  | 'plant'
+  | 'pickup_bomb';
 
 export interface DifficultyConfig {
   id: BotDifficulty;
@@ -363,6 +364,7 @@ export function planBotBuy(
   currentWeaponId: string,
   armor: number,
   hasHelmet: boolean,
+  isDefuser: boolean = team === 'blue',
 ): BotBuyPlan {
   const defaultPistol = team === 'blue' ? 'usps' : 'glock18';
   const plan: BotBuyPlan = {
@@ -424,8 +426,8 @@ export function planBotBuy(
     }
   }
 
-  // Blue defuse kit on higher difficulties
-  if (team === 'blue' && budget >= 400 && difficulty !== 'easy') {
+  // Defusers buy defuse kit on higher difficulties
+  if (isDefuser && budget >= 400 && difficulty !== 'easy') {
     plan.buyDefuseKit = true;
     budget -= 400;
     plan.cost += 400;

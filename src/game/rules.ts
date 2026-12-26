@@ -397,3 +397,68 @@ export function getStreakBannerText(streak: number): string | null {
   return `آس! (ACE - ${toFaDigits(streak)}×)`;
 }
 
+/**
+ * Teams swap between Bombers and Defusers every 2 rounds:
+ * Rounds 1-2: Red Bombers / Blue Defusers
+ * Rounds 3-4: Blue Bombers / Red Defusers
+ * Rounds 5-6: Red Bombers / Blue Defusers
+ * ...
+ * Sudden-death Round 11: swaps again so tie-breaker is fresh!
+ */
+export function getBomberTeamForRound(roundNumber: number): 'blue' | 'red' {
+  const safeRound = Math.max(1, Math.floor(roundNumber));
+  return Math.floor((safeRound - 1) / 2) % 2 === 0 ? 'red' : 'blue';
+}
+
+export function isRoleSwapRound(roundNumber: number): boolean {
+  return roundNumber > 1 && (roundNumber - 1) % 2 === 0;
+}
+
+export function isSuddenDeathRound(blueRounds: number, redRounds: number, roundNumber: number): boolean {
+  return (blueRounds === 5 && redRounds === 5) || roundNumber > FPS_CONSTANTS.MAX_REGULAR_ROUNDS;
+}
+
+export interface MatchOutcomeEvaluation {
+  over: boolean;
+  winner: 'blue' | 'red' | null;
+  suddenDeathNext: boolean;
+}
+
+/**
+ * Max 10 regular rounds. First team to 6 round wins takes the match.
+ * If tied 5-5 after 10 rounds, play 1 sudden-death round (Round 11 -> 6-5).
+ */
+export function evaluateMatchOutcome(
+  blueRounds: number,
+  redRounds: number,
+  completedRounds: number,
+): MatchOutcomeEvaluation {
+  if (blueRounds >= FPS_CONSTANTS.ROUNDS_TO_WIN) {
+    return { over: true, winner: 'blue', suddenDeathNext: false };
+  }
+  if (redRounds >= FPS_CONSTANTS.ROUNDS_TO_WIN) {
+    return { over: true, winner: 'red', suddenDeathNext: false };
+  }
+  if (completedRounds >= FPS_CONSTANTS.MAX_REGULAR_ROUNDS) {
+    if (blueRounds === 5 && redRounds === 5) {
+      return { over: false, winner: null, suddenDeathNext: true };
+    }
+    const winner = blueRounds > redRounds ? 'blue' : 'red';
+    return { over: true, winner, suddenDeathNext: false };
+  }
+  return { over: false, winner: null, suddenDeathNext: false };
+}
+
+export function computeMatchWinCoins(won: boolean): number {
+  return won ? FPS_CONSTANTS.MATCH_WIN_COINS : 0;
+}
+
+export function getBombBeepInterval(bombTimerRemaining: number, totalDuration: number = FPS_CONSTANTS.BOMB_TIMER): number {
+  const ratio = Math.max(0, Math.min(1, bombTimerRemaining / Math.max(1, totalDuration)));
+  // Accelerates from 0.95s down to 0.13s near detonation
+  return 0.13 + 0.82 * Math.pow(ratio, 1.35);
+}
+
+export function formatCoinsFa(coins: number): string {
+  return `${toFaDigits(Math.max(0, Math.floor(coins)).toLocaleString('en-US'))} سکه`;
+}
