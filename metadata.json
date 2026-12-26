@@ -1,0 +1,6 @@
+{
+  "name": "میدان آتش",
+  "description": "بازی شوتر اول‌شخص آرنا (FPS) کارتونی و سریع با Three.js، چهار سلاح، ۷ بات هوشمند، اسلاید-جامپ، اسنایپر با اسکوپ و کنترل لمسی فارسی",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

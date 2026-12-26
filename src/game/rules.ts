@@ -1,0 +1,374 @@
+import { ArsenalItem, getItem } from './arsenal';
+import { ArenaMapData, FPS_CONSTANTS, RampDef, SolidBox, SpawnPoint } from './types';
+
+const PERSIAN_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+
+export function toFaDigits(value: number | string): string {
+  const s = String(value);
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch >= '0' && ch <= '9') {
+      out += PERSIAN_DIGITS[ch.charCodeAt(0) - 48];
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export function formatTimeFa(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${toFaDigits(String(m).padStart(2, '0'))}:${toFaDigits(String(s).padStart(2, '0'))}`;
+}
+
+export function formatMoneyFa(money: number): string {
+  return `$${toFaDigits(Math.round(money).toLocaleString('en-US'))}`;
+}
+
+export function getRampHeightAt(x: number, z: number, ramp: RampDef): number | null {
+  if (x < ramp.minX || x > ramp.maxX || z < ramp.minZ || z > ramp.maxZ) return null;
+  if (ramp.axis === 'z') {
+    const t = (z - ramp.minZ) / Math.max(0.001, ramp.maxZ - ramp.minZ);
+    return ramp.lowSide === 'min'
+      ? ramp.yLow + t * (ramp.yHigh - ramp.yLow)
+      : ramp.yHigh - t * (ramp.yHigh - ramp.yLow);
+  }
+  const t = (x - ramp.minX) / Math.max(0.001, ramp.maxX - ramp.minX);
+  return ramp.lowSide === 'min'
+    ? ramp.yLow + t * (ramp.yHigh - ramp.yLow)
+    : ramp.yHigh - t * (ramp.yHigh - ramp.yLow);
+}
+
+export function sampleFloorHeight(
+  x: number,
+  feetY: number,
+  z: number,
+  radius: number,
+  map: ArenaMapData,
+): number {
+  let best = 0;
+  const stepAllowance = 0.72;
+
+  for (let i = 0; i < map.ramps.length; i++) {
+    const h = getRampHeightAt(x, z, map.ramps[i]);
+    if (h !== null && h <= feetY + stepAllowance && h > best) {
+      best = h;
+    }
+  }
+
+  for (let i = 0; i < map.solids.length; i++) {
+    const b = map.solids[i];
+    if (
+      x + radius * 0.75 > b.minX &&
+      x - radius * 0.75 < b.maxX &&
+      z + radius * 0.75 > b.minZ &&
+      z - radius * 0.75 < b.maxZ
+    ) {
+      if (b.maxY <= feetY + stepAllowance && b.maxY > best) {
+        best = b.maxY;
+      }
+    }
+  }
+  return best;
+}
+
+export function resolveHorizontalCollisions(
+  x: number,
+  feetY: number,
+  z: number,
+  radius: number,
+  height: number,
+  solids: SolidBox[],
+): { x: number; z: number } {
+  let rx = x;
+  let rz = z;
+  const headY = feetY + height;
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < solids.length; i++) {
+      const b = solids[i];
+      if (feetY >= b.maxY - 0.55 || headY <= b.minY + 0.08) continue;
+
+      const closestX = Math.max(b.minX, Math.min(rx, b.maxX));
+      const closestZ = Math.max(b.minZ, Math.min(rz, b.maxZ));
+      const dx = rx - closestX;
+      const dz = rz - closestZ;
+      const distSq = dx * dx + dz * dz;
+
+      if (distSq < radius * radius) {
+        if (distSq > 0.00001) {
+          const dist = Math.sqrt(distSq);
+          const push = radius - dist;
+          rx += (dx / dist) * push;
+          rz += (dz / dist) * push;
+        } else {
+          const dL = Math.abs(rx - b.minX);
+          const dR = Math.abs(b.maxX - rx);
+          const dN = Math.abs(rz - b.minZ);
+          const dS = Math.abs(b.maxZ - rz);
+          const minD = Math.min(dL, dR, dN, dS);
+          if (minD === dL) rx = b.minX - radius;
+          else if (minD === dR) rx = b.maxX + radius;
+          else if (minD === dN) rz = b.minZ - radius;
+          else rz = b.maxZ + radius;
+        }
+      }
+    }
+  }
+  return { x: rx, z: rz };
+}
+
+export function rayIntersectAABB(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  box: SolidBox,
+  maxDist: number,
+): number | null {
+  let tmin = 0;
+  let tmax = maxDist;
+
+  if (Math.abs(dx) < 1e-8) {
+    if (ox < box.minX || ox > box.maxX) return null;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (box.minX - ox) * inv;
+    let t2 = (box.maxX - ox) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+
+  if (Math.abs(dy) < 1e-8) {
+    if (oy < box.minY || oy > box.maxY) return null;
+  } else {
+    const inv = 1 / dy;
+    let t1 = (box.minY - oy) * inv;
+    let t2 = (box.maxY - oy) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+
+  if (Math.abs(dz) < 1e-8) {
+    if (oz < box.minZ || oz > box.maxZ) return null;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (box.minZ - oz) * inv;
+    let t2 = (box.maxZ - oz) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+
+  return tmin >= 0 && tmin <= maxDist ? tmin : null;
+}
+
+export function rayIntersectSphere(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  radius: number,
+  maxDist: number,
+): number | null {
+  const fx = ox - cx;
+  const fy = oy - cy;
+  const fz = oz - cz;
+  const b = fx * dx + fy * dy + fz * dz;
+  const c = fx * fx + fy * fy + fz * fz - radius * radius;
+  const disc = b * b - c;
+  if (disc < 0) return null;
+  const t = -b - Math.sqrt(disc);
+  if (t >= 0 && t <= maxDist) return t;
+  return null;
+}
+
+export function rayHitTarget(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  maxDist: number,
+): { dist: number; headshot: boolean } | null {
+  const headHit = rayIntersectSphere(
+    ox, oy, oz, dx, dy, dz,
+    tx, ty + FPS_CONSTANTS.BOT_HEAD_CENTER_Y, tz,
+    FPS_CONSTANTS.BOT_HEAD_RADIUS,
+    maxDist,
+  );
+  if (headHit !== null) {
+    return { dist: headHit, headshot: true };
+  }
+
+  const bodyBox: SolidBox = {
+    id: 'target-body',
+    minX: tx - FPS_CONSTANTS.BOT_RADIUS * 0.95,
+    maxX: tx + FPS_CONSTANTS.BOT_RADIUS * 0.95,
+    minY: ty,
+    maxY: ty + 1.38,
+    minZ: tz - FPS_CONSTANTS.BOT_RADIUS * 0.95,
+    maxZ: tz + FPS_CONSTANTS.BOT_RADIUS * 0.95,
+    kind: 'crate',
+    blocksBullets: true,
+  };
+  const bodyHit = rayIntersectAABB(ox, oy, oz, dx, dy, dz, bodyBox, maxDist);
+  if (bodyHit !== null) {
+    return { dist: bodyHit, headshot: false };
+  }
+  return null;
+}
+
+export function rayHitWorldDistance(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  maxDist: number,
+  solids: SolidBox[],
+): number {
+  let best = maxDist;
+  for (let i = 0; i < solids.length; i++) {
+    const b = solids[i];
+    if (!b.blocksBullets) continue;
+    const hit = rayIntersectAABB(ox, oy, oz, dx, dy, dz, b, best);
+    if (hit !== null && hit < best) best = hit;
+  }
+  if (dy < -0.0001 && oy > 0) {
+    const tg = -oy / dy;
+    if (tg >= 0 && tg < best) best = tg;
+  }
+  return best;
+}
+
+export function hasLineOfSight(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  solids: SolidBox[],
+): boolean {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const vz = bz - az;
+  const dist = Math.hypot(vx, vy, vz);
+  if (dist < 0.05) return true;
+  const worldHit = rayHitWorldDistance(ax, ay, az, vx / dist, vy / dist, vz / dist, dist, solids);
+  return worldHit >= dist - 0.15;
+}
+
+export function computeWeaponDamage(
+  weaponId: string,
+  headshot: boolean,
+  distance: number,
+  targetArmor = 0,
+  targetHelmet = false,
+): { hpDamage: number; armorDamage: number } {
+  const spec: ArsenalItem = getItem(weaponId);
+  let base = headshot ? spec.headDamage : spec.bodyDamage;
+
+  // Distance falloff tailored by weapon subtype
+  if (spec.subType === 'shotgun') {
+    const factor = distance <= 8 ? 1 : Math.max(0.28, 1 - (distance - 8) / 16);
+    base *= factor;
+  } else if (spec.subType === 'smg' || spec.subType === 'pistol') {
+    const start = spec.subType === 'smg' ? 14 : 18;
+    const factor = distance <= start ? 1 : Math.max(0.48, 1 - (distance - start) / 38);
+    base *= factor;
+  } else if (spec.subType === 'rifle' || spec.subType === 'mg') {
+    const factor = distance <= 32 ? 1 : Math.max(0.75, 1 - (distance - 32) / 90);
+    base *= factor;
+  }
+
+  const protectedByArmor = targetArmor > 0 && (!headshot || targetHelmet);
+  if (!protectedByArmor) {
+    return { hpDamage: Math.max(1, Math.round(base)), armorDamage: 0 };
+  }
+
+  const hpDamage = Math.max(1, Math.round(base * Math.max(0.35, spec.armorPen)));
+  const armorDamage = Math.min(targetArmor, Math.max(1, Math.round(base * (1 - spec.armorPen) * 0.65)));
+  return { hpDamage, armorDamage };
+}
+
+export function computeRoundReward(won: boolean, lossStreak: number): number {
+  if (won) return FPS_CONSTANTS.WIN_REWARD;
+  return Math.min(
+    FPS_CONSTANTS.LOSS_MAX_REWARD,
+    FPS_CONSTANTS.LOSS_BASE_REWARD + Math.max(0, lossStreak - 1) * FPS_CONSTANTS.LOSS_STEP_REWARD,
+  );
+}
+
+export function getDefuseDuration(hasDefuseKit: boolean): number {
+  return hasDefuseKit ? FPS_CONSTANTS.DEFUSE_TIME_KIT : FPS_CONSTANTS.DEFUSE_TIME_BASE;
+}
+
+export function clampMoney(amount: number): number {
+  return Math.max(0, Math.min(FPS_CONSTANTS.MAX_MONEY, Math.round(amount)));
+}
+
+export function pickSafestSpawn(spawns: SpawnPoint[], threatPositions: { x: number; z: number }[]): SpawnPoint {
+  if (threatPositions.length === 0) return spawns[0];
+  let best = spawns[0];
+  let bestMinDist = -1;
+  for (let i = 0; i < spawns.length; i++) {
+    const sp = spawns[i];
+    let minD = Infinity;
+    for (let j = 0; j < threatPositions.length; j++) {
+      const d = Math.hypot(sp.x - threatPositions[j].x, sp.z - threatPositions[j].z);
+      if (d < minD) minD = d;
+    }
+    if (minD > bestMinDist) {
+      bestMinDist = minD;
+      best = sp;
+    }
+  }
+  return best;
+}
+
+export function calculateGentleAimAssistYawPitch(
+  yaw: number,
+  pitch: number,
+  targetYaw: number,
+  targetPitch: number,
+  maxConeRad: number,
+  strength: number,
+  dt: number,
+): { yaw: number; pitch: number; assisted: boolean } {
+  let dYaw = targetYaw - yaw;
+  while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+  while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+  const dPitch = targetPitch - pitch;
+  const ang = Math.hypot(dYaw, dPitch);
+  if (ang > maxConeRad || ang < 0.002) {
+    return { yaw, pitch, assisted: false };
+  }
+  const factor = Math.min(1, strength * (1 - ang / maxConeRad) * dt);
+  return {
+    yaw: yaw + dYaw * factor,
+    pitch: pitch + dPitch * factor,
+    assisted: true,
+  };
+}

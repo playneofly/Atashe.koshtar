@@ -1,0 +1,817 @@
+import React, { useMemo, useState } from 'react';
+import { Award, Check, Map, RotateCcw, Star, X } from 'lucide-react';
+import { ArsenalItem, CATEGORY_META, getByCategory, getItem, WeaponCategory } from '../game/arsenal';
+import { MAP_LIST } from '../game/map';
+import { formatMoneyFa, toFaDigits } from '../game/rules';
+import {
+  BotDifficulty,
+  DIFFICULTY_META,
+  GameSettings,
+  HudSnapshot,
+  MapId,
+  ProfileStats,
+  QualityLevel,
+} from '../game/types';
+import { WeaponSilhouette } from './Icons';
+import { WeaponPreview3D } from './WeaponPreview3D';
+
+interface SettingsModalProps {
+  settings: GameSettings;
+  onChange: (next: GameSettings) => void;
+  onClose: () => void;
+}
+
+export function SettingsModal({ settings, onChange, onClose }: SettingsModalProps) {
+  const update = <K extends keyof GameSettings>(key: K, val: GameSettings[K]) => {
+    onChange({ ...settings, [key]: val });
+  };
+
+  const updateTouch = <K extends keyof GameSettings['touchLayout']>(
+    key: K,
+    val: GameSettings['touchLayout'][K],
+  ) => {
+    onChange({ ...settings, touchLayout: { ...settings.touchLayout, [key]: val } });
+  };
+
+  const qualities: { id: QualityLevel; label: string }[] = [
+    { id: 'low', label: 'کم' },
+    { id: 'medium', label: 'متوسط' },
+    { id: 'high', label: 'بالا' },
+  ];
+
+  const touchOpts: { id: GameSettings['showTouchControls']; label: string }[] = [
+    { id: 'auto', label: 'خودکار' },
+    { id: 'on', label: 'روشن' },
+    { id: 'off', label: 'خاموش' },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1820]/65 p-3">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="تنظیمات"
+        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden"
+      >
+        <div className="flex items-center justify-between px-5 py-3 bg-[#2D3436] text-[#FFFDF2] border-b-[3px] border-[#1A1820]">
+          <h2 className="text-xl font-black text-[#4FC3F7]">تنظیمات</h2>
+          <button
+            type="button"
+            aria-label="بستن"
+            onClick={onClose}
+            className="comic-btn w-8 h-8 rounded-xl bg-[#FF5252] text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="modal-scroll overflow-y-auto p-4 sm:p-5 flex flex-col gap-3.5 text-sm font-black text-[#1A1820]">
+          {/* Sensitivity */}
+          <label className="flex flex-col gap-1">
+            <div className="flex justify-between">
+              <span>حساسیت نشونه‌گیری</span>
+              <span className="tabular-nums text-[#1E88E5]">{toFaDigits(settings.sensitivity.toFixed(2))}</span>
+            </div>
+            <input
+              type="range"
+              min="0.25"
+              max="3"
+              step="0.05"
+              value={settings.sensitivity}
+              onChange={(e) => update('sensitivity', parseFloat(e.target.value))}
+              className="accent-[#FF5252] w-full"
+            />
+          </label>
+
+          {/* ADS & Scope Sensitivity */}
+          <label className="flex flex-col gap-1">
+            <div className="flex justify-between">
+              <span>حساسیت ADS و اسکوپ</span>
+              <span className="tabular-nums text-[#1E88E5]">{toFaDigits(settings.scopeSensitivity.toFixed(2))}</span>
+            </div>
+            <input
+              type="range"
+              min="0.15"
+              max="2.5"
+              step="0.05"
+              value={settings.scopeSensitivity}
+              onChange={(e) => update('scopeSensitivity', parseFloat(e.target.value))}
+              className="accent-[#FFD54F] w-full"
+            />
+          </label>
+
+          {/* Aim Assist */}
+          <div className="flex items-center justify-between">
+            <span>کمک هدف‌گیری لمسی</span>
+            <button
+              type="button"
+              onClick={() => update('aimAssist', !settings.aimAssist)}
+              className={`comic-btn px-4 py-1.5 rounded-xl text-xs font-black cursor-pointer ${
+                settings.aimAssist ? 'bg-[#2ED573] text-white comic-outline-sm' : 'bg-[#ECEFF1] text-[#2D3436]'
+              }`}
+            >
+              {settings.aimAssist ? 'روشن' : 'خاموش'}
+            </button>
+          </div>
+
+          {/* Quality */}
+          <div className="flex items-center justify-between gap-2">
+            <span>کیفیت گرافیک</span>
+            <div className="flex gap-1.5">
+              {qualities.map((q) => (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => update('quality', q.id)}
+                  className={`comic-btn px-3 py-1 rounded-xl text-xs font-black cursor-pointer ${
+                    settings.quality === q.id ? 'bg-[#FFD54F] text-[#1A1820]' : 'bg-[#ECEFF1] text-[#2D3436]'
+                  }`}
+                >
+                  {q.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Touch Controls Mode */}
+          <div className="flex items-center justify-between gap-2">
+            <span>کنترل لمسی</span>
+            <div className="flex gap-1.5">
+              {touchOpts.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => update('showTouchControls', t.id)}
+                  className={`comic-btn px-2.5 py-1 rounded-xl text-xs font-black cursor-pointer ${
+                    settings.showTouchControls === t.id ? 'bg-[#4FC3F7] text-[#1A1820]' : 'bg-[#ECEFF1] text-[#2D3436]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Touch Button Size & Position */}
+          <div className="rounded-2xl border-2 border-[#1A1820]/25 bg-[#F5F0E1] p-3 flex flex-col gap-2.5 text-xs">
+            <div className="text-[12px] font-black text-[#2D3436]">اندازه و جای دکمه‌های لمسی</div>
+
+            <label className="flex flex-col gap-0.5">
+              <div className="flex justify-between">
+                <span>اندازه دکمه‌ها</span>
+                <span className="tabular-nums text-[#1E88E5]">{toFaDigits(Math.round(settings.touchLayout.buttonScale * 100))}٪</span>
+              </div>
+              <input
+                type="range"
+                min="0.75"
+                max="1.35"
+                step="0.05"
+                value={settings.touchLayout.buttonScale}
+                onChange={(e) => updateTouch('buttonScale', parseFloat(e.target.value))}
+                className="accent-[#4FC3F7] w-full"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="flex flex-col gap-0.5">
+                <div className="flex justify-between">
+                  <span>فاصله شلیک از راست</span>
+                  <span className="tabular-nums">{toFaDigits(settings.touchLayout.fireOffsetX)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="4"
+                  max="80"
+                  step="2"
+                  value={settings.touchLayout.fireOffsetX}
+                  onChange={(e) => updateTouch('fireOffsetX', parseFloat(e.target.value))}
+                  className="accent-[#FF5252] w-full"
+                />
+              </label>
+
+              <label className="flex flex-col gap-0.5">
+                <div className="flex justify-between">
+                  <span>فاصله شلیک از پایین</span>
+                  <span className="tabular-nums">{toFaDigits(settings.touchLayout.fireOffsetY)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="4"
+                  max="90"
+                  step="2"
+                  value={settings.touchLayout.fireOffsetY}
+                  onChange={(e) => updateTouch('fireOffsetY', parseFloat(e.target.value))}
+                  className="accent-[#FF5252] w-full"
+                />
+              </label>
+
+              <label className="flex flex-col gap-0.5">
+                <div className="flex justify-between">
+                  <span>فاصله جوی‌استیک از چپ</span>
+                  <span className="tabular-nums">{toFaDigits(settings.touchLayout.stickOffsetX)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="4"
+                  max="80"
+                  step="2"
+                  value={settings.touchLayout.stickOffsetX}
+                  onChange={(e) => updateTouch('stickOffsetX', parseFloat(e.target.value))}
+                  className="accent-[#2ED573] w-full"
+                />
+              </label>
+
+              <label className="flex flex-col gap-0.5">
+                <div className="flex justify-between">
+                  <span>فاصله جوی‌استیک از پایین</span>
+                  <span className="tabular-nums">{toFaDigits(settings.touchLayout.stickOffsetY)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="4"
+                  max="90"
+                  step="2"
+                  value={settings.touchLayout.stickOffsetY}
+                  onChange={(e) => updateTouch('stickOffsetY', parseFloat(e.target.value))}
+                  className="accent-[#2ED573] w-full"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Sound */}
+          <div className="flex items-center justify-between">
+            <span>صدای بازی</span>
+            <button
+              type="button"
+              onClick={() => update('muted', !settings.muted)}
+              className={`comic-btn px-4 py-1.5 rounded-xl text-xs font-black cursor-pointer ${
+                !settings.muted ? 'bg-[#2ED573] text-white comic-outline-sm' : 'bg-[#FF5252] text-white comic-outline-sm'
+              }`}
+            >
+              {settings.muted ? 'بی‌صدا' : 'روشن'}
+            </button>
+          </div>
+        </div>
+
+        <div className="px-4 sm:px-5 pb-4 pt-2 border-t-2 border-[#1A1820]/15">
+          <button
+            type="button"
+            onClick={onClose}
+            className="comic-btn w-full py-2.5 rounded-2xl bg-[#2ED573] text-white text-base font-black comic-outline-sm cursor-pointer"
+          >
+            تأیید و بستن
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface MapDifficultyModalProps {
+  mapId: MapId;
+  difficulty: BotDifficulty;
+  onSelectMap: (id: MapId) => void;
+  onSelectDifficulty: (d: BotDifficulty) => void;
+  onClose: () => void;
+}
+
+export function MapDifficultyModal({
+  mapId,
+  difficulty,
+  onSelectMap,
+  onSelectDifficulty,
+  onClose,
+}: MapDifficultyModalProps) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1820]/68 p-3">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="انتخاب نقشه و سطح ربات"
+        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden"
+      >
+        <div className="flex items-center justify-between px-5 py-3 bg-[#2D3436] text-[#FFFDF2] border-b-[3px] border-[#1A1820]">
+          <div className="flex items-center gap-2">
+            <Map className="w-5 h-5 text-[#FFD54F]" />
+            <h2 className="text-lg font-black">نقشه و سطح ربات</h2>
+          </div>
+          <button
+            type="button"
+            aria-label="بستن"
+            onClick={onClose}
+            className="comic-btn w-8 h-8 rounded-xl bg-[#FF5252] text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="modal-scroll overflow-y-auto p-4 sm:p-5 flex flex-col gap-4">
+          <div>
+            <div className="text-xs font-black text-[#57606F] mb-2">انتخاب نقشه</div>
+            <div className="flex flex-col gap-2">
+              {MAP_LIST.map((m) => {
+                const active = m.id === mapId;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-map-id={m.id}
+                    onClick={() => onSelectMap(m.id)}
+                    className={`comic-btn w-full text-right rounded-2xl p-3 flex items-center justify-between gap-2 cursor-pointer ${
+                      active ? 'bg-[#FFD54F] text-[#1A1820]' : 'bg-white text-[#1A1820]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="w-8 h-8 rounded-xl border-2 border-[#1A1820] shrink-0"
+                        style={{ backgroundColor: m.accent }}
+                      />
+                      <div>
+                        <div className="text-sm font-black">{m.nameFa}</div>
+                        <div className="text-[11px] font-bold text-[#57606F]">{m.descFa}</div>
+                      </div>
+                    </div>
+                    {active && <Check className="w-5 h-5 text-[#1A1820] shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs font-black text-[#57606F] mb-2">سختی ربات‌ها</div>
+            <div className="grid grid-cols-3 gap-2">
+              {DIFFICULTY_META.map((d) => {
+                const active = d.id === difficulty;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => onSelectDifficulty(d.id)}
+                    className={`comic-btn rounded-2xl p-2.5 text-center cursor-pointer ${
+                      active ? 'bg-[#4FC3F7] text-[#1A1820]' : 'bg-white text-[#1A1820]'
+                    }`}
+                  >
+                    <div className="text-sm font-black">{d.labelFa}</div>
+                    <div className="text-[10px] font-bold text-[#2D3436] mt-0.5 leading-tight">{d.descFa}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="comic-btn w-full py-2.5 rounded-2xl bg-[#2ED573] text-white text-base font-black comic-outline-sm cursor-pointer"
+          >
+            ذخیره و بستن
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface LoadoutModalProps {
+  favoriteId: string;
+  onSelectFavorite: (id: string) => void;
+  onClose: () => void;
+}
+
+export function LoadoutModal({ favoriteId, onSelectFavorite, onClose }: LoadoutModalProps) {
+  const [category, setCategory] = useState<WeaponCategory>('rifle');
+  const [selectedId, setSelectedId] = useState<string>(favoriteId || 'ak47');
+
+  const items = useMemo(() => getByCategory(category), [category]);
+  const selected: ArsenalItem = useMemo(
+    () => items.find((i) => i.id === selectedId) ?? items[0],
+    [items, selectedId],
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1820]/70 p-2 sm:p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="تجهیزات من"
+        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-5xl max-h-[95vh] flex flex-col overflow-hidden"
+      >
+        <div className="flex items-center justify-between px-4 py-2.5 bg-[#2D3436] text-[#FFFDF2] border-b-[3px] border-[#1A1820]">
+          <h2 className="text-lg sm:text-xl font-black text-[#FFD54F]">زرادخانه و تجهیزات (۴۴ مورد)</h2>
+          <button
+            type="button"
+            aria-label="بستن"
+            onClick={onClose}
+            className="comic-btn w-8 h-8 rounded-xl bg-[#FF5252] text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 px-3 py-2 bg-[#EFE9D8] border-b-2 border-[#1A1820]/25 overflow-x-auto">
+          {CATEGORY_META.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => {
+                setCategory(c.id);
+                const list = getByCategory(c.id);
+                if (list.length > 0) setSelectedId(list[0].id);
+              }}
+              className={`comic-btn px-3 py-1 rounded-xl text-xs font-black whitespace-nowrap cursor-pointer ${
+                category === c.id ? 'bg-[#4FC3F7] text-[#1A1820]' : 'bg-[#FFFDF2] text-[#2D3436]'
+              }`}
+            >
+              {c.labelFa} ({toFaDigits(c.count)})
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-[1.2fr_1fr] gap-2.5 p-3 overflow-hidden">
+          <div className="modal-scroll overflow-y-auto grid grid-cols-2 lg:grid-cols-3 gap-1.5 content-start">
+            {items.map((item) => {
+              const active = selected.id === item.id;
+              const isFav = item.id === favoriteId;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSelectedId(item.id)}
+                  className={`text-right rounded-2xl border-[2.5px] p-2 flex flex-col gap-1 cursor-pointer ${
+                    active
+                      ? 'bg-[#FFD54F] border-[#1A1820] shadow-[2px_2px_0_#1A1820]'
+                      : 'bg-white border-[#1A1820]/60 hover:border-[#1A1820]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <WeaponSilhouette subType={item.subType} className="w-8 h-4" />
+                    {isFav && <Star className="w-3.5 h-3.5 fill-[#FF9F43] text-[#1A1820]" />}
+                  </div>
+                  <div className="text-[11px] font-black text-[#1A1820] truncate">{item.shortFa}</div>
+                  <div className="text-[9px] font-bold text-[#57606F] truncate" dir="ltr">{item.codeName}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="modal-scroll overflow-y-auto bg-[#F5F0E1] rounded-2xl border-2 border-[#1A1820] p-3 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-base font-black text-[#1A1820]">{selected.nameFa}</div>
+                <div className="text-[11px] font-bold text-[#57606F]" dir="ltr">{selected.codeName}</div>
+              </div>
+              <div className="text-sm font-black text-[#1E8449] tabular-nums">{formatMoneyFa(selected.price)}</div>
+            </div>
+
+            <WeaponPreview3D item={selected} className="w-full h-36 sm:h-44 shrink-0" />
+
+            <div className="grid grid-cols-3 gap-1.5 text-center text-[10px] font-black">
+              <div className="bg-white rounded-xl border border-[#1A1820]/30 p-1.5">
+                <div className="text-[#57606F]">آسیب</div>
+                <div className="text-sm text-[#FF5252] tabular-nums">{toFaDigits(selected.bodyDamage)}</div>
+              </div>
+              <div className="bg-white rounded-xl border border-[#1A1820]/30 p-1.5">
+                <div className="text-[#57606F]">هدشات</div>
+                <div className="text-sm text-[#F39C12] tabular-nums">{toFaDigits(selected.headDamage)}</div>
+              </div>
+              <div className="bg-white rounded-xl border border-[#1A1820]/30 p-1.5">
+                <div className="text-[#57606F]">خشاب</div>
+                <div className="text-sm text-[#1E88E5] tabular-nums">{toFaDigits(selected.magSize)}</div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onSelectFavorite(selected.id)}
+              className={`comic-btn mt-auto w-full py-2 rounded-2xl text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer ${
+                selected.id === favoriteId
+                  ? 'bg-[#2ED573] text-white comic-outline-sm'
+                  : 'bg-[#FFD54F] text-[#1A1820]'
+              }`}
+            >
+              <Star className="w-4 h-4 fill-current" />
+              <span>{selected.id === favoriteId ? 'سلاح محبوب شما' : 'انتخاب به عنوان سلاح محبوب'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface ProfileModalProps {
+  profile: ProfileStats;
+  favoriteLoadoutId: string;
+  onReset: () => void;
+  onClose: () => void;
+}
+
+export function ProfileModal({ profile, favoriteLoadoutId, onReset, onClose }: ProfileModalProps) {
+  const kd = profile.deaths > 0 ? (profile.kills / profile.deaths).toFixed(2) : profile.kills.toFixed(2);
+  const acc = profile.shotsFired > 0 ? Math.round((profile.shotsHit / profile.shotsFired) * 100) : 0;
+  const topWeaponEntry = Object.entries(profile.killsByWeapon).sort((a, b) => b[1] - a[1])[0];
+  const topWeapon = topWeaponEntry ? getItem(topWeaponEntry[0]) : getItem(favoriteLoadoutId);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1820]/68 p-3">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="آمار و پروفایل"
+        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden"
+      >
+        <div className="flex items-center justify-between px-5 py-3 bg-[#2D3436] text-[#FFFDF2] border-b-[3px] border-[#1A1820]">
+          <div className="flex items-center gap-2">
+            <Award className="w-5 h-5 text-[#FFD54F]" />
+            <h2 className="text-lg font-black">آمار و پروفایل</h2>
+          </div>
+          <button
+            type="button"
+            aria-label="بستن"
+            onClick={onClose}
+            className="comic-btn w-8 h-8 rounded-xl bg-[#FF5252] text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="modal-scroll overflow-y-auto p-4 sm:p-5 flex flex-col gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-center font-black">
+            <div className="comic-box bg-[#E3F2FD] rounded-2xl p-2.5">
+              <div className="text-[10px] text-[#57606F]">مسابقات</div>
+              <div className="text-xl tabular-nums">{toFaDigits(profile.matchesPlayed)}</div>
+            </div>
+            <div className="comic-box bg-[#E8F5E9] rounded-2xl p-2.5">
+              <div className="text-[10px] text-[#57606F]">پیروزی</div>
+              <div className="text-xl text-[#1E8449] tabular-nums">{toFaDigits(profile.matchesWon)}</div>
+            </div>
+            <div className="comic-box bg-[#FFF3E0] rounded-2xl p-2.5">
+              <div className="text-[10px] text-[#57606F]">راند برده</div>
+              <div className="text-xl tabular-nums">{toFaDigits(profile.roundsWon)}</div>
+            </div>
+            <div className="comic-box bg-[#FFEBEE] rounded-2xl p-2.5">
+              <div className="text-[10px] text-[#57606F]">نسبت K/D</div>
+              <div className="text-xl text-[#D63031] tabular-nums">{toFaDigits(kd)}</div>
+            </div>
+            <div className="comic-box bg-[#FFFDE7] rounded-2xl p-2.5">
+              <div className="text-[10px] text-[#57606F]">دقت تیر</div>
+              <div className="text-xl tabular-nums">{toFaDigits(acc)}٪</div>
+            </div>
+            <div className="comic-box bg-[#F3E5F5] rounded-2xl p-2.5">
+              <div className="text-[10px] text-[#57606F]">هدشات</div>
+              <div className="text-xl tabular-nums">{toFaDigits(profile.headshots)}</div>
+            </div>
+          </div>
+
+          <div className="comic-box bg-white rounded-2xl p-3 flex items-center justify-between text-sm font-black">
+            <div>
+              <div className="text-[10px] text-[#57606F]">سلاح برتر</div>
+              <div>{topWeapon.nameFa}</div>
+            </div>
+            <WeaponSilhouette subType={topWeapon.subType} className="w-12 h-6" />
+          </div>
+
+          <div className="comic-box bg-[#E8F5E9] rounded-2xl px-3 py-2 flex items-center justify-between text-sm font-black">
+            <span>مجموع درآمد</span>
+            <span className="text-[#1E8449] tabular-nums">{formatMoneyFa(profile.moneyEarned)}</span>
+          </div>
+
+          <div className="flex gap-2 mt-1">
+            <button
+              type="button"
+              onClick={onReset}
+              className="comic-btn px-3 py-2 rounded-2xl bg-[#FFEBEE] text-[#D63031] text-xs font-black flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>بازنشانی</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="comic-btn flex-1 py-2 rounded-2xl bg-[#2ED573] text-white text-base font-black comic-outline-sm cursor-pointer"
+            >
+              بستن
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface ScoreboardOverlayProps {
+  hud: HudSnapshot;
+  onClose?: () => void;
+  title?: string;
+}
+
+export function ScoreboardTable({ hud, onClose, title = 'جدول امتیازات' }: ScoreboardOverlayProps) {
+  const blueTeam = hud.scoreboard.filter((r) => r.team === 'blue');
+  const redTeam = hud.scoreboard.filter((r) => r.team === 'red');
+
+  const renderTeam = (label: string, badgeBg: string, rows: typeof blueTeam) => (
+    <div className="overflow-hidden rounded-2xl border-2 border-[#1A1820]">
+      <div className={`px-3 py-1 text-xs font-black text-[#1A1820] border-b-2 border-[#1A1820] flex justify-between ${badgeBg}`}>
+        <span>{label}</span>
+        <span className="tabular-nums">
+          راند: {toFaDigits(label.includes('آبی') ? hud.blueRounds : hud.redRounds)}
+        </span>
+      </div>
+      <table className="w-full text-[11px] sm:text-xs font-black text-[#1A1820]">
+        <thead className="bg-[#2D3436] text-[#FFFDF2]">
+          <tr>
+            <th className="py-1 px-2 text-right">بازیکن</th>
+            <th className="py-1 px-1.5 text-center">کشتار</th>
+            <th className="py-1 px-1.5 text-center">مرگ</th>
+            <th className="py-1 px-1.5 text-center">هدشات</th>
+            <th className="py-1 px-1.5 text-center">پول</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr
+              key={row.id}
+              className={`border-t border-[#1A1820]/15 ${
+                row.isPlayer ? 'bg-[#2ED573]/30' : 'bg-white'
+              } ${!row.alive ? 'opacity-60' : ''}`}
+            >
+              <td className="py-1 px-2 flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full border border-[#1A1820]" style={{ backgroundColor: row.colorHex }} />
+                <span>{row.nameFa}</span>
+              </td>
+              <td className="py-1 px-1.5 text-center tabular-nums">{toFaDigits(row.kills)}</td>
+              <td className="py-1 px-1.5 text-center tabular-nums">{toFaDigits(row.deaths)}</td>
+              <td className="py-1 px-1.5 text-center tabular-nums text-[#D63031]">{toFaDigits(row.headshots)}</td>
+              <td className="py-1 px-1.5 text-center tabular-nums text-[#1E8449]">{formatMoneyFa(row.money)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A1820]/65 p-3">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-2xl max-h-[92vh] overflow-y-auto modal-scroll p-4 sm:p-5"
+      >
+        <h2 className="text-2xl font-black text-[#FFD54F] comic-outline text-center mb-3">
+          {title} — {hud.mapNameFa}
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {renderTeam('تیم آبی (شما)', 'bg-[#4FC3F7]', blueTeam)}
+          {renderTeam('تیم قرمز', 'bg-[#FF8A80]', redTeam)}
+        </div>
+
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="comic-btn mt-4 w-full py-2 rounded-2xl bg-[#ECEFF1] text-[#1A1820] font-black cursor-pointer"
+          >
+            بستن
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface PauseModalProps {
+  hud: HudSnapshot;
+  onResume: () => void;
+  onSettings: () => void;
+  onRestart: () => void;
+  onTitle: () => void;
+}
+
+export function PauseModal({ hud, onResume, onSettings, onRestart, onTitle }: PauseModalProps) {
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A1820]/60 p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="توقف بازی"
+        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-sm p-5 text-center"
+      >
+        <h2 className="text-3xl font-black text-[#FFD54F] comic-outline mb-3">توقف بازی</h2>
+        <div className="grid grid-cols-3 gap-2 mb-4">
+          <div className="comic-box bg-[#E3F2FD] rounded-xl p-2">
+            <div className="text-[10px] font-black">نتیجه</div>
+            <div className="text-base font-black tabular-nums">
+              {toFaDigits(hud.blueRounds)} - {toFaDigits(hud.redRounds)}
+            </div>
+          </div>
+          <div className="comic-box bg-[#E8F5E9] rounded-xl p-2">
+            <div className="text-[10px] font-black">کشتار</div>
+            <div className="text-base font-black tabular-nums">{toFaDigits(hud.kills)}</div>
+          </div>
+          <div className="comic-box bg-[#FFF3E0] rounded-xl p-2">
+            <div className="text-[10px] font-black">پول</div>
+            <div className="text-sm font-black tabular-nums text-[#1E8449]">{formatMoneyFa(hud.money)}</div>
+          </div>
+        </div>
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={onResume}
+            className="comic-btn w-full py-2.5 rounded-2xl bg-[#2ED573] text-white text-lg font-black comic-outline-sm cursor-pointer"
+          >
+            ادامه بازی
+          </button>
+          <button
+            type="button"
+            onClick={onSettings}
+            className="comic-btn w-full py-2 rounded-2xl bg-[#4FC3F7] text-[#1A1820] text-base font-black cursor-pointer"
+          >
+            تنظیمات
+          </button>
+          <button
+            type="button"
+            onClick={onRestart}
+            className="comic-btn w-full py-2 rounded-2xl bg-[#FFD54F] text-[#1A1820] text-base font-black cursor-pointer"
+          >
+            شروع مجدد
+          </button>
+          <button
+            type="button"
+            onClick={onTitle}
+            className="comic-btn w-full py-2 rounded-2xl bg-[#ECEFF1] text-[#1A1820] text-base font-black cursor-pointer"
+          >
+            صفحه اصلی
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface MatchEndModalProps {
+  hud: HudSnapshot;
+  onRestart: () => void;
+  onTitle: () => void;
+}
+
+export function MatchEndModal({ hud, onRestart, onTitle }: MatchEndModalProps) {
+  const won = hud.blueRounds > hud.redRounds;
+  const acc = hud.shotsFired > 0 ? Math.round((hud.shotsHit / hud.shotsFired) * 100) : 0;
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A1820]/68 p-3 overflow-y-auto modal-scroll">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="پایان مسابقه"
+        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-lg p-5 text-center"
+      >
+        <h2 className={`text-3xl sm:text-4xl font-black comic-outline mb-1 ${won ? 'text-[#2ED573]' : 'text-[#FF5252]'}`}>
+          {won ? 'پیروزی تیم آبی!' : 'پایان مسابقه'}
+        </h2>
+        <div className="text-lg font-black text-[#1A1820] tabular-nums mb-2">
+          {toFaDigits(hud.blueRounds)} — {toFaDigits(hud.redRounds)}
+        </div>
+        <div className="grid grid-cols-4 gap-2 my-3">
+          <div className="comic-box bg-[#FFD54F] rounded-xl p-2">
+            <div className="text-[10px] font-black">کشتار</div>
+            <div className="text-lg font-black tabular-nums">{toFaDigits(hud.kills)}</div>
+          </div>
+          <div className="comic-box bg-[#FFEBEE] rounded-xl p-2">
+            <div className="text-[10px] font-black">مرگ</div>
+            <div className="text-lg font-black tabular-nums">{toFaDigits(hud.deaths)}</div>
+          </div>
+          <div className="comic-box bg-[#FFF3E0] rounded-xl p-2">
+            <div className="text-[10px] font-black">هدشات</div>
+            <div className="text-lg font-black tabular-nums">{toFaDigits(hud.headshots)}</div>
+          </div>
+          <div className="comic-box bg-[#E3F2FD] rounded-xl p-2">
+            <div className="text-[10px] font-black">دقت</div>
+            <div className="text-lg font-black tabular-nums">{toFaDigits(acc)}٪</div>
+          </div>
+        </div>
+
+        <div className="flex gap-2.5 mt-4">
+          <button
+            type="button"
+            data-start="true"
+            onClick={onRestart}
+            className="comic-btn flex-1 py-3 rounded-2xl bg-[#2ED573] text-white text-lg font-black comic-outline-sm cursor-pointer"
+          >
+            مسابقه جدید
+          </button>
+          <button
+            type="button"
+            onClick={onTitle}
+            className="comic-btn px-5 py-3 rounded-2xl bg-[#ECEFF1] text-[#1A1820] text-base font-black cursor-pointer"
+          >
+            منو
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
