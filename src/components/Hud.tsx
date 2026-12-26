@@ -92,8 +92,9 @@ export function Hud({
 
           {hud.hitMarker.active && (
             <svg
+              key={hud.hitMarker.seq}
               viewBox="0 0 40 40"
-              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10"
+              className="absolute left-1/2 top-1/2 w-10 h-10 animate-hit-pop"
             >
               <g
                 stroke={hud.hitMarker.headshot || hud.hitMarker.kill ? '#FFD54F' : '#FFFFFF'}
@@ -367,11 +368,11 @@ export function Hud({
             </button>
           </div>
 
-          <div className="flex flex-col items-end gap-1 max-w-[210px]">
+          <div className="flex flex-col items-end gap-1 max-w-[260px]">
             {hud.killFeed.slice(0, 4).map((entry) => (
               <div
                 key={entry.id}
-                className={`px-2 py-0.5 rounded-lg border-2 border-[#1A1820] text-[10px] font-black flex items-center gap-1 whitespace-nowrap ${
+                className={`px-2 py-0.5 rounded-lg border-2 border-[#1A1820] text-[10px] font-black flex items-center gap-1.5 whitespace-nowrap ${
                   entry.isPlayerKiller
                     ? 'bg-[#2ED573]/95 text-white comic-outline-sm'
                     : entry.isPlayerVictim
@@ -381,7 +382,11 @@ export function Hud({
               >
                 <span>{entry.killer}</span>
                 {entry.headshot && <HeadshotIcon className="w-3.5 h-3.5 shrink-0" />}
-                <span className="opacity-75">[{entry.weaponNameFa}]</span>
+                <WeaponSilhouette
+                  subType={entry.weaponSubType}
+                  className="w-5 h-2.5 shrink-0 opacity-95"
+                />
+                <span className="opacity-85 text-[9px]">{entry.weaponNameFa}</span>
                 <span>{entry.victim}</span>
               </div>
             ))}
@@ -410,6 +415,42 @@ export function Hud({
           </div>
           <div className="h-2 rounded-full bg-[#2D3436] overflow-hidden">
             <div className="h-full bg-[#4FC3F7]" style={{ width: `${Math.round(hud.defuseProgress * 100)}%` }} />
+          </div>
+        </div>
+      )}
+
+      {/* Streak Announcement Banner */}
+      {hud.streakBanner && !hud.roundBannerText && (
+        <div
+          key={hud.streakBanner.seq}
+          className="fixed top-[18%] left-1/2 z-30 pointer-events-none animate-banner-pop"
+          data-testid="hud-streak-banner"
+        >
+          <div className="comic-box-lg rounded-2xl px-5 py-1.5 bg-[#FFD54F] text-[#1A1820] text-xl sm:text-2xl font-black whitespace-nowrap">
+            {hud.streakBanner.textFa}
+          </div>
+        </div>
+      )}
+
+      {/* Kill Confirmation Icon + Weapon Name Toast */}
+      {hud.lastKill && (
+        <div
+          key={hud.lastKill.seq}
+          className="fixed bottom-[86px] sm:bottom-[94px] left-1/2 z-30 pointer-events-none animate-banner-pop"
+          data-testid="hud-last-kill"
+        >
+          <div
+            className={`comic-box rounded-xl px-3 py-1 flex items-center gap-2 text-xs font-black whitespace-nowrap ${
+              hud.lastKill.headshot
+                ? 'bg-[#FFD54F] text-[#1A1820]'
+                : 'bg-[#2ED573] text-white comic-outline-sm'
+            }`}
+          >
+            {hud.lastKill.headshot && <HeadshotIcon className="w-4 h-4 shrink-0" />}
+            <WeaponSilhouette subType={hud.lastKill.weaponSubType} className="w-7 h-3.5 shrink-0" />
+            <span>{hud.lastKill.weaponNameFa}</span>
+            <span className="opacity-75">•</span>
+            <span>{hud.lastKill.victim}</span>
           </div>
         </div>
       )}

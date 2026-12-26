@@ -5,11 +5,13 @@ import {
   calculateGentleAimAssistYawPitch,
   clampMoney,
   computeRoundReward,
+  computeStereoPan,
   computeWeaponDamage,
   formatMoneyFa,
   formatTimeFa,
   getDefuseDuration,
   getRampHeightAt,
+  getStreakBannerText,
   hasLineOfSight,
   pickSafestSpawn,
   rayHitTarget,
@@ -121,4 +123,16 @@ test('persian formatting helpers work for timer, money, and digits', () => {
   assert.equal(formatTimeFa(75), '۰۱:۱۵');
   assert.equal(toFaDigits(42), '۴۲');
   assert.equal(formatMoneyFa(2700), '$۲,۷۰۰');
+});
+
+test('stereo panning and kill streak banners return expected values', () => {
+  // Looking straight north (yaw = 0 -> right vector is +X)
+  assert.ok(computeStereoPan(0, 0, 0, 10, 0) > 0.9);
+  assert.ok(computeStereoPan(0, 0, 0, -10, 0) < -0.9);
+  assert.ok(Math.abs(computeStereoPan(0, 0, 0, 0, -10)) < 0.01);
+
+  assert.equal(getStreakBannerText(1), null);
+  assert.equal(getStreakBannerText(2), 'دابل کیل! (۲×)');
+  assert.equal(getStreakBannerText(3), 'تریپل کیل! (۳×)');
+  assert.ok(getStreakBannerText(4)?.includes('ACE'));
 });

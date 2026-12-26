@@ -108,6 +108,8 @@ const EMPTY_HUD: HudSnapshot = {
   damageNumberText: null,
   damageNumberHeadshot: false,
   damageNumberSeq: 0,
+  lastKill: null,
+  streakBanner: null,
   fpsModeQuality: 'medium',
 };
 

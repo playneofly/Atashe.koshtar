@@ -8,8 +8,10 @@ import {
   calculateGentleAimAssistYawPitch,
   clampMoney,
   computeRoundReward,
+  computeStereoPan,
   computeWeaponDamage,
   getDefuseDuration,
+  getStreakBannerText,
   hasLineOfSight,
   rayHitTarget,
   rayHitWorldDistance,
@@ -28,6 +30,7 @@ import {
   GameSettings,
   HudSnapshot,
   KillFeedEntry,
+  LastKillBanner,
   MapId,
   MinimapBlip,
   ProfileStats,
@@ -35,6 +38,7 @@ import {
   RED_BOT_ROSTER,
   RoundPhase,
   ScoreboardEntry,
+  StreakBanner,
   TeamId,
   WeaponSlotSnapshot,
 } from './types';
@@ -135,6 +139,14 @@ interface ShellSlot {
   vrx: number;
   vry: number;
   life: number;
+  bounced: boolean;
+}
+
+interface BurstSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  sprite: THREE.Sprite;
 }
 
 interface OwnedGrenade {
@@ -147,6 +159,8 @@ interface OwnedGrenade {
 const MAX_TRACERS = 44;
 const MAX_PARTICLES = 180;
 const MAX_SHELLS = 36;
+const MAX_BURSTS = 8;
+const BOT_KO_DURATION = 0.78;
 const _dummy = new THREE.Object3D();
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
@@ -187,6 +201,9 @@ export class FpsEngine {
   private readonly shells: ShellSlot[] = [];
   private readonly shellMesh: THREE.InstancedMesh;
   private shellCursor = 0;
+
+  private readonly bursts: BurstSlot[] = [];
+  private burstCursor = 0;
 
   private readonly grenadesInFlight: ThrownGrenade[] = [];
   private readonly activeHazards: ActiveHazard[] = [];
@@ -274,6 +291,16 @@ export class FpsEngine {
   private pumpTimer = 0;
   private switchAnim = 0;
   private inspectTimer = 0;
+  private hammerAnim = 0;
+  private triggerAnim = 0;
+  private dualLeftTurn = false;
+  private dualLeftMuzzleTimer = 0;
+  private dualLeftRecoil = 0;
+  private lastStepIdx = 0;
+  private reloadMagInPlayed = false;
+  private reloadSlidePlayed = false;
+  private emptyClickCooldown = 0;
+  private shellDropCooldown = 0;
 
   // Feedback
   private hitMarkerTimer = 0;
@@ -284,6 +311,13 @@ export class FpsEngine {
   private damageNumberHeadshot = false;
   private damageNumberTimer = 0;
   private damageNumberSeq = 0;
+  private roundKillStreak = 0;
+  private lastKillBanner: LastKillBanner | null = null;
+  private lastKillTimer = 0;
+  private lastKillSeq = 0;
+  private streakBanner: StreakBanner | null = null;
+  private streakTimer = 0;
+  private streakSeq = 0;
   private screenShake = 0;
 
   // Input state
@@ -432,11 +466,26 @@ export class FpsEngine {
     this.shellMesh.frustumCulled = false;
     this.scene.add(this.shellMesh);
     for (let i = 0; i < MAX_SHELLS; i++) {
-      this.shells.push({ active: false, x: 0, y: -100, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, vrx: 0, vry: 0, life: 0 });
+      this.shells.push({ active: false, x: 0, y: -100, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, vrx: 0, vry: 0, life: 0, bounced: false });
       _dummy.position.set(0, -100, 0);
       _dummy.scale.setScalar(0);
       _dummy.updateMatrix();
       this.shellMesh.setMatrixAt(i, _dummy.matrix);
+    }
+
+    // Pooled cartoon kill impact burst sprites
+    for (let i = 0; i < MAX_BURSTS; i++) {
+      const sp = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.textures.cartoonBurstTex,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        }),
+      );
+      sp.visible = false;
+      this.scene.add(sp);
+      this.bursts.push({ active: false, life: 0, maxLife: 0.36, sprite: sp });
     }
 
     // Create 3 Blue ally bots + 4 Red enemy bots (4v4 CS-style team match!)
@@ -763,10 +812,20 @@ export class FpsEngine {
     this.flashBlind = 0;
     this.hitMarkerTimer = 0;
     this.damageNumberText = null;
+    this.roundKillStreak = 0;
+    this.lastKillBanner = null;
+    this.lastKillTimer = 0;
+    this.streakBanner = null;
+    this.streakTimer = 0;
     this.reloading = false;
     this.scopeZoomLevel = 0;
     this.adsBlend = 0;
     this.inspectTimer = 0;
+    this.hammerAnim = 0;
+    this.triggerAnim = 0;
+    this.muzzleTimer = 0;
+    this.dualLeftMuzzleTimer = 0;
+    this.dualLeftRecoil = 0;
 
     // Reset player to Blue spawn, keeping surviving guns & armor!
     const sp = this.map.blueSpawns[0];
@@ -816,6 +875,7 @@ export class FpsEngine {
       b.waypointId = Math.floor(Math.random() * this.map.waypoints.length);
       b.rig.root.visible = true;
       b.rig.root.position.set(b.x, b.y, b.z);
+      b.rig.bodyPivot.position.set(0, 0, 0);
       b.rig.bodyPivot.rotation.set(0, b.yaw, 0);
       b.rig.hpBarBg.visible = false;
       b.fireCooldown = 0.6 + Math.random() * 0.6;
@@ -1336,7 +1396,9 @@ export class FpsEngine {
     this.inspectTimer = 0;
     this.reloadDuration = spec.reloadTime;
     this.reloadTimer = spec.reloadTime;
-    this.audio.playReloadStart();
+    this.reloadMagInPlayed = false;
+    this.reloadSlidePlayed = false;
+    this.audio.playMagOut();
     this.emitHud(true);
   }
 
@@ -1412,6 +1474,7 @@ export class FpsEngine {
     this.updateTracers(dt);
     this.updateParticles(dt);
     this.updateShells(dt);
+    this.updateBursts(dt);
     this.renderer.render(this.scene, this.camera);
 
     this.hudTimer += dt;
@@ -1428,6 +1491,12 @@ export class FpsEngine {
     this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
     this.damageNumberTimer = Math.max(0, this.damageNumberTimer - dt);
     if (this.damageNumberTimer <= 0) this.damageNumberText = null;
+    this.lastKillTimer = Math.max(0, this.lastKillTimer - dt);
+    if (this.lastKillTimer <= 0) this.lastKillBanner = null;
+    this.streakTimer = Math.max(0, this.streakTimer - dt);
+    if (this.streakTimer <= 0) this.streakBanner = null;
+    this.emptyClickCooldown = Math.max(0, this.emptyClickCooldown - dt);
+    this.shellDropCooldown = Math.max(0, this.shellDropCooldown - dt);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.1);
     this.flashBlind = Math.max(0, this.flashBlind - dt * 0.55);
     this.screenShake = Math.max(0, this.screenShake - dt * 3.2);
@@ -1606,12 +1675,24 @@ export class FpsEngine {
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     this.muzzleTimer = Math.max(0, this.muzzleTimer - dt);
+    this.dualLeftMuzzleTimer = Math.max(0, this.dualLeftMuzzleTimer - dt);
     this.pumpTimer = Math.max(0, this.pumpTimer - dt);
+    this.hammerAnim = Math.max(0, this.hammerAnim - dt * 11);
+    this.triggerAnim = Math.max(0, this.triggerAnim - dt * 14);
     this.switchAnim = Math.max(0, this.switchAnim - dt * 4.8);
     this.inspectTimer = Math.max(0, this.inspectTimer - dt);
 
     if (this.reloading) {
       this.reloadTimer -= dt;
+      const prog = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
+      if (!this.reloadMagInPlayed && prog >= 0.52) {
+        this.reloadMagInPlayed = true;
+        this.audio.playMagIn();
+      }
+      if (!this.reloadSlidePlayed && prog >= 0.85) {
+        this.reloadSlidePlayed = true;
+        this.audio.playSlideRack();
+      }
       if (this.reloadTimer <= 0) {
         this.reloading = false;
         const id = this.getActiveItemId();
@@ -1619,7 +1700,7 @@ export class FpsEngine {
         const take = Math.min(spec.magSize - st.mag, st.reserve);
         st.mag += take;
         st.reserve -= take;
-        this.audio.playReloadFinish();
+        if (!this.reloadSlidePlayed) this.audio.playReloadFinish();
         this.emitHud(true);
       }
     }
@@ -1633,6 +1714,10 @@ export class FpsEngine {
         const st = this.ensureStock(spec.id);
         if (st.mag > 0) this.firePlayerWeapon(spec);
         else if (st.reserve > 0) this.triggerReload();
+        else if (this.emptyClickCooldown <= 0) {
+          this.audio.playEmptyClick();
+          this.emptyClickCooldown = 0.28;
+        }
       }
     }
     this.fireJustPressed = false;
@@ -1662,7 +1747,14 @@ export class FpsEngine {
     // Hide 3D model when inside full-screen telescopic sniper scope overlay
     this.viewModelAnchor.visible = !(spec.hasScopeOverlay && this.adsBlend > 0.65);
     const hSpeed = Math.hypot(this.pvx, this.pvz);
-    if (this.grounded && hSpeed > 0.8 && !this.sliding) this.walkBob += hSpeed * dt * 1.45;
+    if (this.grounded && hSpeed > 0.8 && !this.sliding) {
+      this.walkBob += hSpeed * dt * 1.45;
+      const stepIdx = Math.floor(this.walkBob / Math.PI);
+      if (stepIdx !== this.lastStepIdx) {
+        this.lastStepIdx = stepIdx;
+        this.audio.playFootstep(this.sprinting, stepIdx % 2 === 0 ? -0.18 : 0.18);
+      }
+    }
   }
 
   private firePlayerWeapon(spec: ArsenalItem): void {
@@ -1678,18 +1770,40 @@ export class FpsEngine {
     this.recoilAccum = Math.min(1, this.recoilAccum + 0.24);
     this.yaw += (Math.random() - 0.5) * spec.recoilYaw * (1 + this.recoilAccum * 0.7) * 2;
     this.screenShake = Math.min(1, this.screenShake + (spec.subType === 'sniper' || spec.subType === 'shotgun' ? 0.55 : 0.16));
-    this.muzzleTimer = 0.055;
+    this.hammerAnim = 1;
+    this.triggerAnim = 1;
     if (spec.model.pumpAction || spec.model.boltAction) this.pumpTimer = 0.45;
 
     const rig = this.getOrCreateViewModel(spec.id);
-    rig.muzzleFlash.visible = true;
-    rig.muzzleFlash.material.rotation = Math.random() * Math.PI * 2;
-    this.audio.playShoot(spec, 1);
+    const useLeftDual = Boolean(spec.model.dualWield && rig.dualAltLeft && this.dualLeftTurn);
+    if (spec.model.dualWield && rig.dualAltLeft) {
+      this.dualLeftTurn = !this.dualLeftTurn;
+    }
+
+    if (spec.model.revolver && rig.cylinderMesh) {
+      rig.cylinderMesh.rotation.z += (Math.PI * 2) / 8;
+    }
+
+    let activeMuzzleObj = rig.muzzlePoint;
+    let activeEjectObj = rig.ejectPoint;
+    if (useLeftDual && rig.dualAltLeft) {
+      this.dualLeftMuzzleTimer = 0.055;
+      this.dualLeftRecoil = Math.min(1, this.dualLeftRecoil + 0.95);
+      rig.dualAltLeft.muzzleFlash.visible = true;
+      rig.dualAltLeft.muzzleFlash.material.rotation = Math.random() * Math.PI * 2;
+      activeMuzzleObj = rig.dualAltLeft.muzzlePoint;
+      activeEjectObj = rig.dualAltLeft.ejectPoint;
+    } else {
+      this.muzzleTimer = 0.055;
+      rig.muzzleFlash.visible = true;
+      rig.muzzleFlash.material.rotation = Math.random() * Math.PI * 2;
+    }
+    this.audio.playShoot(spec, 1, useLeftDual ? -0.14 : spec.model.dualWield ? 0.14 : 0);
 
     // Brass shell ejection!
     if (spec.subType !== 'taser' && !spec.model.revolver) {
-      const ejPos = rig.ejectPoint.getWorldPosition(_vB);
-      this.spawnShell(ejPos.x, ejPos.y, ejPos.z);
+      const ejPos = activeEjectObj.getWorldPosition(_vB);
+      this.spawnShell(ejPos.x, ejPos.y, ejPos.z, useLeftDual ? -1 : 1);
     }
 
     // EXACT sight-aligned ray from camera optical axis (center pixel)!
@@ -1697,7 +1811,7 @@ export class FpsEngine {
     const ox = this.camera.position.x;
     const oy = this.camera.position.y;
     const oz = this.camera.position.z;
-    const muzzleWorld = rig.muzzlePoint.getWorldPosition(_vA);
+    const muzzleWorld = activeMuzzleObj.getWorldPosition(_vA);
     const camDir = this.camera.getWorldDirection(_dir);
 
     const moveFactor = Math.min(1, Math.hypot(this.pvx, this.pvz) / FPS_CONSTANTS.SPRINT_SPEED);
@@ -1921,7 +2035,8 @@ export class FpsEngine {
         h.pulseTimer -= dt;
         if (h.pulseTimer <= 0) {
           h.pulseTimer = 0.42 + Math.random() * 0.45;
-          this.audio.playShoot(getItem('ak47'), 0.24);
+          const decoyPan = computeStereoPan(this.px, this.pz, this.yaw, h.x, h.z);
+          this.audio.playShoot(getItem('ak47'), 0.24, decoyPan);
           this.spawnTracer(h.x, h.y + 0.4, h.z, h.x + (Math.random() - 0.5) * 14, h.y + 1.2, h.z + (Math.random() - 0.5) * 14, 0xffd54f, 0.08);
         }
       }
@@ -1959,18 +2074,39 @@ export class FpsEngine {
     if (bot.hp <= 0) {
       bot.alive = false;
       bot.deaths += 1;
-      bot.koTimer = 0.42;
+      bot.koTimer = BOT_KO_DURATION;
       bot.rig.hpBarBg.visible = false;
       bot.rig.gunFlash.visible = false;
       this.spawnParticles(bot.x, bot.y + 1.1, bot.z, 14, headshot ? 0xffd54f : 0xff5252, 6.8);
+      this.spawnCartoonBurst(bot.x, bot.y + 1.18, bot.z, headshot);
 
       if (killerIsPlayer) {
         this.kills += 1;
+        this.roundKillStreak += 1;
         this.money = clampMoney(this.money + spec.killReward);
         this.profile.kills += 1;
         this.profile.moneyEarned += spec.killReward;
         this.profile.killsByWeapon[spec.id] = (this.profile.killsByWeapon[spec.id] ?? 0) + 1;
         if (headshot) { this.headshots += 1; this.profile.headshots += 1; }
+
+        this.lastKillSeq += 1;
+        this.lastKillTimer = 2.2;
+        this.lastKillBanner = {
+          victim: bot.nameFa,
+          weaponNameFa: spec.shortFa,
+          weaponSubType: spec.subType,
+          headshot,
+          streak: this.roundKillStreak,
+          seq: this.lastKillSeq,
+        };
+
+        const streakText = getStreakBannerText(this.roundKillStreak);
+        if (streakText) {
+          this.streakSeq += 1;
+          this.streakTimer = 2.4;
+          this.streakBanner = { textFa: streakText, count: this.roundKillStreak, seq: this.streakSeq };
+          this.audio.playStreak(this.roundKillStreak);
+        }
       } else if (killerBot) {
         killerBot.kills += 1;
         killerBot.money = clampMoney(killerBot.money + spec.killReward);
@@ -1981,6 +2117,7 @@ export class FpsEngine {
         killer: killerName,
         victim: bot.nameFa,
         weaponNameFa: spec.shortFa,
+        weaponSubType: spec.subType,
         headshot,
         isPlayerKiller: killerIsPlayer,
         isPlayerVictim: false,
@@ -2007,10 +2144,12 @@ export class FpsEngine {
       this.scopeZoomLevel = 0;
       attacker.kills += 1;
       if (headshot) attacker.headshots += 1;
+      const aSpec = getItem(attacker.weaponId);
       this.pushKillFeed({
         killer: attacker.nameFa,
         victim: 'شما',
-        weaponNameFa: getItem(attacker.weaponId).shortFa,
+        weaponNameFa: aSpec.shortFa,
+        weaponSubType: aSpec.subType,
         headshot,
         isPlayerKiller: false,
         isPlayerVictim: true,
@@ -2030,8 +2169,18 @@ export class FpsEngine {
       if (!b.alive) {
         if (b.koTimer > 0) {
           b.koTimer -= dt;
-          b.rig.bodyPivot.rotation.x = Math.min(Math.PI / 2, (1 - b.koTimer / 0.42) * Math.PI * 0.52);
-          if (b.koTimer <= 0) { b.rig.root.visible = false; b.rig.bodyPivot.rotation.x = 0; }
+          const t = Math.min(1, 1 - b.koTimer / BOT_KO_DURATION);
+          // Smooth weighted tip-over with subtle ground settle bounce
+          const fallAngle = t < 0.72
+            ? (1 - Math.pow(1 - t / 0.72, 3)) * (Math.PI * 0.51)
+            : Math.PI * 0.51 - Math.sin(((t - 0.72) / 0.28) * Math.PI) * 0.08;
+          b.rig.bodyPivot.rotation.x = fallAngle;
+          b.rig.bodyPivot.position.y = -Math.sin(fallAngle) * 0.14;
+          if (b.koTimer <= 0) {
+            b.rig.root.visible = false;
+            b.rig.bodyPivot.rotation.x = 0;
+            b.rig.bodyPivot.position.y = 0;
+          }
         }
         continue;
       }
@@ -2101,7 +2250,10 @@ export class FpsEngine {
           b.muzzleTimer = 0.06;
           b.fireCooldown = Math.max(0.28, (0.72 + Math.random() * 0.65) / diffMult);
           const distS = Math.hypot(b.x - this.px, b.z - this.pz);
-          if (distS < 40) this.audio.playShoot(spec, Math.max(0.06, 0.36 * (1 - distS / 42)));
+          if (distS < 40) {
+            const pan = computeStereoPan(this.px, this.pz, this.yaw, b.x, b.z);
+            this.audio.playShoot(spec, Math.max(0.06, 0.36 * (1 - distS / 42)), pan);
+          }
           const mp = b.rig.gunFlash.getWorldPosition(_vB);
           this.spawnTracer(mp.x, mp.y, mp.z, targetX + (Math.random() - 0.5) * 0.08 * targetDist, targetY, targetZ + (Math.random() - 0.5) * 0.08 * targetDist, spec.tracerColor, 0.085);
 
@@ -2187,6 +2339,7 @@ export class FpsEngine {
     const rig = this.getOrCreateViewModel(activeId);
     rig.muzzleFlash.visible = this.muzzleTimer > 0;
     this.recoilKick = THREE.MathUtils.damp(this.recoilKick, 0, 16, dt);
+    this.dualLeftRecoil = THREE.MathUtils.damp(this.dualLeftRecoil, 0, 16, dt);
 
     // Smoothly move from hip pose to EXACT sight-aligned ADS pose!
     const bobFade = Math.max(0, 1 - this.adsBlend * 1.15);
@@ -2227,13 +2380,26 @@ export class FpsEngine {
       rig.magMesh.position.y = rig.magRestY;
     }
 
-    // Bolt/slide blowback & shotgun pump rack
+    // Bolt/slide blowback, shotgun pump rack, hammer snap, trigger pull, & dual-wield left pistol!
     if (rig.boltMesh) {
       const kick = spec.model.boltAction ? Math.sin(this.pumpTimer * Math.PI * 2.2) * 0.07 * (this.pumpTimer > 0 ? 1 : 0) : this.recoilKick * 0.045;
       rig.boltMesh.position.z = rig.boltRestZ + kick;
     }
     if (rig.pumpMesh) {
       rig.pumpMesh.position.z = rig.pumpRestZ + Math.sin(this.pumpTimer * Math.PI * 2.2) * 0.075 * (this.pumpTimer > 0 ? 1 : 0);
+    }
+    if (rig.hammerMesh) {
+      rig.hammerMesh.rotation.x = rig.hammerRestRotX + this.hammerAnim * 0.72;
+    }
+    if (rig.triggerMesh) {
+      rig.triggerMesh.rotation.x = rig.triggerRestRotX + this.triggerAnim * 0.42;
+    }
+    if (rig.dualAltLeft) {
+      rig.dualAltLeft.muzzleFlash.visible = this.dualLeftMuzzleTimer > 0;
+      rig.dualAltLeft.slideMesh.position.z = rig.dualAltLeft.slideRestZ + this.dualLeftRecoil * 0.045;
+      if (rig.dualAltLeft.hammerMesh) {
+        rig.dualAltLeft.hammerMesh.rotation.x = rig.dualAltLeft.hammerRestRotX + (this.dualLeftRecoil > 0.2 ? 0.65 : 0);
+      }
     }
   }
 
@@ -2267,12 +2433,13 @@ export class FpsEngine {
     }
   }
 
-  private spawnShell(x: number, y: number, z: number): void {
+  private spawnShell(x: number, y: number, z: number, sideDir = 1): void {
     const s = this.shells[this.shellCursor];
     this.shellCursor = (this.shellCursor + 1) % MAX_SHELLS;
-    const rx = Math.cos(this.yaw);
-    const rz = -Math.sin(this.yaw);
+    const rx = Math.cos(this.yaw) * sideDir;
+    const rz = -Math.sin(this.yaw) * sideDir;
     s.active = true;
+    s.bounced = false;
     s.x = x; s.y = y; s.z = z;
     s.vx = rx * (1.8 + Math.random() * 0.9) + this.pvx * 0.2;
     s.vy = 1.6 + Math.random() * 0.8;
@@ -2302,7 +2469,19 @@ export class FpsEngine {
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.z += s.vz * dt;
-      if (s.y < 0.03) { s.y = 0.03; s.vy = -s.vy * 0.35; s.vx *= 0.6; s.vz *= 0.6; }
+      if (s.y < 0.03) {
+        s.y = 0.03;
+        s.vy = -s.vy * 0.35;
+        s.vx *= 0.6;
+        s.vz *= 0.6;
+        if (!s.bounced) {
+          s.bounced = true;
+          if (this.shellDropCooldown <= 0) {
+            this.audio.playShellDrop(computeStereoPan(this.px, this.pz, this.yaw, s.x, s.z));
+            this.shellDropCooldown = 0.07;
+          }
+        }
+      }
       s.rx += s.vrx * dt;
       s.ry += s.vry * dt;
       _dummy.position.set(s.x, s.y, s.z);
@@ -2312,6 +2491,35 @@ export class FpsEngine {
       this.shellMesh.setMatrixAt(i, _dummy.matrix);
     }
     if (dirty) this.shellMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private spawnCartoonBurst(x: number, y: number, z: number, headshot: boolean): void {
+    const slot = this.bursts[this.burstCursor];
+    this.burstCursor = (this.burstCursor + 1) % MAX_BURSTS;
+    slot.active = true;
+    slot.maxLife = headshot ? 0.42 : 0.32;
+    slot.life = slot.maxLife;
+    slot.sprite.position.set(x, y, z);
+    slot.sprite.scale.setScalar(headshot ? 0.85 : 0.6);
+    slot.sprite.material.color.setHex(headshot ? 0xffe066 : 0xffffff);
+    slot.sprite.material.rotation = Math.random() * Math.PI * 2;
+    slot.sprite.material.opacity = 1;
+    slot.sprite.visible = true;
+  }
+
+  private updateBursts(dt: number): void {
+    for (const b of this.bursts) {
+      if (!b.active) continue;
+      b.life -= dt;
+      if (b.life <= 0) {
+        b.active = false;
+        b.sprite.visible = false;
+        continue;
+      }
+      const p = 1 - b.life / b.maxLife;
+      b.sprite.scale.setScalar(0.55 + p * 1.9);
+      b.sprite.material.opacity = Math.max(0, 1 - p * p);
+    }
   }
 
   private spawnParticles(x: number, y: number, z: number, count: number, colorHex: number, speed: number): void {
@@ -2490,6 +2698,8 @@ export class FpsEngine {
       damageNumberText: this.damageNumberText,
       damageNumberHeadshot: this.damageNumberHeadshot,
       damageNumberSeq: this.damageNumberSeq,
+      lastKill: this.lastKillBanner,
+      streakBanner: this.streakBanner,
       fpsModeQuality: this.settings.quality,
     });
   }

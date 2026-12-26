@@ -1,5 +1,78 @@
 import { ArsenalItem, GrenadeKind } from './arsenal';
 
+export interface WeaponSoundProfile {
+  clickHz: number;
+  clickVol: number;
+  noiseHz: number;
+  noiseQ: number;
+  noiseDur: number;
+  noiseVol: number;
+  thumpF0: number;
+  thumpF1: number;
+  thumpDur: number;
+  thumpVol: number;
+  tailDur: number;
+  tailVol: number;
+  echoDelay?: number;
+  echoGain?: number;
+  mech?: 'bolt' | 'pump' | 'rattle' | 'revolver';
+}
+
+const DEFAULT_PROFILE: WeaponSoundProfile = {
+  clickHz: 1850, clickVol: 0.14,
+  noiseHz: 1950, noiseQ: 0.8, noiseDur: 0.085, noiseVol: 0.24,
+  thumpF0: 250, thumpF1: 72, thumpDur: 0.08, thumpVol: 0.16,
+  tailDur: 0.14, tailVol: 0.08,
+};
+
+export const WEAPON_SOUND_PROFILES: Record<string, WeaponSoundProfile> = {
+  // === PISTOLS (sharp & short; suppressed muffled; Deagle/R8 deep & loud) ===
+  glock18:       { clickHz: 2400, clickVol: 0.14, noiseHz: 2450, noiseQ: 1.0, noiseDur: 0.055, noiseVol: 0.19, thumpF0: 360, thumpF1: 110, thumpDur: 0.05, thumpVol: 0.12, tailDur: 0.09, tailVol: 0.05 },
+  usps:          { clickHz: 1400, clickVol: 0.11, noiseHz: 1350, noiseQ: 1.8, noiseDur: 0.048, noiseVol: 0.12, thumpF0: 230, thumpF1: 95,  thumpDur: 0.045, thumpVol: 0.1,  tailDur: 0.06, tailVol: 0.025 },
+  p2000:         { clickHz: 2200, clickVol: 0.14, noiseHz: 2200, noiseQ: 0.9, noiseDur: 0.06,  noiseVol: 0.2,  thumpF0: 340, thumpF1: 105, thumpDur: 0.055, thumpVol: 0.13, tailDur: 0.1,  tailVol: 0.055 },
+  p250:          { clickHz: 2100, clickVol: 0.15, noiseHz: 2050, noiseQ: 0.9, noiseDur: 0.068, noiseVol: 0.22, thumpF0: 300, thumpF1: 92,  thumpDur: 0.062, thumpVol: 0.15, tailDur: 0.11, tailVol: 0.06 },
+  dual_berettas: { clickHz: 2550, clickVol: 0.15, noiseHz: 2600, noiseQ: 1.1, noiseDur: 0.058, noiseVol: 0.2,  thumpF0: 380, thumpF1: 118, thumpDur: 0.052, thumpVol: 0.13, tailDur: 0.1,  tailVol: 0.05 },
+  fiveseven:     { clickHz: 2900, clickVol: 0.16, noiseHz: 2950, noiseQ: 1.2, noiseDur: 0.062, noiseVol: 0.21, thumpF0: 420, thumpF1: 130, thumpDur: 0.05, thumpVol: 0.12, tailDur: 0.11, tailVol: 0.055 },
+  tec9:          { clickHz: 2300, clickVol: 0.15, noiseHz: 2280, noiseQ: 0.8, noiseDur: 0.065, noiseVol: 0.21, thumpF0: 330, thumpF1: 98,  thumpDur: 0.058, thumpVol: 0.14, tailDur: 0.11, tailVol: 0.055 },
+  cz75:          { clickHz: 2650, clickVol: 0.14, noiseHz: 2500, noiseQ: 1.0, noiseDur: 0.052, noiseVol: 0.19, thumpF0: 370, thumpF1: 115, thumpDur: 0.048, thumpVol: 0.12, tailDur: 0.09, tailVol: 0.045 },
+  deagle:        { clickHz: 1650, clickVol: 0.2,  noiseHz: 1350, noiseQ: 0.65, noiseDur: 0.18, noiseVol: 0.36, thumpF0: 195, thumpF1: 48,  thumpDur: 0.18, thumpVol: 0.28, tailDur: 0.34, tailVol: 0.16, echoDelay: 0.14, echoGain: 0.26 },
+  r8_revolver:   { clickHz: 1550, clickVol: 0.21, noiseHz: 1200, noiseQ: 0.6, noiseDur: 0.21, noiseVol: 0.38, thumpF0: 175, thumpF1: 42,  thumpDur: 0.2,  thumpVol: 0.3,  tailDur: 0.38, tailVol: 0.18, echoDelay: 0.16, echoGain: 0.28, mech: 'revolver' },
+
+  // === SMGs (thin & fast; MP5-SD muffled) ===
+  mac10:         { clickHz: 3100, clickVol: 0.13, noiseHz: 2900, noiseQ: 1.4, noiseDur: 0.044, noiseVol: 0.17, thumpF0: 440, thumpF1: 145, thumpDur: 0.04, thumpVol: 0.1,  tailDur: 0.07, tailVol: 0.035 },
+  mp9:           { clickHz: 3300, clickVol: 0.13, noiseHz: 3150, noiseQ: 1.5, noiseDur: 0.042, noiseVol: 0.16, thumpF0: 470, thumpF1: 158, thumpDur: 0.038, thumpVol: 0.09, tailDur: 0.068, tailVol: 0.03 },
+  mp7:           { clickHz: 2950, clickVol: 0.14, noiseHz: 2700, noiseQ: 1.2, noiseDur: 0.048, noiseVol: 0.18, thumpF0: 410, thumpF1: 132, thumpDur: 0.044, thumpVol: 0.11, tailDur: 0.08, tailVol: 0.04 },
+  mp5sd:         { clickHz: 1300, clickVol: 0.09, noiseHz: 1200, noiseQ: 1.9, noiseDur: 0.042, noiseVol: 0.11, thumpF0: 215, thumpF1: 90,  thumpDur: 0.04, thumpVol: 0.09, tailDur: 0.05, tailVol: 0.02 },
+  ump45:         { clickHz: 2100, clickVol: 0.15, noiseHz: 1850, noiseQ: 0.9, noiseDur: 0.068, noiseVol: 0.22, thumpF0: 295, thumpF1: 88,  thumpDur: 0.062, thumpVol: 0.15, tailDur: 0.11, tailVol: 0.06 },
+  p90:           { clickHz: 3400, clickVol: 0.14, noiseHz: 3300, noiseQ: 1.3, noiseDur: 0.045, noiseVol: 0.18, thumpF0: 455, thumpF1: 150, thumpDur: 0.04, thumpVol: 0.1,  tailDur: 0.075, tailVol: 0.038 },
+  pp_bizon:      { clickHz: 2750, clickVol: 0.13, noiseHz: 2600, noiseQ: 1.3, noiseDur: 0.046, noiseVol: 0.17, thumpF0: 390, thumpF1: 128, thumpDur: 0.042, thumpVol: 0.11, tailDur: 0.075, tailVol: 0.035 },
+
+  // === SHOTGUNS (wide boom) ===
+  nova:          { clickHz: 1100, clickVol: 0.18, noiseHz: 860,  noiseQ: 0.45, noiseDur: 0.26, noiseVol: 0.38, thumpF0: 145, thumpF1: 36, thumpDur: 0.24, thumpVol: 0.3,  tailDur: 0.38, tailVol: 0.18, echoDelay: 0.13, echoGain: 0.24, mech: 'pump' },
+  xm1014:        { clickHz: 1250, clickVol: 0.18, noiseHz: 940,  noiseQ: 0.5,  noiseDur: 0.22, noiseVol: 0.35, thumpF0: 162, thumpF1: 42, thumpDur: 0.19, thumpVol: 0.27, tailDur: 0.31, tailVol: 0.15, echoDelay: 0.11, echoGain: 0.2 },
+  mag7:          { clickHz: 1200, clickVol: 0.19, noiseHz: 880,  noiseQ: 0.48, noiseDur: 0.24, noiseVol: 0.37, thumpF0: 152, thumpF1: 38, thumpDur: 0.22, thumpVol: 0.28, tailDur: 0.35, tailVol: 0.17, echoDelay: 0.12, echoGain: 0.22, mech: 'pump' },
+  sawed_off:     { clickHz: 980,  clickVol: 0.2,  noiseHz: 760,  noiseQ: 0.4,  noiseDur: 0.3,  noiseVol: 0.42, thumpF0: 128, thumpF1: 30, thumpDur: 0.26, thumpVol: 0.32, tailDur: 0.44, tailVol: 0.2,  echoDelay: 0.15, echoGain: 0.28, mech: 'pump' },
+
+  // === MACHINE GUNS (mechanical rattle) ===
+  m249:          { clickHz: 1950, clickVol: 0.18, noiseHz: 1520, noiseQ: 0.7, noiseDur: 0.105, noiseVol: 0.29, thumpF0: 210, thumpF1: 58, thumpDur: 0.095, thumpVol: 0.2,  tailDur: 0.2,  tailVol: 0.1,  echoDelay: 0.1, echoGain: 0.16, mech: 'rattle' },
+  negev:         { clickHz: 2100, clickVol: 0.18, noiseHz: 1620, noiseQ: 0.75, noiseDur: 0.095, noiseVol: 0.27, thumpF0: 225, thumpF1: 64, thumpDur: 0.088, thumpVol: 0.19, tailDur: 0.18, tailVol: 0.09, echoDelay: 0.09, echoGain: 0.14, mech: 'rattle' },
+
+  // === RIFLES (AK heavy crack, M4 crisp, M4A1-S muffled) ===
+  galil:         { clickHz: 2050, clickVol: 0.16, noiseHz: 1750, noiseQ: 0.75, noiseDur: 0.09,  noiseVol: 0.26, thumpF0: 255, thumpF1: 68, thumpDur: 0.082, thumpVol: 0.18, tailDur: 0.17, tailVol: 0.09, echoDelay: 0.09, echoGain: 0.15 },
+  famas:         { clickHz: 2350, clickVol: 0.15, noiseHz: 2150, noiseQ: 0.9,  noiseDur: 0.075, noiseVol: 0.24, thumpF0: 310, thumpF1: 86, thumpDur: 0.07,  thumpVol: 0.15, tailDur: 0.14, tailVol: 0.075 },
+  ak47:          { clickHz: 1750, clickVol: 0.2,  noiseHz: 1480, noiseQ: 0.62, noiseDur: 0.115, noiseVol: 0.33, thumpF0: 215, thumpF1: 54, thumpDur: 0.1,   thumpVol: 0.24, tailDur: 0.24, tailVol: 0.13, echoDelay: 0.11, echoGain: 0.22 },
+  m4a4:          { clickHz: 2450, clickVol: 0.17, noiseHz: 2180, noiseQ: 0.88, noiseDur: 0.078, noiseVol: 0.25, thumpF0: 305, thumpF1: 88, thumpDur: 0.072, thumpVol: 0.16, tailDur: 0.16, tailVol: 0.085, echoDelay: 0.08, echoGain: 0.13 },
+  m4a1s:         { clickHz: 1420, clickVol: 0.11, noiseHz: 1420, noiseQ: 1.85, noiseDur: 0.052, noiseVol: 0.13, thumpF0: 235, thumpF1: 96, thumpDur: 0.048, thumpVol: 0.11, tailDur: 0.07, tailVol: 0.028 },
+  sg553:         { clickHz: 1920, clickVol: 0.18, noiseHz: 1620, noiseQ: 0.72, noiseDur: 0.098, noiseVol: 0.29, thumpF0: 240, thumpF1: 64, thumpDur: 0.09,  thumpVol: 0.2,  tailDur: 0.2,  tailVol: 0.1,  echoDelay: 0.1, echoGain: 0.18 },
+  aug:           { clickHz: 2280, clickVol: 0.16, noiseHz: 1980, noiseQ: 0.85, noiseDur: 0.082, noiseVol: 0.25, thumpF0: 288, thumpF1: 80, thumpDur: 0.076, thumpVol: 0.16, tailDur: 0.16, tailVol: 0.085, echoDelay: 0.08, echoGain: 0.14 },
+
+  // === SNIPERS (AWP huge with long echo!) ===
+  ssg08:         { clickHz: 1650, clickVol: 0.19, noiseHz: 1380, noiseQ: 0.58, noiseDur: 0.26, noiseVol: 0.34, thumpF0: 195, thumpF1: 42, thumpDur: 0.22, thumpVol: 0.25, tailDur: 0.48, tailVol: 0.2,  echoDelay: 0.16, echoGain: 0.28, mech: 'bolt' },
+  awp:           { clickHz: 1350, clickVol: 0.24, noiseHz: 980,  noiseQ: 0.42, noiseDur: 0.44, noiseVol: 0.46, thumpF0: 148, thumpF1: 28, thumpDur: 0.38, thumpVol: 0.36, tailDur: 0.92, tailVol: 0.28, echoDelay: 0.22, echoGain: 0.38, mech: 'bolt' },
+  g3sg1:         { clickHz: 1720, clickVol: 0.18, noiseHz: 1460, noiseQ: 0.65, noiseDur: 0.18, noiseVol: 0.31, thumpF0: 205, thumpF1: 50, thumpDur: 0.16, thumpVol: 0.23, tailDur: 0.34, tailVol: 0.16, echoDelay: 0.14, echoGain: 0.22 },
+  scar20:        { clickHz: 1820, clickVol: 0.18, noiseHz: 1580, noiseQ: 0.68, noiseDur: 0.17, noiseVol: 0.3,  thumpF0: 220, thumpF1: 54, thumpDur: 0.15, thumpVol: 0.22, tailDur: 0.32, tailVol: 0.15, echoDelay: 0.13, echoGain: 0.2 },
+};
+
 export class FpsAudio {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
@@ -12,7 +85,7 @@ export class FpsAudio {
         window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
-      const len = Math.floor(this.ctx.sampleRate * 0.85);
+      const len = Math.floor(this.ctx.sampleRate * 1.1);
       const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
@@ -36,93 +109,166 @@ export class FpsAudio {
     return this.ctx;
   }
 
-  private jit(v: number, pct = 0.06): number {
+  /** Random ±4% pitch jitter per Phase 4 spec */
+  private jit(v: number, pct = 0.04): number {
     return v * (1 + (Math.random() * 2 - 1) * pct);
   }
 
-  public playShoot(item: ArsenalItem, volumeScale = 1): void {
-    const ctx = this.ready();
-    if (!ctx) return;
-    const t = ctx.currentTime;
-    const v = Math.min(1, Math.max(0.06, volumeScale));
-
-    if (item.subType === 'taser') {
-      this.noise(ctx, t, 0.22, 4200, 0.24 * v);
-      this.tone(ctx, t, 'sawtooth', 980, 140, 0.16, 0.22 * v);
-      this.tone(ctx, t + 0.03, 'square', 1400, 420, 0.12, 0.14 * v);
-      return;
+  private makeBus(ctx: AudioContext, pan = 0): AudioNode {
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, pan));
+      panner.connect(ctx.destination);
+      return panner;
     }
-
-    if (item.silenced) {
-      // Crisp muted suppressed thwip-pop
-      this.noise(ctx, t, 0.055, 1600, 0.14 * v);
-      this.tone(ctx, t, 'triangle', this.jit(240), 95, 0.048, 0.11 * v);
-      return;
-    }
-
-    if (item.subType === 'sniper') {
-      const heavy = item.id === 'awp';
-      this.noise(ctx, t, heavy ? 0.42 : 0.3, heavy ? 1050 : 1450, (heavy ? 0.42 : 0.32) * v);
-      this.tone(ctx, t, 'sawtooth', this.jit(heavy ? 150 : 210), 34, heavy ? 0.34 : 0.24, (heavy ? 0.28 : 0.22) * v);
-      this.tone(ctx, t, 'square', this.jit(520), 110, 0.09, 0.13 * v);
-      if (item.model.boltAction) {
-        this.tone(ctx, t + 0.28, 'triangle', 520, 320, 0.07, 0.07 * v);
-        this.tone(ctx, t + 0.38, 'triangle', 340, 620, 0.07, 0.07 * v);
-      }
-      return;
-    }
-
-    if (item.subType === 'shotgun') {
-      this.noise(ctx, t, 0.26, 820, 0.36 * v);
-      this.tone(ctx, t, 'sawtooth', this.jit(140), 36, 0.22, 0.25 * v);
-      if (item.model.pumpAction) {
-        this.tone(ctx, t + 0.14, 'triangle', 300, 460, 0.075, 0.085 * v);
-      }
-      return;
-    }
-
-    if (item.subType === 'pistol') {
-      const big = item.id === 'deagle' || item.id === 'r8_revolver';
-      this.noise(ctx, t, big ? 0.18 : 0.07, big ? 1300 : 2300, (big ? 0.32 : 0.18) * v);
-      this.tone(ctx, t, big ? 'sawtooth' : 'triangle', this.jit(big ? 210 : 390), big ? 58 : 115, big ? 0.16 : 0.06, (big ? 0.22 : 0.12) * v);
-      return;
-    }
-
-    if (item.subType === 'mg') {
-      this.noise(ctx, t, 0.1, 1450, 0.26 * v);
-      this.tone(ctx, t, 'sawtooth', this.jit(195), 62, 0.085, 0.16 * v);
-      return;
-    }
-
-    if (item.subType === 'smg') {
-      this.noise(ctx, t, 0.052, 2650, 0.17 * v);
-      this.tone(ctx, t, 'triangle', this.jit(430), 140, 0.048, 0.11 * v);
-      return;
-    }
-
-    // Assault rifles (AK heavier bass than M4)
-    const heavyRifle = item.id === 'ak47' || item.id === 'sg553';
-    this.noise(ctx, t, heavyRifle ? 0.095 : 0.078, heavyRifle ? 1650 : 2100, (heavyRifle ? 0.26 : 0.22) * v);
-    this.tone(ctx, t, 'sawtooth', this.jit(heavyRifle ? 240 : 310), heavyRifle ? 68 : 92, 0.078, (heavyRifle ? 0.16 : 0.13) * v);
+    return ctx.destination;
   }
 
-  public playGrenade(kind: GrenadeKind): void {
+  /**
+   * 4-Layer weapon synthesis with unique profile per weapon, ±4% pitch jitter,
+   * distance volume attenuation, and stereo panning.
+   */
+  public playShoot(item: ArsenalItem, volumeScale = 1, pan = 0): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
+    const v = Math.min(1, Math.max(0.04, volumeScale));
+    const out = this.makeBus(ctx, pan);
+
+    if (item.subType === 'taser') {
+      this.noiseOut(ctx, out, t, 0.22, 4200, 1.8, 0.24 * v);
+      this.toneOut(ctx, out, t, 'sawtooth', this.jit(980), 140, 0.16, 0.22 * v);
+      this.toneOut(ctx, out, t + 0.03, 'square', this.jit(1420), 420, 0.12, 0.14 * v);
+      return;
+    }
+
+    const p = WEAPON_SOUND_PROFILES[item.id] ?? DEFAULT_PROFILE;
+
+    // Layer 1: Transient mechanical click / hammer snap
+    this.toneOut(ctx, out, t, 'square', this.jit(p.clickHz), this.jit(p.clickHz * 0.35), 0.014, p.clickVol * v);
+
+    // Layer 2: Filtered noise blast
+    this.noiseOut(ctx, out, t, p.noiseDur, this.jit(p.noiseHz), p.noiseQ, p.noiseVol * v);
+
+    // Layer 3: Low-end thump body
+    this.toneOut(ctx, out, t, item.silenced ? 'triangle' : 'sawtooth', this.jit(p.thumpF0), this.jit(p.thumpF1), p.thumpDur, p.thumpVol * v);
+
+    // Layer 4: Room tail + optional slapback echo (AWP, Deagle, shotguns, rifles)
+    this.noiseOut(ctx, out, t + 0.015, p.tailDur, this.jit(p.noiseHz * 0.48), 0.45, p.tailVol * v);
+    if (p.echoDelay && p.echoGain) {
+      this.noiseOut(ctx, out, t + p.echoDelay, p.tailDur * 0.65, this.jit(p.noiseHz * 0.38), 0.5, p.tailVol * p.echoGain * v);
+    }
+
+    // Mechanical secondary actions (bolt, pump, MG rattle, revolver cylinder click)
+    if (p.mech === 'bolt') {
+      this.playBoltCycle(0.28, v * 0.72, pan);
+    } else if (p.mech === 'pump') {
+      this.playPumpRack(0.16, v * 0.75, pan);
+    } else if (p.mech === 'rattle') {
+      this.toneOut(ctx, out, t + 0.032, 'triangle', this.jit(720), this.jit(480), 0.025, 0.075 * v);
+    } else if (p.mech === 'revolver') {
+      this.toneOut(ctx, out, t + 0.24, 'square', this.jit(1180), this.jit(760), 0.028, 0.065 * v);
+    }
+  }
+
+  // === Dedicated Foley & Mechanical Sounds ===
+
+  public playMagOut(pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    this.toneOut(ctx, out, t, 'triangle', this.jit(520), this.jit(240), 0.065, 0.13);
+    this.noiseOut(ctx, out, t + 0.01, 0.045, 2200, 1.5, 0.08);
+  }
+
+  public playMagIn(pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    this.toneOut(ctx, out, t, 'triangle', this.jit(320), this.jit(680), 0.06, 0.14);
+    this.toneOut(ctx, out, t + 0.055, 'square', this.jit(880), this.jit(520), 0.03, 0.09);
+  }
+
+  public playSlideRack(pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    this.noiseOut(ctx, out, t, 0.06, 2600, 2.0, 0.1);
+    this.toneOut(ctx, out, t, 'triangle', this.jit(620), this.jit(980), 0.055, 0.1);
+    this.toneOut(ctx, out, t + 0.075, 'triangle', this.jit(980), this.jit(540), 0.055, 0.11);
+  }
+
+  public playBoltCycle(delay = 0, vol = 1, pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime + delay;
+    const out = this.makeBus(ctx, pan);
+    this.toneOut(ctx, out, t, 'triangle', this.jit(560), this.jit(340), 0.065, 0.09 * vol);
+    this.noiseOut(ctx, out, t, 0.045, 2300, 2.0, 0.06 * vol);
+    this.toneOut(ctx, out, t + 0.11, 'triangle', this.jit(360), this.jit(660), 0.065, 0.1 * vol);
+  }
+
+  public playPumpRack(delay = 0, vol = 1, pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime + delay;
+    const out = this.makeBus(ctx, pan);
+    this.noiseOut(ctx, out, t, 0.06, 1750, 1.4, 0.11 * vol);
+    this.toneOut(ctx, out, t, 'triangle', this.jit(290), this.jit(470), 0.07, 0.11 * vol);
+    this.noiseOut(ctx, out, t + 0.09, 0.055, 1950, 1.6, 0.1 * vol);
+    this.toneOut(ctx, out, t + 0.09, 'triangle', this.jit(450), this.jit(280), 0.06, 0.1 * vol);
+  }
+
+  public playShellDrop(pan = 0.35): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    this.toneOut(ctx, out, t, 'sine', this.jit(3400, 0.08), this.jit(2800, 0.08), 0.032, 0.045);
+    this.toneOut(ctx, out, t + 0.08, 'sine', this.jit(3100, 0.08), this.jit(2600, 0.08), 0.025, 0.028);
+  }
+
+  public playEmptyClick(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.toneOut(ctx, ctx.destination, t, 'square', this.jit(1950), this.jit(900), 0.018, 0.12);
+    this.noiseOut(ctx, ctx.destination, t, 0.018, 3200, 2.2, 0.06);
+  }
+
+  public playFootstep(sprinting = false, pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    const v = sprinting ? 0.11 : 0.068;
+    this.noiseOut(ctx, out, t, 0.065, this.jit(sprinting ? 640 : 480), 0.8, v);
+    this.toneOut(ctx, out, t, 'sine', this.jit(110), 48, 0.055, v * 0.7);
+  }
+
+  public playGrenade(kind: GrenadeKind, volumeScale = 1, pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const v = Math.min(1, Math.max(0.05, volumeScale));
+    const out = this.makeBus(ctx, pan);
     if (kind === 'he') {
-      this.noise(ctx, t, 0.55, 620, 0.44);
-      this.tone(ctx, t, 'sawtooth', 120, 28, 0.48, 0.34);
+      this.noiseOut(ctx, out, t, 0.62, 620, 0.45, 0.46 * v);
+      this.toneOut(ctx, out, t, 'sawtooth', this.jit(120), 26, 0.52, 0.36 * v);
+      this.noiseOut(ctx, out, t + 0.16, 0.48, 420, 0.4, 0.18 * v);
     } else if (kind === 'flash') {
-      this.noise(ctx, t, 0.2, 3400, 0.35);
-      this.tone(ctx, t, 'sine', 2400, 1850, 0.72, 0.14);
+      this.noiseOut(ctx, out, t, 0.22, 3400, 0.9, 0.36 * v);
+      this.toneOut(ctx, out, t, 'sine', 2400, 1850, 0.72, 0.14 * v);
     } else if (kind === 'smoke') {
-      this.noise(ctx, t, 0.65, 1100, 0.25);
+      this.noiseOut(ctx, out, t, 0.68, 1100, 0.7, 0.25 * v);
     } else if (kind === 'molotov' || kind === 'incendiary') {
-      this.noise(ctx, t, 0.5, 1800, 0.28);
-      this.tone(ctx, t, 'sawtooth', 190, 90, 0.24, 0.14);
+      this.noiseOut(ctx, out, t, 0.52, 1800, 0.8, 0.28 * v);
+      this.toneOut(ctx, out, t, 'sawtooth', this.jit(190), 90, 0.24, 0.14 * v);
     } else {
-      this.tone(ctx, t, 'triangle', 480, 260, 0.07, 0.15);
+      this.toneOut(ctx, out, t, 'triangle', this.jit(480), 260, 0.07, 0.15 * v);
     }
   }
 
@@ -131,14 +277,13 @@ export class FpsAudio {
     if (!ctx) return;
     const t = ctx.currentTime;
     if (ok) {
-      // Crisp mechanical latch + bright cash chime
-      this.noise(ctx, t, 0.032, 2900, 0.14);
-      this.tone(ctx, t, 'triangle', 740, 990, 0.07, 0.17);
-      this.tone(ctx, t + 0.055, 'sine', 1175, 1568, 0.13, 0.18);
-      this.tone(ctx, t + 0.095, 'sine', 1568, 1760, 0.11, 0.1);
+      this.noiseOut(ctx, ctx.destination, t, 0.032, 2900, 1.4, 0.14);
+      this.toneOut(ctx, ctx.destination, t, 'triangle', 740, 990, 0.07, 0.17);
+      this.toneOut(ctx, ctx.destination, t + 0.055, 'sine', 1175, 1568, 0.13, 0.18);
+      this.toneOut(ctx, ctx.destination, t + 0.095, 'sine', 1568, 1760, 0.11, 0.1);
     } else {
-      this.tone(ctx, t, 'sawtooth', 190, 125, 0.1, 0.13);
-      this.tone(ctx, t + 0.07, 'sawtooth', 150, 95, 0.12, 0.11);
+      this.toneOut(ctx, ctx.destination, t, 'sawtooth', 190, 125, 0.1, 0.13);
+      this.toneOut(ctx, ctx.destination, t + 0.07, 'sawtooth', 150, 95, 0.12, 0.11);
     }
   }
 
@@ -146,8 +291,8 @@ export class FpsAudio {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.tone(ctx, t, 'triangle', 520, 740, 0.06, 0.08);
-    this.tone(ctx, t + 0.12, 'triangle', 680, 480, 0.06, 0.07);
+    this.toneOut(ctx, ctx.destination, t, 'triangle', 520, 740, 0.06, 0.08);
+    this.toneOut(ctx, ctx.destination, t + 0.12, 'triangle', 680, 480, 0.06, 0.07);
   }
 
   public playHitMarker(headshot: boolean, kill: boolean): void {
@@ -155,66 +300,79 @@ export class FpsAudio {
     if (!ctx) return;
     const t = ctx.currentTime;
     if (headshot) {
-      this.tone(ctx, t, 'triangle', 1240, 1680, 0.07, 0.22);
-      this.tone(ctx, t + 0.04, 'sine', 1960, 2240, 0.1, 0.18);
+      // Iconic crisp metallic headshot ding!
+      this.toneOut(ctx, ctx.destination, t, 'triangle', 1480, 1860, 0.09, 0.24);
+      this.toneOut(ctx, ctx.destination, t + 0.025, 'sine', 2480, 2320, 0.18, 0.22);
     } else {
-      this.tone(ctx, t, 'triangle', 680, 460, 0.045, 0.14);
+      this.toneOut(ctx, ctx.destination, t, 'triangle', 680, 460, 0.045, 0.14);
     }
     if (kill) {
-      this.tone(ctx, t + 0.06, 'sine', 880, 1320, 0.14, 0.16);
+      this.toneOut(ctx, ctx.destination, t + 0.055, 'sine', 880, 1320, 0.16, 0.18);
     }
   }
 
-  public playReloadStart(): void {
-    const ctx = this.ready();
-    if (!ctx) return;
-    this.tone(ctx, ctx.currentTime, 'triangle', 460, 290, 0.07, 0.11);
-  }
-
-  public playReloadFinish(): void {
+  public playStreak(streak: number): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.tone(ctx, t, 'triangle', 380, 620, 0.065, 0.12);
-    this.tone(ctx, t + 0.065, 'square', 720, 940, 0.065, 0.11);
+    const notes =
+      streak >= 4
+        ? [523, 659, 784, 1046, 1318]
+        : streak === 3
+          ? [523, 659, 784, 1046]
+          : [523, 659, 784];
+    notes.forEach((hz, i) => {
+      this.toneOut(ctx, ctx.destination, t + i * 0.065, 'triangle', hz, hz * 1.02, 0.22, 0.15);
+    });
+  }
+
+  public playReloadStart(): void {
+    this.playMagOut(0.1);
+  }
+
+  public playReloadFinish(): void {
+    this.playMagIn(0.1);
+    const ctx = this.ready();
+    if (!ctx) return;
+    window.setTimeout(() => this.playSlideRack(0.08), 110);
   }
 
   public playSwitch(): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.tone(ctx, ctx.currentTime, 'sine', 300, 520, 0.06, 0.09);
+    this.toneOut(ctx, ctx.destination, ctx.currentTime, 'sine', 300, 520, 0.06, 0.09);
   }
 
   public playScope(on: boolean): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.tone(ctx, ctx.currentTime, 'sine', on ? 420 : 620, on ? 720 : 380, 0.075, 0.1);
+    this.toneOut(ctx, ctx.destination, ctx.currentTime, 'sine', on ? 420 : 620, on ? 720 : 380, 0.075, 0.1);
   }
 
   public playJump(): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.tone(ctx, ctx.currentTime, 'sine', 190, 420, 0.1, 0.12);
+    this.toneOut(ctx, ctx.destination, ctx.currentTime, 'sine', 190, 420, 0.1, 0.12);
   }
 
   public playSlide(): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.noise(ctx, ctx.currentTime, 0.34, 680, 0.18);
+    this.noiseOut(ctx, ctx.destination, ctx.currentTime, 0.34, 680, 0.8, 0.18);
   }
 
   public playLand(hard: boolean): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.tone(ctx, ctx.currentTime, 'sine', hard ? 120 : 95, 38, hard ? 0.13 : 0.07, hard ? 0.18 : 0.09);
+    this.toneOut(ctx, ctx.destination, ctx.currentTime, 'sine', hard ? 120 : 95, 38, hard ? 0.13 : 0.07, hard ? 0.18 : 0.09);
   }
 
   public playHurt(): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.tone(ctx, t, 'sawtooth', 220, 72, 0.16, 0.22);
-    this.noise(ctx, t, 0.09, 650, 0.15);
+    this.toneOut(ctx, ctx.destination, t, 'sawtooth', 220, 72, 0.16, 0.22);
+    this.noiseOut(ctx, ctx.destination, t, 0.09, 650, 0.9, 0.15);
   }
 
   public playRoundEnd(won: boolean): void {
@@ -222,7 +380,7 @@ export class FpsAudio {
     if (!ctx) return;
     const t = ctx.currentTime;
     const seq = won ? [523, 659, 784] : [330, 294, 220];
-    seq.forEach((f, i) => this.tone(ctx, t + i * 0.11, 'triangle', f, f * 1.01, 0.24, 0.16));
+    seq.forEach((f, i) => this.toneOut(ctx, ctx.destination, t + i * 0.11, 'triangle', f, f * 1.01, 0.24, 0.16));
   }
 
   public playMatchEnd(won: boolean): void {
@@ -230,11 +388,12 @@ export class FpsAudio {
     if (!ctx) return;
     const t = ctx.currentTime;
     const seq = won ? [523, 659, 784, 1046] : [330, 294, 247, 196];
-    seq.forEach((f, i) => this.tone(ctx, t + i * 0.12, 'triangle', f, f * 1.01, 0.28, 0.18));
+    seq.forEach((f, i) => this.toneOut(ctx, ctx.destination, t + i * 0.12, 'triangle', f, f * 1.01, 0.28, 0.18));
   }
 
-  private tone(
+  private toneOut(
     ctx: AudioContext,
+    dest: AudioNode,
     startTime: number,
     type: OscillatorType,
     f0: number,
@@ -248,28 +407,37 @@ export class FpsAudio {
     osc.frequency.setValueAtTime(Math.max(20, f0), startTime);
     osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), startTime + dur);
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(vol, startTime + 0.008);
+    gain.gain.linearRampToValueAtTime(vol, startTime + 0.006);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(dest);
     osc.start(startTime);
     osc.stop(startTime + dur + 0.02);
   }
 
-  private noise(ctx: AudioContext, startTime: number, dur: number, filterHz: number, vol: number): void {
+  private noiseOut(
+    ctx: AudioContext,
+    dest: AudioNode,
+    startTime: number,
+    dur: number,
+    filterHz: number,
+    q: number,
+    vol: number,
+  ): void {
     if (!this.noiseBuffer) return;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(filterHz, startTime);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(150, filterHz * 0.22), startTime + dur);
+    filter.frequency.setValueAtTime(Math.max(120, filterHz), startTime);
+    filter.Q.value = q;
+    filter.frequency.exponentialRampToValueAtTime(Math.max(120, filterHz * 0.2), startTime + dur);
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(vol, startTime);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(dest);
     src.start(startTime);
     src.stop(startTime + dur + 0.02);
   }

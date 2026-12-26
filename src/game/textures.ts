@@ -11,8 +11,13 @@ export interface FpsTextures {
   bridgeTex: THREE.CanvasTexture;
   contactShadowTex: THREE.CanvasTexture;
   muzzleFlashTex: THREE.CanvasTexture;
+  cartoonBurstTex: THREE.CanvasTexture;
   gunMetalTex: THREE.CanvasTexture;
+  metalRoughTex: THREE.CanvasTexture;
+  polymerTex: THREE.CanvasTexture;
+  polymerBumpTex: THREE.CanvasTexture;
   woodGrainTex: THREE.CanvasTexture;
+  brassTex: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -34,6 +39,22 @@ function finalizeColor(canvas: HTMLCanvasElement, rx = 1, ry = 1, aniso = 4): TH
   return tex;
 }
 
+function finalizeLinear(canvas: HTMLCanvasElement, rx = 1, ry = 1, aniso = 4): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(rx, ry);
+  tex.anisotropy = aniso;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function pseudoNoise(i: number, j: number): number {
+  const n = Math.sin(i * 12.9898 + j * 78.233) * 43758.5453;
+  return n - Math.floor(n);
+}
+
 export function createFpsTextures(maxAniso: number): FpsTextures {
   // 3-step bright cel-shading ramp
   const grad = new Uint8Array([
@@ -47,7 +68,7 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   toonGradient.generateMipmaps = false;
   toonGradient.needsUpdate = true;
 
-  // Sunlit harbor concrete pavers (warm sandstone + subtle grid & cartoon wear marks)
+  // Sunlit harbor concrete pavers
   const [fC, fCtx] = makeCanvas(256, 256);
   fCtx.fillStyle = '#E8D5B0';
   fCtx.fillRect(0, 0, 256, 256);
@@ -65,7 +86,7 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   fCtx.fillRect(156, 148, 28, 10);
   const floorTex = finalizeColor(fC, 12, 12, maxAniso);
 
-  // Corrugated shipping container texture (multiplied by material.color)
+  // Corrugated shipping container texture
   const [coC, coCtx] = makeCanvas(256, 128);
   coCtx.fillStyle = '#FFFFFF';
   coCtx.fillRect(0, 0, 256, 128);
@@ -75,14 +96,12 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
     coCtx.fillStyle = '#B8B8B8';
     coCtx.fillRect(x + 7, 8, 2, 112);
   }
-  // Top & bottom frames
   coCtx.fillStyle = '#DCDCDC';
   coCtx.fillRect(0, 0, 256, 10);
   coCtx.fillRect(0, 118, 256, 10);
   coCtx.strokeStyle = '#1A1820';
   coCtx.lineWidth = 5;
   coCtx.strokeRect(2.5, 2.5, 251, 123);
-  // Subtle stencil badge
   coCtx.fillStyle = 'rgba(26,24,32,0.28)';
   coCtx.fillRect(20, 22, 42, 12);
   coCtx.fillRect(20, 38, 28, 6);
@@ -98,7 +117,6 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   crCtx.lineWidth = 6;
   crCtx.strokeRect(3, 3, 122, 122);
   crCtx.strokeRect(16, 16, 96, 96);
-  // Horizontal planks
   crCtx.strokeStyle = '#1A1820';
   crCtx.lineWidth = 3;
   [44, 64, 84].forEach((y) => {
@@ -107,7 +125,6 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
     crCtx.lineTo(112, y);
     crCtx.stroke();
   });
-  // Diagonal brace
   crCtx.strokeStyle = '#FAB95B';
   crCtx.lineWidth = 10;
   crCtx.beginPath();
@@ -124,7 +141,7 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   crCtx.stroke();
   const crateTex = finalizeColor(crC, 1, 1, maxAniso);
 
-  // Warm stucco concrete building facade
+  // Stucco concrete facade
   const [stC, stCtx] = makeCanvas(128, 128);
   stCtx.fillStyle = '#FFFFFF';
   stCtx.fillRect(0, 0, 128, 128);
@@ -136,15 +153,12 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   stCtx.beginPath();
   stCtx.moveTo(0, 92);
   stCtx.lineTo(128, 92);
-  stCtx.stroke();
-  // Rivets/panel lines
-  stCtx.beginPath();
   stCtx.moveTo(64, 0);
   stCtx.lineTo(64, 92);
   stCtx.stroke();
   const stuccoTex = finalizeColor(stC, 2, 1, maxAniso);
 
-  // Ramp hazard chevron surface (guides player eye upward!)
+  // Ramp hazard chevron surface
   const [rC, rCtx] = makeCanvas(128, 128);
   rCtx.fillStyle = '#3B4A59';
   rCtx.fillRect(0, 0, 128, 128);
@@ -166,7 +180,7 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   }
   const rampTex = finalizeColor(rC, 1, 2, maxAniso);
 
-  // Perimeter seawall concrete blocks with blue/yellow harbor stripe
+  // Seawall concrete blocks
   const [wC, wCtx] = makeCanvas(256, 128);
   wCtx.fillStyle = '#E6D5B8';
   wCtx.fillRect(0, 0, 256, 128);
@@ -208,52 +222,144 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   // Starburst cartoon muzzle flash
   const [mC, mCtx] = makeCanvas(128, 128);
   mCtx.translate(64, 64);
-  const star = (outer: number, inner: number, pts: number, fill: string, stroke?: string) => {
-    mCtx.beginPath();
+  const star = (ctx2: CanvasRenderingContext2D, outer: number, inner: number, pts: number, fill: string, stroke?: string, lineW = 4) => {
+    ctx2.beginPath();
     for (let i = 0; i < pts * 2; i++) {
       const r = i % 2 === 0 ? outer : inner;
       const a = (i * Math.PI) / pts;
       const px = Math.cos(a) * r;
       const py = Math.sin(a) * r;
-      if (i === 0) mCtx.moveTo(px, py);
-      else mCtx.lineTo(px, py);
+      if (i === 0) ctx2.moveTo(px, py);
+      else ctx2.lineTo(px, py);
     }
-    mCtx.closePath();
-    mCtx.fillStyle = fill;
-    mCtx.fill();
+    ctx2.closePath();
+    ctx2.fillStyle = fill;
+    ctx2.fill();
     if (stroke) {
-      mCtx.strokeStyle = stroke;
-      mCtx.lineWidth = 4;
-      mCtx.stroke();
+      ctx2.strokeStyle = stroke;
+      ctx2.lineWidth = lineW;
+      ctx2.stroke();
     }
   };
-  star(58, 22, 9, '#FF7043', '#1A1820');
-  star(42, 16, 9, '#FFD54F');
-  star(22, 9, 6, '#FFFFFF');
+  star(mCtx, 58, 22, 9, '#FF7043', '#1A1820');
+  star(mCtx, 42, 16, 9, '#FFD54F');
+  star(mCtx, 22, 9, 6, '#FFFFFF');
   const muzzleFlashTex = new THREE.CanvasTexture(mC);
   muzzleFlashTex.colorSpace = THREE.SRGBColorSpace;
 
-  // Brushed gunmetal steel micro-grain texture
-  const [gmC, gmCtx] = makeCanvas(128, 128);
-  gmCtx.fillStyle = '#D8DDE2';
-  gmCtx.fillRect(0, 0, 128, 128);
-  for (let y = 0; y < 128; y += 2) {
-    const shade = 200 + Math.floor(Math.random() * 40);
-    gmCtx.fillStyle = `rgb(${shade},${shade + 2},${shade + 5})`;
-    gmCtx.fillRect(0, y, 128, 1);
+  // Phase 5: Cartoon kill impact starburst ring
+  const [cbC, cbCtx] = makeCanvas(160, 160);
+  cbCtx.translate(80, 80);
+  star(cbCtx, 72, 34, 10, '#FFD54F', '#1A1820', 5);
+  star(cbCtx, 50, 22, 10, '#FF6B35');
+  cbCtx.beginPath();
+  cbCtx.arc(0, 0, 18, 0, Math.PI * 2);
+  cbCtx.fillStyle = '#FFFFFF';
+  cbCtx.fill();
+  cbCtx.lineWidth = 3;
+  cbCtx.strokeStyle = '#1A1820';
+  cbCtx.stroke();
+  const cartoonBurstTex = new THREE.CanvasTexture(cbC);
+  cartoonBurstTex.colorSpace = THREE.SRGBColorSpace;
+
+  // Phase 2 PBR: Brushed blued gunmetal steel with subtle edge wear & micro-scratches
+  const [gmC, gmCtx] = makeCanvas(256, 256);
+  gmCtx.fillStyle = '#D4DAE0';
+  gmCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 2) {
+    const shade = 198 + Math.floor(pseudoNoise(y, 3) * 38);
+    gmCtx.fillStyle = `rgb(${shade},${shade + 2},${shade + 6})`;
+    gmCtx.fillRect(0, y, 256, 1.5);
   }
+  // Fine edge wear streaks
+  for (let k = 0; k < 28; k++) {
+    const sx = pseudoNoise(k, 11) * 256;
+    const sy = pseudoNoise(k, 19) * 256;
+    const len = 14 + pseudoNoise(k, 23) * 36;
+    gmCtx.strokeStyle = `rgba(248, 252, 255, ${0.18 + pseudoNoise(k, 31) * 0.22})`;
+    gmCtx.lineWidth = 1;
+    gmCtx.beginPath();
+    gmCtx.moveTo(sx, sy);
+    gmCtx.lineTo(sx + len, sy + (pseudoNoise(k, 7) - 0.5) * 4);
+    gmCtx.stroke();
+  }
+  // Engraved panel seam lines
+  gmCtx.strokeStyle = 'rgba(20, 26, 34, 0.22)';
+  gmCtx.lineWidth = 2;
+  gmCtx.beginPath();
+  gmCtx.moveTo(0, 128);
+  gmCtx.lineTo(256, 128);
+  gmCtx.stroke();
   const gunMetalTex = finalizeColor(gmC, 2, 1, maxAniso);
 
-  // Warm oiled walnut wood grain texture for AK-47, Sawed-Off, R8, Berettas
-  const [wgC, wgCtx] = makeCanvas(128, 128);
-  wgCtx.fillStyle = '#A86234';
-  wgCtx.fillRect(0, 0, 128, 128);
-  for (let y = 0; y < 128; y += 3) {
-    const d = Math.sin(y * 0.22) * 18;
-    wgCtx.fillStyle = y % 6 === 0 ? 'rgba(65, 30, 12, 0.28)' : 'rgba(218, 152, 92, 0.22)';
-    wgCtx.fillRect(0, y + (d > 0 ? 1 : 0), 128, 2);
+  // Linear roughness variation map for metals (brighter = rougher worn pockets, darker = polished edges)
+  const [mrC, mrCtx] = makeCanvas(128, 128);
+  mrCtx.fillStyle = '#5C5C5C';
+  mrCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 2) {
+    const v = 64 + Math.floor(pseudoNoise(y, 41) * 90);
+    mrCtx.fillStyle = `rgb(${v},${v},${v})`;
+    mrCtx.fillRect(0, y, 128, 2);
   }
+  for (let k = 0; k < 18; k++) {
+    const x = pseudoNoise(k, 53) * 128;
+    const y = pseudoNoise(k, 59) * 128;
+    mrCtx.fillStyle = 'rgba(200,200,200,0.35)';
+    mrCtx.fillRect(x, y, 10 + pseudoNoise(k, 61) * 16, 4);
+  }
+  const metalRoughTex = finalizeLinear(mrC, 2, 1, maxAniso);
+
+  // Matte stippled polymer texture (tactile diamond checkering for grips & frames!)
+  const [pmC, pmCtx] = makeCanvas(128, 128);
+  pmCtx.fillStyle = '#C8CED4';
+  pmCtx.fillRect(0, 0, 128, 128);
+  const [pbC, pbCtx] = makeCanvas(128, 128);
+  pbCtx.fillStyle = '#606060';
+  pbCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 6) {
+    for (let x = 0; x < 128; x += 6) {
+      const off = (y / 6) % 2 === 0 ? 0 : 3;
+      const shade = 175 + Math.floor(pseudoNoise(x, y) * 35);
+      pmCtx.fillStyle = `rgb(${shade},${shade + 1},${shade + 3})`;
+      pmCtx.fillRect(x + off, y, 3, 3);
+      pbCtx.fillStyle = '#DCDCDC';
+      pbCtx.fillRect(x + off, y, 3, 3);
+    }
+  }
+  const polymerTex = finalizeColor(pmC, 3, 3, maxAniso);
+  const polymerBumpTex = finalizeLinear(pbC, 3, 3, maxAniso);
+
+  // Rich oiled walnut wood grain texture for AK-47, Sawed-Off, R8, Berettas
+  const [wgC, wgCtx] = makeCanvas(256, 256);
+  wgCtx.fillStyle = '#9C582B';
+  wgCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 2) {
+    const wave = Math.sin(y * 0.14) * 14 + Math.cos(y * 0.05) * 8;
+    const tone = pseudoNoise(y, 73);
+    wgCtx.fillStyle = tone > 0.55 ? 'rgba(62, 28, 10, 0.34)' : tone < 0.25 ? 'rgba(218, 146, 82, 0.28)' : 'rgba(130, 70, 32, 0.2)';
+    wgCtx.fillRect(0, (y + Math.round(wave * 0.2) + 256) % 256, 256, 2);
+  }
+  // Subtle wood knot ring
+  wgCtx.strokeStyle = 'rgba(54, 24, 8, 0.36)';
+  wgCtx.lineWidth = 2;
+  wgCtx.beginPath();
+  wgCtx.ellipse(160, 128, 28, 12, 0.15, 0, Math.PI * 2);
+  wgCtx.stroke();
+  wgCtx.beginPath();
+  wgCtx.ellipse(160, 128, 14, 6, 0.15, 0, Math.PI * 2);
+  wgCtx.stroke();
   const woodGrainTex = finalizeColor(wgC, 2, 1, maxAniso);
+
+  // Warm brushed brass texture for shells, M249/Negev belts, accents
+  const [brC, brCtx] = makeCanvas(128, 128);
+  brCtx.fillStyle = '#E0B954';
+  brCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 2) {
+    const v = Math.floor(pseudoNoise(y, 89) * 32);
+    brCtx.fillStyle = `rgb(${215 + v * 0.8}, ${172 + v * 0.7}, ${74 + v * 0.5})`;
+    brCtx.fillRect(0, y, 128, 1.5);
+  }
+  const brassTex = finalizeColor(brC, 2, 1, maxAniso);
 
   return {
     toonGradient,
@@ -266,8 +372,13 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
     bridgeTex,
     contactShadowTex,
     muzzleFlashTex,
+    cartoonBurstTex,
     gunMetalTex,
+    metalRoughTex,
+    polymerTex,
+    polymerBumpTex,
     woodGrainTex,
+    brassTex,
     dispose: () => {
       toonGradient.dispose();
       floorTex.dispose();
@@ -279,8 +390,13 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
       bridgeTex.dispose();
       contactShadowTex.dispose();
       muzzleFlashTex.dispose();
+      cartoonBurstTex.dispose();
       gunMetalTex.dispose();
+      metalRoughTex.dispose();
+      polymerTex.dispose();
+      polymerBumpTex.dispose();
       woodGrainTex.dispose();
+      brassTex.dispose();
     },
   };
 }

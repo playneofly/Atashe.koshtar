@@ -372,3 +372,28 @@ export function calculateGentleAimAssistYawPitch(
     assisted: true,
   };
 }
+
+export function computeStereoPan(
+  listenerX: number,
+  listenerZ: number,
+  listenerYaw: number,
+  sourceX: number,
+  sourceZ: number,
+): number {
+  const dx = sourceX - listenerX;
+  const dz = sourceZ - listenerZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.05) return 0;
+  const rightX = Math.cos(listenerYaw);
+  const rightZ = -Math.sin(listenerYaw);
+  const dot = (dx * rightX + dz * rightZ) / dist;
+  return Math.max(-1, Math.min(1, dot));
+}
+
+export function getStreakBannerText(streak: number): string | null {
+  if (streak < 2) return null;
+  if (streak === 2) return 'دابل کیل! (۲×)';
+  if (streak === 3) return 'تریپل کیل! (۳×)';
+  return `آس! (ACE - ${toFaDigits(streak)}×)`;
+}
+

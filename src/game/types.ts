@@ -1,4 +1,4 @@
-import { ArsenalItem, GrenadeKind, WeaponCategory } from './arsenal';
+import { ArsenalItem, GrenadeKind, WeaponCategory, WeaponSubType } from './arsenal';
 
 export type GameMode = 'title' | 'playing' | 'paused' | 'match_end';
 export type RoundPhase = 'buy' | 'live' | 'round_end';
@@ -117,10 +117,26 @@ export interface KillFeedEntry {
   killer: string;
   victim: string;
   weaponNameFa: string;
+  weaponSubType: WeaponSubType;
   headshot: boolean;
   isPlayerKiller: boolean;
   isPlayerVictim: boolean;
   timestamp: number;
+}
+
+export interface LastKillBanner {
+  victim: string;
+  weaponNameFa: string;
+  weaponSubType: WeaponSubType;
+  headshot: boolean;
+  streak: number;
+  seq: number;
+}
+
+export interface StreakBanner {
+  textFa: string;
+  count: number;
+  seq: number;
 }
 
 export interface ScoreboardEntry {
@@ -233,6 +249,8 @@ export interface HudSnapshot {
   damageNumberText: string | null;
   damageNumberHeadshot: boolean;
   damageNumberSeq: number;
+  lastKill: LastKillBanner | null;
+  streakBanner: StreakBanner | null;
   fpsModeQuality: QualityLevel;
 }
 

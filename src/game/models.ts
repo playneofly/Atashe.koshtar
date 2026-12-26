@@ -172,8 +172,16 @@ export class FpsModelFactory {
     bodyPivot.add(armR);
     const armMesh = this.addOutlined(armR, new THREE.BoxGeometry(0.18, 0.18, 0.44), suitMat, 0.024);
     armMesh.position.set(0, 0, -0.18);
-    const gun = this.addOutlined(armR, new THREE.BoxGeometry(0.14, 0.16, 0.72), bootMat, 0.024);
-    gun.position.set(-0.04, 0.02, -0.48);
+    const gunGroup = new THREE.Group();
+    gunGroup.position.set(-0.04, 0.02, -0.44);
+    this.addOutlined(gunGroup, new THREE.BoxGeometry(0.11, 0.14, 0.56), bootMat, 0.02);
+    const bBarrel = this.addOutlined(gunGroup, new THREE.CylinderGeometry(0.032, 0.036, 0.34, 6), bootMat, 0.016);
+    bBarrel.rotation.x = Math.PI / 2;
+    bBarrel.position.set(0, 0.03, -0.38);
+    const bMag = this.addOutlined(gunGroup, new THREE.BoxGeometry(0.06, 0.18, 0.09), trimMat, 0.014);
+    bMag.position.set(0, -0.11, -0.08);
+    bMag.rotation.x = 0.2;
+    armR.add(gunGroup);
 
     const flashMat = new THREE.SpriteMaterial({
       map: this.textures.muzzleFlashTex,
@@ -181,7 +189,7 @@ export class FpsModelFactory {
       depthWrite: false,
     });
     const gunFlash = new THREE.Sprite(flashMat);
-    gunFlash.position.set(-0.04, 0.02, -0.92);
+    gunFlash.position.set(-0.04, 0.04, -1.04);
     gunFlash.scale.set(0.7, 0.7, 1);
     gunFlash.visible = false;
     armR.add(gunFlash);

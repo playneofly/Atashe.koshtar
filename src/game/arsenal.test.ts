@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ARSENAL, CATEGORY_META, getByCategory, getItem } from './arsenal';
+import { WEAPON_SOUND_PROFILES } from './audio';
 
 test('arsenal contains exactly 44 requested weapons and equipment items with unique IDs', () => {
   assert.equal(ARSENAL.length, 44);
@@ -67,4 +68,19 @@ test('every requested iconic weapon exists with valid prices and realistic stats
   assert.ok(getItem('nova').pellets >= 6);
   assert.equal(getItem('dual_berettas').model.dualWield, true);
   assert.equal(getItem('r8_revolver').model.revolver, true);
+});
+
+test('all 34 firearms have dedicated sound profiles', () => {
+  const firearms = ARSENAL.filter(
+    (item) => item.subType !== 'gear' && item.subType !== 'grenade' && item.subType !== 'taser',
+  );
+  assert.equal(firearms.length, 34);
+  for (const w of firearms) {
+    assert.ok(WEAPON_SOUND_PROFILES[w.id], `Missing sound profile for ${w.id}`);
+  }
+  // Verify distinctness: silenced rifles/SMGs must be noticeably quieter than unsuppressed counterparts
+  assert.ok(WEAPON_SOUND_PROFILES.usps.noiseVol < WEAPON_SOUND_PROFILES.p2000.noiseVol);
+  assert.ok(WEAPON_SOUND_PROFILES.m4a1s.noiseVol < WEAPON_SOUND_PROFILES.m4a4.noiseVol);
+  assert.ok(WEAPON_SOUND_PROFILES.mp5sd.noiseVol < WEAPON_SOUND_PROFILES.mp7.noiseVol);
+  assert.ok(WEAPON_SOUND_PROFILES.awp.tailDur > WEAPON_SOUND_PROFILES.ak47.tailDur);
 });
