@@ -149,7 +149,7 @@ export function Hud({
       )}
 
       {/* Top perimeter */}
-      <div className="relative z-30 flex items-start justify-between p-2 sm:p-3 gap-2">
+      <div className="relative z-30 flex items-start justify-between safe-hud-pad sm:p-3 gap-2">
         {/* Top-right (RTL start): Minimap + HP/Armor/Cash */}
         <div className="flex items-start gap-2">
           <Minimap
@@ -415,7 +415,7 @@ export function Hud({
       )}
 
       {/* Bottom-center: Active weapon + owned slot strip */}
-      <div className="fixed bottom-2 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1 max-w-[calc(100vw-24px)]">
+      <div className="fixed safe-bottom-center left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1 max-w-[calc(100vw-24px)]">
         {hud.reloading && (
           <div className="w-36 comic-box bg-[#FFFDF2] rounded-lg px-2 py-0.5 text-center">
             <div className="h-1.5 rounded-full bg-[#2D3436] overflow-hidden">

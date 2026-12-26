@@ -12,7 +12,15 @@ import {
   ScoreboardTable,
   SettingsModal,
 } from './components/Modals';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { RotateOverlay } from './components/RotateOverlay';
 import { TouchControls } from './components/TouchControls';
+import {
+  enterFullscreenAndLandscape,
+  isFullscreenActive,
+  isPortraitViewport,
+  toggleFullscreenAndLandscape,
+} from './utils/fullscreen';
 import { FpsEngine } from './game/engine';
 import { MAP_LIST } from './game/map';
 import {
@@ -120,8 +128,42 @@ export default function App() {
   const [scoreboardOpen, setScoreboardOpen] = useState(false);
   const [tabHeld, setTabHeld] = useState(false);
   const [isTouchDevice] = useState(() => detectDefaultTouch());
+  const [isPortrait, setIsPortrait] = useState(() =>
+    typeof window !== 'undefined' ? isPortraitViewport(window.innerWidth, window.innerHeight) : false,
+  );
+  const [isFullscreen, setIsFullscreen] = useState(() => isFullscreenActive());
 
   const anyModalOpen = settingsOpen || mapModalOpen || loadoutOpen || profileOpen || buyMenuOpen;
+
+  // Global mobile hardening: block context menu + track portrait/fullscreen/resize
+  useEffect(() => {
+    const syncViewportState = () => {
+      setIsPortrait(isPortraitViewport(window.innerWidth, window.innerHeight));
+      setIsFullscreen(isFullscreenActive());
+      engineRef.current?.forceResize();
+    };
+    const onOrientationOrFs = () => {
+      syncViewportState();
+      window.setTimeout(syncViewportState, 140);
+    };
+    const blockContext = (e: MouseEvent) => e.preventDefault();
+
+    window.addEventListener('resize', syncViewportState);
+    window.addEventListener('orientationchange', onOrientationOrFs);
+    document.addEventListener('fullscreenchange', onOrientationOrFs);
+    document.addEventListener('webkitfullscreenchange', onOrientationOrFs);
+    window.visualViewport?.addEventListener('resize', syncViewportState);
+    window.addEventListener('contextmenu', blockContext);
+
+    return () => {
+      window.removeEventListener('resize', syncViewportState);
+      window.removeEventListener('orientationchange', onOrientationOrFs);
+      document.removeEventListener('fullscreenchange', onOrientationOrFs);
+      document.removeEventListener('webkitfullscreenchange', onOrientationOrFs);
+      window.visualViewport?.removeEventListener('resize', syncViewportState);
+      window.removeEventListener('contextmenu', blockContext);
+    };
+  }, []);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -204,16 +246,28 @@ export default function App() {
   const currentMapMeta = MAP_LIST.find((m) => m.id === settings.mapId) ?? MAP_LIST[0];
   const currentDiffMeta = DIFFICULTY_META.find((d) => d.id === settings.difficulty) ?? DIFFICULTY_META[1];
 
+  const handleTapToPlay = () => {
+    void enterFullscreenAndLandscape();
+    engineRef.current?.startMatch(settings.mapId);
+  };
+
   return (
-    <main className="relative w-full h-full overflow-hidden bg-[#4FC3F7]" dir="rtl">
+    <main
+      className="fixed inset-0 w-full h-[100dvh] overflow-hidden overscroll-none bg-[#4FC3F7]"
+      style={{ touchAction: 'none', userSelect: 'none' }}
+      dir="rtl"
+      onContextMenu={(e) => e.preventDefault()}
+    >
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Main Menu Overlay over live animated 3D background */}
       {hud.mode === 'title' && !anyModalOpen && (
-        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col items-center justify-between py-4 sm:py-8 px-4">
-          <div className="mt-0.5 sm:mt-2 flex flex-col items-center gap-1.5">
-            <ArenaTitleEmblem />
-            <div className="flex items-center gap-2 text-[11px] sm:text-xs font-black">
+        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col items-center justify-between safe-hud-pad py-4 sm:py-8 px-4">
+          <div className="mt-0.5 sm:mt-2 flex flex-col items-center gap-2 sm:gap-2.5">
+            <div className="scale-90 sm:scale-100 origin-top">
+              <ArenaTitleEmblem />
+            </div>
+            <div className="flex items-center gap-2 text-[11px] sm:text-xs font-black -mt-1 sm:mt-0">
               <span className="comic-box bg-[#FFFDF2]/92 text-[#1A1820] px-2.5 py-0.5 rounded-xl">
                 نقشه: {currentMapMeta.nameFa}
               </span>
@@ -228,10 +282,10 @@ export default function App() {
               <button
                 type="button"
                 data-start="true"
-                onClick={() => engineRef.current?.startMatch(settings.mapId)}
+                onClick={handleTapToPlay}
                 className="comic-btn px-9 sm:px-11 py-3 sm:py-3.5 rounded-2xl bg-[#2ED573] hover:bg-[#3BE682] text-white text-xl sm:text-2xl font-black comic-outline cursor-pointer"
               >
-                شروع بازی
+                بزن و بازی کن
               </button>
 
               <button
@@ -274,6 +328,8 @@ export default function App() {
                 <Settings className="w-4 h-4 sm:w-5 sm:h-5" />
                 <span>تنظیمات</span>
               </button>
+
+              <PWAInstallButton />
             </div>
 
             <p className="text-[11px] sm:text-xs font-black text-[#FFFDF2] bg-[#1A1820]/65 px-3 py-1 rounded-lg text-center">
@@ -346,6 +402,8 @@ export default function App() {
       {hud.mode === 'paused' && !settingsOpen && (
         <PauseModal
           hud={hud}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={() => void toggleFullscreenAndLandscape().then(setIsFullscreen)}
           onResume={() => engineRef.current?.resumeMatch()}
           onSettings={() => setSettingsOpen(true)}
           onRestart={() => engineRef.current?.restartMatch()}
@@ -403,6 +461,9 @@ export default function App() {
           onClose={() => setProfileOpen(false)}
         />
       )}
+
+      {/* Portrait Rotate-Your-Phone Overlay */}
+      <RotateOverlay visible={isPortrait} />
     </main>
   );
 }

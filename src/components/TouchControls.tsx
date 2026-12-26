@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowUp, Crosshair, Eye, RotateCw, ShieldAlert, ShoppingCart, Wind } from 'lucide-react';
 import { TouchLayoutSettings } from '../game/types';
 
@@ -57,14 +57,113 @@ export function TouchControls({
   const lookLast = useRef({ x: 0, y: 0 });
   const firePointerId = useRef<number | null>(null);
   const fireLast = useRef({ x: 0, y: 0 });
+  const crouchPointerId = useRef<number | null>(null);
+  const defusePointerId = useRef<number | null>(null);
 
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const [stickActive, setStickActive] = useState(false);
   const [fireActive, setFireActive] = useState(false);
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 844,
+    h: typeof window !== 'undefined' ? window.innerHeight : 390,
+  }));
+
+  const callbacksRef = useRef({ onMove, onFire, onCrouch, onDefuse });
+  callbacksRef.current = { onMove, onFire, onCrouch, onDefuse };
+
+  const resetAllTouches = useCallback(() => {
+    stickPointerId.current = null;
+    lookPointerId.current = null;
+    firePointerId.current = null;
+    crouchPointerId.current = null;
+    defusePointerId.current = null;
+    setStickActive(false);
+    setFireActive(false);
+    setKnob({ x: 0, y: 0 });
+    callbacksRef.current.onMove(0, 0);
+    callbacksRef.current.onFire(false);
+    callbacksRef.current.onCrouch(false);
+    callbacksRef.current.onDefuse(false);
+  }, []);
+
+  // Recompute clamped button offsets on resize / orientationchange / fullscreenchange
+  // and guarantee no touch stays stuck on blur, visibilitychange, pointercancel, or pointerup
+  useEffect(() => {
+    const syncViewport = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    };
+    const onOrientation = () => {
+      resetAllTouches();
+      syncViewport();
+      window.setTimeout(syncViewport, 140);
+    };
+    const onVisibility = () => {
+      if (document.hidden) resetAllTouches();
+    };
+    const onGlobalPointerEnd = (e: PointerEvent) => {
+      if (stickPointerId.current === e.pointerId) {
+        stickPointerId.current = null;
+        setStickActive(false);
+        setKnob({ x: 0, y: 0 });
+        callbacksRef.current.onMove(0, 0);
+      }
+      if (lookPointerId.current === e.pointerId) {
+        lookPointerId.current = null;
+      }
+      if (firePointerId.current === e.pointerId) {
+        firePointerId.current = null;
+        setFireActive(false);
+        callbacksRef.current.onFire(false);
+      }
+      if (crouchPointerId.current === e.pointerId) {
+        crouchPointerId.current = null;
+        callbacksRef.current.onCrouch(false);
+      }
+      if (defusePointerId.current === e.pointerId) {
+        defusePointerId.current = null;
+        callbacksRef.current.onDefuse(false);
+      }
+    };
+
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', onOrientation);
+    document.addEventListener('fullscreenchange', onOrientation);
+    document.addEventListener('webkitfullscreenchange', onOrientation);
+    window.visualViewport?.addEventListener('resize', syncViewport);
+    window.addEventListener('blur', resetAllTouches);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pointerup', onGlobalPointerEnd);
+    window.addEventListener('pointercancel', onGlobalPointerEnd);
+
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', onOrientation);
+      document.removeEventListener('fullscreenchange', onOrientation);
+      document.removeEventListener('webkitfullscreenchange', onOrientation);
+      window.visualViewport?.removeEventListener('resize', syncViewport);
+      window.removeEventListener('blur', resetAllTouches);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pointerup', onGlobalPointerEnd);
+      window.removeEventListener('pointercancel', onGlobalPointerEnd);
+    };
+  }, [resetAllTouches]);
+
+  useEffect(() => {
+    if (!visible) resetAllTouches();
+  }, [visible, resetAllTouches]);
 
   if (!visible) return null;
 
-  const scale = touchLayout.buttonScale;
+  // Clamp scale & offsets inside viewport so buttons are never pushed off-screen on compact phones
+  const safeScale = Math.min(touchLayout.buttonScale, Math.max(0.7, viewport.h / 365));
+  const stickSize = Math.round(98 * safeScale);
+  const knobSize = Math.round(42 * safeScale);
+  const maxOffsetX = Math.max(8, Math.round(viewport.w * 0.16));
+  const maxOffsetY = Math.max(8, Math.round(viewport.h * 0.22));
+  const clampedStickX = Math.min(touchLayout.stickOffsetX, maxOffsetX);
+  const clampedStickY = Math.min(touchLayout.stickOffsetY, maxOffsetY);
+  const clampedFireX = Math.min(touchLayout.fireOffsetX, maxOffsetX);
+  const clampedFireY = Math.min(touchLayout.fireOffsetY, maxOffsetY);
 
   const updateStick = (cx: number, cy: number) => {
     const el = stickRef.current;
@@ -96,7 +195,7 @@ export function TouchControls({
 
   return (
     <div dir="ltr" className="fixed inset-0 pointer-events-none z-20" style={{ touchAction: 'none' }}>
-      {/* Right-side swipe-to-look area (zero-lag raw pointer deltas, independent pointerId) */}
+      {/* Right-side swipe-to-look area */}
       <div
         aria-label="ناحیه چرخش دوربین"
         data-testid="touch-look-zone"
@@ -123,7 +222,7 @@ export function TouchControls({
         }}
       />
 
-      {/* Left Movement Joystick */}
+      {/* Left Movement Joystick with safe-area insets */}
       <div
         ref={stickRef}
         role="application"
@@ -132,10 +231,10 @@ export function TouchControls({
         className="pointer-events-auto fixed rounded-full border-[3px] border-[#1A1820] bg-[#FFFDF2]/40 shadow-[0_3px_0_rgba(26,24,32,0.7)] flex items-center justify-center"
         style={{
           touchAction: 'none',
-          left: `${touchLayout.stickOffsetX}px`,
-          bottom: `${touchLayout.stickOffsetY}px`,
-          width: `${Math.round(98 * scale)}px`,
-          height: `${Math.round(98 * scale)}px`,
+          left: `calc(max(6px, env(safe-area-inset-left)) + ${clampedStickX}px)`,
+          bottom: `calc(max(6px, env(safe-area-inset-bottom)) + ${clampedStickY}px)`,
+          width: `${stickSize}px`,
+          height: `${stickSize}px`,
         }}
         onPointerDown={(e) => {
           if (stickPointerId.current !== null) return;
@@ -161,24 +260,23 @@ export function TouchControls({
             stickActive ? 'bg-[#FFD54F]' : 'bg-[#FFFDF2]/90'
           }`}
           style={{
-            width: `${Math.round(42 * scale)}px`,
-            height: `${Math.round(42 * scale)}px`,
+            width: `${knobSize}px`,
+            height: `${knobSize}px`,
             transform: `translate(${knob.x}px, ${knob.y}px)`,
           }}
         />
       </div>
 
-      {/* Right Action Cluster — scaled & offset by touchLayout */}
+      {/* Right Action Cluster with safe-area insets & clamped scale */}
       <div
         className="pointer-events-auto fixed flex items-end gap-2 origin-bottom-right"
         style={{
           touchAction: 'none',
-          right: `${touchLayout.fireOffsetX}px`,
-          bottom: `${touchLayout.fireOffsetY}px`,
-          transform: `scale(${scale})`,
+          right: `calc(max(6px, env(safe-area-inset-right)) + ${clampedFireX}px)`,
+          bottom: `calc(max(6px, env(safe-area-inset-bottom)) + ${clampedFireY}px)`,
+          transform: `scale(${safeScale})`,
         }}
       >
-        {/* Contextual Buy / Defuse + Utility column */}
         <div className="flex flex-col gap-1.5">
           {canBuy && (
             <button
@@ -207,11 +305,23 @@ export function TouchControls({
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
+                if (defusePointerId.current !== null) return;
                 safeCapture(e.currentTarget, e.pointerId);
+                defusePointerId.current = e.pointerId;
                 onDefuse(true);
               }}
-              onPointerUp={() => onDefuse(false)}
-              onPointerCancel={() => onDefuse(false)}
+              onPointerUp={(e) => {
+                if (defusePointerId.current === e.pointerId) {
+                  defusePointerId.current = null;
+                  onDefuse(false);
+                }
+              }}
+              onPointerCancel={(e) => {
+                if (defusePointerId.current === e.pointerId) {
+                  defusePointerId.current = null;
+                  onDefuse(false);
+                }
+              }}
               className="comic-btn w-12 h-11 rounded-xl bg-[#FF9F43] flex flex-col items-center justify-center text-[#1A1820]"
             >
               <ShieldAlert className="w-4 h-4" />
@@ -270,7 +380,6 @@ export function TouchControls({
           </button>
         </div>
 
-        {/* Slide / Crouch / Jump column */}
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
@@ -296,11 +405,23 @@ export function TouchControls({
             onPointerDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
+              if (crouchPointerId.current !== null) return;
               safeCapture(e.currentTarget, e.pointerId);
+              crouchPointerId.current = e.pointerId;
               onCrouch(true);
             }}
-            onPointerUp={() => onCrouch(false)}
-            onPointerCancel={() => onCrouch(false)}
+            onPointerUp={(e) => {
+              if (crouchPointerId.current === e.pointerId) {
+                crouchPointerId.current = null;
+                onCrouch(false);
+              }
+            }}
+            onPointerCancel={(e) => {
+              if (crouchPointerId.current === e.pointerId) {
+                crouchPointerId.current = null;
+                onCrouch(false);
+              }
+            }}
             className={`comic-btn w-11 h-11 rounded-2xl flex flex-col items-center justify-center text-[#1A1820] ${
               crouching ? 'bg-[#FFD54F]' : 'bg-[#FFFDF2]/85'
             }`}
@@ -326,7 +447,7 @@ export function TouchControls({
           </button>
         </div>
 
-        {/* PRIMARY FIRE + DRAG-TO-LOOK BUTTON (same thumb aims while firing!) */}
+        {/* PRIMARY FIRE + DRAG-TO-LOOK BUTTON */}
         <button
           type="button"
           tabIndex={-1}

@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Play, ShoppingCart, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Check, Play, ShoppingCart, X } from 'lucide-react';
 import { ArsenalItem, CATEGORY_META, getByCategory, WeaponCategory } from '../game/arsenal';
 import { formatMoneyFa, toFaDigits } from '../game/rules';
-import { BuyFeedback, HudSnapshot } from '../game/types';
+import { BuyFeedback, FPS_CONSTANTS, HudSnapshot } from '../game/types';
 import { WeaponSilhouette } from './Icons';
 import { WeaponPreview3D } from './WeaponPreview3D';
 
@@ -13,10 +13,41 @@ interface BuyMenuProps {
   onClose: () => void;
 }
 
+type CardState = 'affordable' | 'unaffordable' | 'owned';
+
+interface TapGesture {
+  id: number;
+  itemId: string;
+  x: number;
+  y: number;
+  moved: boolean;
+  scrolled: boolean;
+}
+
+const SCROLL_DRAG_THRESHOLD_PX = 10;
+const SCROLL_COOLDOWN_MS = 180;
+
 export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
   const [category, setCategory] = useState<WeaponCategory>('rifle');
   const [selectedId, setSelectedId] = useState<string>('ak47');
-  const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ ok: boolean; msg: React.ReactNode } | null>(null);
+  const [shakingCard, setShakingCard] = useState<{ id: string; seq: number } | null>(null);
+  const [missingNotice, setMissingNotice] = useState<{ id: string; amount: number } | null>(null);
+
+  const gestureRef = useRef<TapGesture | null>(null);
+  const lastScrollAtRef = useRef<number>(0);
+  const shakeTimerRef = useRef<number | null>(null);
+  const missingTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+  const shakeSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+      if (missingTimerRef.current !== null) window.clearTimeout(missingTimerRef.current);
+      if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
 
   const items = useMemo(() => getByCategory(category), [category]);
   const selected: ArsenalItem = useMemo(
@@ -26,6 +57,9 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
 
   const canBuyNow = hud.roundPhase === 'buy' && hud.alive;
 
+  const getGrenadeCount = (itemId: string): number =>
+    hud.grenades.reduce((acc, g) => (g.id === itemId ? acc + 1 : acc), 0);
+
   const isOwned = (item: ArsenalItem): boolean => {
     if (item.id === hud.primaryId) return true;
     if (item.id === hud.pistolId) return true;
@@ -33,21 +67,158 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
     if (item.id === 'kevlar' && hud.armor >= 100) return true;
     if (item.id === 'helmet' && hud.hasHelmet && hud.armor >= 100) return true;
     if (item.id === 'defuse_kit' && hud.hasDefuseKit) return true;
+    if (item.subType === 'grenade' && hud.grenades.length >= FPS_CONSTANTS.MAX_GRENADES) return true;
     return false;
   };
 
-  const handleBuy = (item: ArsenalItem) => {
+  const getCardState = (item: ArsenalItem): CardState => {
+    if (isOwned(item)) return 'owned';
+    if (hud.money < item.price) return 'unaffordable';
+    return 'affordable';
+  };
+
+  // Clear missing-money hint immediately if the player becomes able to afford it
+  useEffect(() => {
+    if (missingNotice) {
+      const target = items.find((i) => i.id === missingNotice.id);
+      if (!target || hud.money >= target.price || isOwned(target)) {
+        setMissingNotice(null);
+      }
+    }
+  });
+
+  const showFeedback = (ok: boolean, msg: React.ReactNode, ms = 1900) => {
+    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+    setFeedback({ ok, msg });
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setFeedback(null);
+      feedbackTimerRef.current = null;
+    }, ms);
+  };
+
+  const triggerShake = (item: ArsenalItem) => {
+    const missing = Math.max(0, item.price - hud.money);
+    shakeSeqRef.current += 1;
+    const seq = shakeSeqRef.current;
+
+    setShakingCard({ id: item.id, seq });
+    setMissingNotice({ id: item.id, amount: missing });
+    showFeedback(
+      false,
+      <>
+        پول کافی نداری!{' '}
+        <span dir="ltr" className="inline-block tabular-nums">
+          {formatMoneyFa(missing)}
+        </span>{' '}
+        کم داری
+      </>,
+      2200,
+    );
+
+    if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+    shakeTimerRef.current = window.setTimeout(() => {
+      setShakingCard((prev) => (prev && prev.seq === seq ? null : prev));
+      shakeTimerRef.current = null;
+    }, 440);
+
+    if (missingTimerRef.current !== null) window.clearTimeout(missingTimerRef.current);
+    missingTimerRef.current = window.setTimeout(() => {
+      setMissingNotice((prev) => (prev && prev.id === item.id ? null : prev));
+      missingTimerRef.current = null;
+    }, 2200);
+  };
+
+  const handlePurchaseAttempt = (item: ArsenalItem) => {
+    setSelectedId(item.id);
+    const state = getCardState(item);
+
+    if (state === 'owned') {
+      const msg =
+        item.subType === 'grenade'
+          ? 'ظرفیت نارنجک‌ها پر است (حداکثر ۴ عدد)'
+          : `«${item.shortFa}» قبلاً خریداری شده`;
+      showFeedback(true, msg, 1500);
+      return;
+    }
+
+    if (state === 'unaffordable') {
+      onBuy(item.id); // Plays the muted error buzz sound without purchasing
+      triggerShake(item);
+      return;
+    }
+
+    if (!canBuyNow) {
+      showFeedback(false, 'فقط در زمان خرید می‌توانید خرید کنید', 1800);
+      return;
+    }
+
     const res = onBuy(item.id);
     if (res.ok) {
-      setFeedback({ ok: true, msg: `«${item.shortFa}» خریداری شد!` });
+      showFeedback(true, `«${item.shortFa}» خریداری شد!`, 1700);
+    } else if (hud.money < item.price) {
+      triggerShake(item);
     } else {
-      setFeedback({ ok: false, msg: res.reasonFa ?? 'امکان خرید نیست' });
+      showFeedback(false, res.reasonFa ?? 'امکان خرید نیست', 1800);
     }
-    window.setTimeout(() => setFeedback(null), 1900);
+  };
+
+  const handleCardPointerDown = (e: React.PointerEvent<HTMLButtonElement>, itemId: string) => {
+    // Ignore non-primary mouse buttons
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    gestureRef.current = {
+      id: e.pointerId,
+      itemId,
+      x: e.clientX,
+      y: e.clientY,
+      moved: false,
+      scrolled: false,
+    };
+  };
+
+  const handleCardPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const g = gestureRef.current;
+    if (!g || g.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > SCROLL_DRAG_THRESHOLD_PX) {
+      g.moved = true;
+    }
+  };
+
+  const handleCardPointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const g = gestureRef.current;
+    if (g && g.id === e.pointerId) {
+      gestureRef.current = null;
+    }
+  };
+
+  const handleListScroll = () => {
+    lastScrollAtRef.current = Date.now();
+    if (gestureRef.current) {
+      gestureRef.current.scrolled = true;
+    }
+  };
+
+  const handleCardClick = (e: React.MouseEvent<HTMLButtonElement>, item: ArsenalItem) => {
+    // Keyboard activation (detail === 0) should always work cleanly
+    if (e.detail !== 0) {
+      const g = gestureRef.current;
+      const recentlyScrolled = Date.now() - lastScrollAtRef.current < SCROLL_COOLDOWN_MS;
+      const wasDragOrScroll = Boolean(g && g.itemId === item.id && (g.moved || g.scrolled));
+      gestureRef.current = null;
+      if (wasDragOrScroll || recentlyScrolled) {
+        return;
+      }
+    }
+    handlePurchaseAttempt(item);
   };
 
   const handleCategoryChange = (cat: WeaponCategory) => {
     setCategory(cat);
+    setFeedback(null);
+    setMissingNotice(null);
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
     const list = getByCategory(cat);
     if (list.length > 0) setSelectedId(list[0].id);
   };
@@ -64,19 +235,22 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
     ];
   }, [selected]);
 
+  const selectedState = getCardState(selected);
+  const selectedMissing = Math.max(0, selected.price - hud.money);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1820]/72 p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1820]/72 p-1.5 lg:p-4"
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="منوی خرید تجهیزات"
-        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-5xl max-h-[96vh] flex flex-col overflow-hidden"
+        className="comic-box-lg bg-[#FFFDF2] rounded-2xl lg:rounded-3xl w-full max-w-5xl max-h-[96dvh] flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-3 sm:px-5 py-2 sm:py-2.5 bg-[#2D3436] text-[#FFFDF2] border-b-[3px] border-[#1A1820]">
+        <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 py-1.5 lg:py-2.5 bg-[#2D3436] text-[#FFFDF2] border-b-[3px] border-[#1A1820]">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <ShoppingCart className="w-5 h-5 text-[#FFD54F] shrink-0" />
             <h2 className="text-base sm:text-xl font-black whitespace-nowrap">منوی خرید</h2>
@@ -87,6 +261,7 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
 
           <div className="flex items-center gap-2 shrink-0">
             <div
+              dir="ltr"
               className="comic-box bg-[#2ED573] text-[#1A1820] rounded-xl px-2.5 sm:px-3 py-0.5 text-sm sm:text-base font-black tabular-nums"
               data-testid="buy-money"
             >
@@ -117,7 +292,7 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
         </div>
 
         {/* Category Tabs */}
-        <div className="flex items-center gap-1.5 px-2.5 sm:px-4 py-2 bg-[#EFE9D8] border-b-2 border-[#1A1820]/25 overflow-x-auto">
+        <div className="shrink-0 flex items-center gap-1.5 px-2.5 sm:px-4 py-1.5 lg:py-2 bg-[#EFE9D8] border-b-2 border-[#1A1820]/25 overflow-x-auto">
           {CATEGORY_META.map((c) => {
             const active = category === c.id;
             return (
@@ -126,7 +301,7 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
                 type="button"
                 data-buy-cat={c.id}
                 onClick={() => handleCategoryChange(c.id)}
-                className={`comic-btn px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-xl text-[11px] sm:text-xs font-black whitespace-nowrap cursor-pointer ${
+                className={`comic-btn px-2.5 sm:px-3.5 py-1 lg:py-1.5 rounded-xl text-[11px] sm:text-xs font-black whitespace-nowrap cursor-pointer ${
                   active ? 'bg-[#4FC3F7] text-[#1A1820]' : 'bg-[#FFFDF2] text-[#2D3436]'
                 }`}
               >
@@ -138,49 +313,131 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
         </div>
 
         {/* Main Body: Item List + 3D Preview & Stats */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-[1.25fr_1fr] gap-2.5 sm:gap-3 p-2.5 sm:p-3.5 overflow-hidden">
+        <div className="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-[1.32fr_1fr] gap-2 lg:gap-3 p-2 lg:p-3.5 overflow-hidden">
           {/* Items Grid */}
-          <div className="modal-scroll overflow-y-auto pl-1 grid grid-cols-2 lg:grid-cols-3 gap-1.5 sm:gap-2 content-start">
+          <div
+            onScroll={handleListScroll}
+            data-testid="buy-items-grid"
+            className="modal-scroll min-h-0 overflow-y-auto pl-1 pb-1 grid grid-cols-2 lg:grid-cols-3 auto-rows-max gap-1.5 lg:gap-2 content-start"
+          >
             {items.map((item) => {
               const active = selected.id === item.id;
-              const owned = isOwned(item);
-              const affordable = hud.money >= item.price;
+              const state = getCardState(item);
+              const grenadeCount = item.subType === 'grenade' ? getGrenadeCount(item.id) : 0;
+              const isShaking = shakingCard?.id === item.id;
+              const missingHere = missingNotice?.id === item.id ? missingNotice.amount : null;
+
+              const borderClass =
+                state === 'owned'
+                  ? 'border-[#0984E3]'
+                  : state === 'unaffordable'
+                    ? 'border-[#C0392B]'
+                    : 'border-[#1E8449]';
+
+              const overlayVeilClass =
+                state === 'owned'
+                  ? 'bg-[#2196F3]/24'
+                  : state === 'unaffordable'
+                    ? 'bg-[#FF5252]/22'
+                    : 'bg-[#2ED573]/22 group-hover:bg-[#2ED573]/30';
+
+              const priceBadgeClass =
+                state === 'owned'
+                  ? 'bg-white/95 text-[#0652A3] border-[#0984E3]/60'
+                  : state === 'unaffordable'
+                    ? 'bg-white/95 text-[#921B1B] border-[#C0392B]/60'
+                    : 'bg-white/95 text-[#0E5A31] border-[#1E8449]/60';
+
+              const cardShadowClass = active
+                ? 'ring-2 ring-[#FFD54F] shadow-[3px_3px_0_#1A1820]'
+                : 'shadow-[2px_2px_0_#1A1820]/70';
+
               return (
                 <button
-                  key={item.id}
+                  key={`${item.id}-${isShaking ? shakingCard.seq : 'still'}`}
                   type="button"
                   data-buy-item={item.id}
-                  onClick={() => setSelectedId(item.id)}
-                  className={`text-right rounded-2xl border-[2.5px] p-2 transition-colors flex flex-col gap-1 cursor-pointer ${
-                    active
-                      ? 'bg-[#FFD54F] border-[#1A1820] shadow-[2px_2px_0_#1A1820]'
-                      : owned
-                        ? 'bg-[#E8F5E9] border-[#1A1820]'
-                        : 'bg-white border-[#1A1820]/60 hover:border-[#1A1820]'
+                  data-buy-state={state}
+                  aria-disabled={state !== 'affordable' || !canBuyNow}
+                  onPointerDown={(e) => handleCardPointerDown(e, item.id)}
+                  onPointerMove={handleCardPointerMove}
+                  onPointerCancel={handleCardPointerCancel}
+                  onClick={(e) => handleCardClick(e, item)}
+                  className={`group relative overflow-hidden shrink-0 min-h-[84px] text-right rounded-2xl border-[2.5px] bg-white p-0 transition-transform flex flex-col cursor-pointer select-none ${borderClass} ${cardShadowClass} ${
+                    isShaking ? 'animate-card-shake' : 'active:scale-[0.98]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <WeaponSilhouette subType={item.subType} className="w-8 h-4 shrink-0" />
-                    {owned ? (
-                      <span className="inline-flex items-center gap-0.5 text-[9px] font-black bg-[#2ED573] text-white px-1.5 py-0.5 rounded-md border border-[#1A1820]">
-                        <Check className="w-2.5 h-2.5" /> داری
-                      </span>
-                    ) : (
+                  {/* Soft semi-transparent state overlay tint (keeps card content readable underneath) */}
+                  <div
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-0 z-[1] transition-colors ${overlayVeilClass}`}
+                  />
+
+                  {/* Top readable card content: Weapon image, name, price */}
+                  <div className="relative z-[2] shrink-0 flex flex-col gap-1 p-2 pb-1.5 w-full">
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="bg-white/92 rounded-lg px-1.5 py-0.5 border border-[#1A1820]/15 flex items-center gap-1 shrink-0">
+                        <WeaponSilhouette subType={item.subType} className="w-8 h-4 shrink-0" />
+                        {grenadeCount > 0 && (
+                          <span className="text-[9px] font-black text-[#0652A3] tabular-nums">
+                            ×{toFaDigits(grenadeCount)}
+                          </span>
+                        )}
+                      </div>
                       <span
-                        className={`text-[10px] font-black tabular-nums ${
-                          affordable ? 'text-[#1E8449]' : 'text-[#D63031]'
-                        }`}
+                        dir="ltr"
+                        className={`text-[10px] font-black tabular-nums rounded-lg px-1.5 py-0.5 border ${priceBadgeClass}`}
                       >
                         {formatMoneyFa(item.price)}
                       </span>
-                    )}
+                    </div>
+
+                    <div className="text-[11px] sm:text-xs font-black text-[#1A1820] leading-tight truncate drop-shadow-[0_1px_0_rgba(255,255,255,0.9)]">
+                      {item.shortFa}
+                    </div>
+                    <div
+                      className="text-[9px] font-extrabold text-[#2D3436] leading-none truncate drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]"
+                      dir="ltr"
+                    >
+                      {item.codeName}
+                    </div>
                   </div>
-                  <div className="text-[11px] sm:text-xs font-black text-[#1A1820] leading-tight truncate">
-                    {item.shortFa}
-                  </div>
-                  <div className="text-[9px] font-bold text-[#57606F] leading-none truncate" dir="ltr">
-                    {item.codeName}
-                  </div>
+
+                  {/* State status label band */}
+                  {state === 'affordable' && (
+                    <div className="relative z-[2] mt-auto shrink-0 w-full px-1.5 py-1 bg-[#1E8449]/92 text-white text-[9.5px] sm:text-[10px] font-black text-center leading-tight border-t border-[#145A32]/50">
+                      برای خرید کلیک کنید
+                    </div>
+                  )}
+
+                  {state === 'unaffordable' && (
+                    <div
+                      className={`relative z-[2] mt-auto shrink-0 w-full px-1.5 py-1 text-white text-[9.5px] sm:text-[10px] font-black text-center leading-tight border-t border-[#7B241C]/50 flex items-center justify-center gap-1 ${
+                        missingHere !== null ? 'bg-[#D63031]' : 'bg-[#C0392B]/92'
+                      }`}
+                    >
+                      <AlertCircle className="w-2.5 h-2.5 shrink-0" />
+                      <span className="truncate">
+                        {missingHere !== null ? (
+                          <>
+                            <span dir="ltr" className="inline-block tabular-nums">
+                              {formatMoneyFa(missingHere)}
+                            </span>{' '}
+                            کم داری!
+                          </>
+                        ) : (
+                          'پول کافی نداری!'
+                        )}
+                      </span>
+                    </div>
+                  )}
+
+                  {state === 'owned' && (
+                    <div className="relative z-[2] mt-auto shrink-0 w-full px-1.5 py-1 bg-[#0984E3]/92 text-white text-[9.5px] sm:text-[10px] font-black text-center leading-tight border-t border-[#0652A3]/50 flex items-center justify-center gap-1">
+                      <Check className="w-2.5 h-2.5 shrink-0" />
+                      <span>خریداری شده</span>
+                    </div>
+                  )}
                 </button>
               );
             })}
@@ -198,12 +455,21 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
                   {selected.auto ? ' · Auto' : ''}
                 </div>
               </div>
-              <div className="text-sm sm:text-base font-black text-[#1E8449] tabular-nums shrink-0">
+              <div
+                dir="ltr"
+                className={`text-sm sm:text-base font-black tabular-nums shrink-0 ${
+                  selectedState === 'owned'
+                    ? 'text-[#0984E3]'
+                    : selectedState === 'unaffordable'
+                      ? 'text-[#C0392B]'
+                      : 'text-[#1E8449]'
+                }`}
+              >
                 {formatMoneyFa(selected.price)}
               </div>
             </div>
 
-            <WeaponPreview3D item={selected} className="w-full h-28 sm:h-36 shrink-0" />
+            <WeaponPreview3D item={selected} className="w-full h-20 sm:h-24 lg:h-36 shrink-0" />
 
             {statRows.length > 0 ? (
               <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[10px] font-black text-[#1A1820]">
@@ -235,6 +501,7 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
 
             {feedback && (
               <div
+                data-testid="buy-feedback"
                 className={`rounded-xl px-3 py-1 text-center text-xs font-black border-2 border-[#1A1820] ${
                   feedback.ok ? 'bg-[#2ED573] text-white' : 'bg-[#FF5252] text-white'
                 }`}
@@ -246,22 +513,50 @@ export function BuyMenu({ hud, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
             <button
               type="button"
               data-testid="buy-confirm-btn"
-              disabled={!canBuyNow || hud.money < selected.price}
-              onClick={() => handleBuy(selected)}
-              className={`comic-btn mt-auto w-full py-2 sm:py-2.5 rounded-2xl text-sm sm:text-base font-black flex items-center justify-center gap-2 ${
-                canBuyNow && hud.money >= selected.price
-                  ? 'bg-[#2ED573] hover:bg-[#3BE682] text-white comic-outline-sm cursor-pointer'
-                  : 'bg-[#CFD8DC] text-[#57606F] cursor-not-allowed'
+              onClick={() => handlePurchaseAttempt(selected)}
+              className={`comic-btn mt-auto w-full py-2 sm:py-2.5 rounded-2xl text-sm sm:text-base font-black flex items-center justify-center gap-2 cursor-pointer ${
+                selectedState === 'owned'
+                  ? 'bg-[#0984E3] text-white comic-outline-sm'
+                  : selectedState === 'unaffordable'
+                    ? 'bg-[#FF5252] text-white comic-outline-sm'
+                    : canBuyNow
+                      ? 'bg-[#2ED573] hover:bg-[#3BE682] text-white comic-outline-sm'
+                      : 'bg-[#CFD8DC] text-[#57606F]'
               }`}
             >
-              <ShoppingCart className="w-4 h-4" />
-              <span>
-                {!canBuyNow
-                  ? 'فقط در فاز خرید'
-                  : hud.money < selected.price
-                    ? 'پول کافی نیست'
-                    : `خرید (${formatMoneyFa(selected.price)})`}
-              </span>
+              {selectedState === 'owned' ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>خریداری شده</span>
+                </>
+              ) : selectedState === 'unaffordable' ? (
+                <>
+                  <AlertCircle className="w-4 h-4" />
+                  <span>
+                    پول کافی نداری! (
+                    <span dir="ltr" className="inline-block tabular-nums">
+                      {formatMoneyFa(selectedMissing)}
+                    </span>{' '}
+                    کم داری)
+                  </span>
+                </>
+              ) : !canBuyNow ? (
+                <>
+                  <ShoppingCart className="w-4 h-4" />
+                  <span>فقط در فاز خرید</span>
+                </>
+              ) : (
+                <>
+                  <ShoppingCart className="w-4 h-4" />
+                  <span>
+                    برای خرید کلیک کنید (
+                    <span dir="ltr" className="inline-block tabular-nums">
+                      {formatMoneyFa(selected.price)}
+                    </span>
+                    )
+                  </span>
+                </>
+              )}
             </button>
           </div>
         </div>

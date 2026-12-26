@@ -870,6 +870,7 @@ export class FpsEngine {
   }
 
   public buyItem(itemId: string): BuyFeedback {
+    this.audio.unlock();
     const item = ARSENAL_MAP[itemId];
     if (!item) return { ok: false, reasonFa: 'آیتم نامعتبر' };
     if (this.mode !== 'playing' || this.roundPhase !== 'buy') {
@@ -974,12 +975,28 @@ export class FpsEngine {
 
   // ==================== INPUT & CONTROLS ====================
 
+  private resizeSettleTimer: number | null = null;
+
+  private handleViewportChange = (): void => {
+    this.handleResize();
+    if (this.resizeSettleTimer !== null) window.clearTimeout(this.resizeSettleTimer);
+    this.resizeSettleTimer = window.setTimeout(() => {
+      this.resizeSettleTimer = null;
+      if (!this.disposed) this.handleResize();
+    }, 140);
+  };
+
   private bindEvents(): void {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('visibilitychange', this.handleBlur);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+    document.addEventListener('fullscreenchange', this.handleViewportChange);
+    document.addEventListener('webkitfullscreenchange', this.handleViewportChange);
+    window.addEventListener('resize', this.handleViewportChange);
+    window.addEventListener('orientationchange', this.handleViewportChange);
+    window.visualViewport?.addEventListener('resize', this.handleViewportChange);
     window.addEventListener('mousemove', this.handleMouseMove);
     this.renderer.domElement.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('mouseup', this.handleMouseUp);
@@ -991,6 +1008,7 @@ export class FpsEngine {
 
   public dispose(): void {
     this.disposed = true;
+    if (this.resizeSettleTimer !== null) window.clearTimeout(this.resizeSettleTimer);
     if (this.isTimerFrame) window.clearTimeout(this.frameId);
     else cancelAnimationFrame(this.frameId);
     document.exitPointerLock?.();
@@ -999,6 +1017,11 @@ export class FpsEngine {
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleBlur);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    document.removeEventListener('fullscreenchange', this.handleViewportChange);
+    document.removeEventListener('webkitfullscreenchange', this.handleViewportChange);
+    window.removeEventListener('resize', this.handleViewportChange);
+    window.removeEventListener('orientationchange', this.handleViewportChange);
+    window.visualViewport?.removeEventListener('resize', this.handleViewportChange);
     window.removeEventListener('mousemove', this.handleMouseMove);
     this.renderer.domElement.removeEventListener('mousedown', this.handleMouseDown);
     window.removeEventListener('mouseup', this.handleMouseUp);
@@ -1012,9 +1035,13 @@ export class FpsEngine {
     }
   }
 
+  public forceResize(): void {
+    this.handleResize();
+  }
+
   private handleResize(): void {
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
@@ -1024,7 +1051,10 @@ export class FpsEngine {
     this.keys.clear();
     this.fireHeldMouse = false;
     this.fireHeldTouch = false;
+    this.fireJustPressed = false;
     this.defuseHeld = false;
+    this.crouching = false;
+    this.jumpBufferTimer = 0;
     this.touchMoveX = 0;
     this.touchMoveY = 0;
   };

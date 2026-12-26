@@ -131,10 +131,14 @@ export class FpsAudio {
     if (!ctx) return;
     const t = ctx.currentTime;
     if (ok) {
-      this.tone(ctx, t, 'triangle', 660, 880, 0.07, 0.15);
-      this.tone(ctx, t + 0.06, 'sine', 990, 1320, 0.11, 0.15);
+      // Crisp mechanical latch + bright cash chime
+      this.noise(ctx, t, 0.032, 2900, 0.14);
+      this.tone(ctx, t, 'triangle', 740, 990, 0.07, 0.17);
+      this.tone(ctx, t + 0.055, 'sine', 1175, 1568, 0.13, 0.18);
+      this.tone(ctx, t + 0.095, 'sine', 1568, 1760, 0.11, 0.1);
     } else {
-      this.tone(ctx, t, 'sawtooth', 190, 120, 0.11, 0.12);
+      this.tone(ctx, t, 'sawtooth', 190, 125, 0.1, 0.13);
+      this.tone(ctx, t + 0.07, 'sawtooth', 150, 95, 0.12, 0.11);
     }
   }
 

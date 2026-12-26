@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Check, Map, RotateCcw, Star, X } from 'lucide-react';
+import { Award, Check, Map, Maximize2, Minimize2, RotateCcw, Star, X } from 'lucide-react';
 import { ArsenalItem, CATEGORY_META, getByCategory, getItem, WeaponCategory } from '../game/arsenal';
 import { MAP_LIST } from '../game/map';
 import { formatMoneyFa, toFaDigits } from '../game/rules';
@@ -684,64 +684,83 @@ export function ScoreboardTable({ hud, onClose, title = 'جدول امتیازا
 
 interface PauseModalProps {
   hud: HudSnapshot;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
   onResume: () => void;
   onSettings: () => void;
   onRestart: () => void;
   onTitle: () => void;
 }
 
-export function PauseModal({ hud, onResume, onSettings, onRestart, onTitle }: PauseModalProps) {
+export function PauseModal({
+  hud,
+  isFullscreen,
+  onToggleFullscreen,
+  onResume,
+  onSettings,
+  onRestart,
+  onTitle,
+}: PauseModalProps) {
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A1820]/60 p-4">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A1820]/60 p-2 sm:p-4 safe-hud-pad">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="توقف بازی"
-        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-sm p-5 text-center"
+        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-sm max-h-[92dvh] overflow-y-auto modal-scroll p-3.5 sm:p-5 text-center"
       >
-        <h2 className="text-3xl font-black text-[#FFD54F] comic-outline mb-3">توقف بازی</h2>
-        <div className="grid grid-cols-3 gap-2 mb-4">
-          <div className="comic-box bg-[#E3F2FD] rounded-xl p-2">
+        <h2 className="text-2xl sm:text-3xl font-black text-[#FFD54F] comic-outline mb-2 sm:mb-3">توقف بازی</h2>
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2 mb-2.5 sm:mb-4">
+          <div className="comic-box bg-[#E3F2FD] rounded-xl p-1.5 sm:p-2">
             <div className="text-[10px] font-black">نتیجه</div>
-            <div className="text-base font-black tabular-nums">
+            <div className="text-sm sm:text-base font-black tabular-nums">
               {toFaDigits(hud.blueRounds)} - {toFaDigits(hud.redRounds)}
             </div>
           </div>
-          <div className="comic-box bg-[#E8F5E9] rounded-xl p-2">
+          <div className="comic-box bg-[#E8F5E9] rounded-xl p-1.5 sm:p-2">
             <div className="text-[10px] font-black">کشتار</div>
-            <div className="text-base font-black tabular-nums">{toFaDigits(hud.kills)}</div>
+            <div className="text-sm sm:text-base font-black tabular-nums">{toFaDigits(hud.kills)}</div>
           </div>
-          <div className="comic-box bg-[#FFF3E0] rounded-xl p-2">
+          <div className="comic-box bg-[#FFF3E0] rounded-xl p-1.5 sm:p-2">
             <div className="text-[10px] font-black">پول</div>
-            <div className="text-sm font-black tabular-nums text-[#1E8449]">{formatMoneyFa(hud.money)}</div>
+            <div className="text-xs sm:text-sm font-black tabular-nums text-[#1E8449]">{formatMoneyFa(hud.money)}</div>
           </div>
         </div>
-        <div className="flex flex-col gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={onResume}
-            className="comic-btn w-full py-2.5 rounded-2xl bg-[#2ED573] text-white text-lg font-black comic-outline-sm cursor-pointer"
+            className="comic-btn col-span-2 w-full py-2.5 rounded-2xl bg-[#2ED573] text-white text-lg font-black comic-outline-sm cursor-pointer"
           >
             ادامه بازی
           </button>
           <button
             type="button"
+            data-testid="pause-fullscreen-btn"
+            onClick={onToggleFullscreen}
+            className="comic-btn w-full py-2 px-2 rounded-2xl bg-[#A29BFE] text-[#1A1820] text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4 shrink-0" /> : <Maximize2 className="w-4 h-4 shrink-0" />}
+            <span>{isFullscreen ? 'خروج تمام‌صفحه' : 'تمام‌صفحه'}</span>
+          </button>
+          <button
+            type="button"
             onClick={onSettings}
-            className="comic-btn w-full py-2 rounded-2xl bg-[#4FC3F7] text-[#1A1820] text-base font-black cursor-pointer"
+            className="comic-btn w-full py-2 rounded-2xl bg-[#4FC3F7] text-[#1A1820] text-sm font-black cursor-pointer"
           >
             تنظیمات
           </button>
           <button
             type="button"
             onClick={onRestart}
-            className="comic-btn w-full py-2 rounded-2xl bg-[#FFD54F] text-[#1A1820] text-base font-black cursor-pointer"
+            className="comic-btn w-full py-2 rounded-2xl bg-[#FFD54F] text-[#1A1820] text-sm font-black cursor-pointer"
           >
             شروع مجدد
           </button>
           <button
             type="button"
             onClick={onTitle}
-            className="comic-btn w-full py-2 rounded-2xl bg-[#ECEFF1] text-[#1A1820] text-base font-black cursor-pointer"
+            className="comic-btn w-full py-2 rounded-2xl bg-[#ECEFF1] text-[#1A1820] text-sm font-black cursor-pointer"
           >
             صفحه اصلی
           </button>
