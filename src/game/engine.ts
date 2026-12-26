@@ -2,8 +2,24 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ARSENAL_MAP, ArsenalItem, getItem, GrenadeKind } from './arsenal';
 import { FpsAudio } from './audio';
+import {
+  assignTeamLaneWaypoint,
+  BOT_DIFFICULTY_CONFIG,
+  BotAiState,
+  BotPersonality,
+  canHearSound,
+  findWaypointPath,
+  isInVisionCone,
+  nearestWaypointId,
+  normalizeAngle,
+  pickCoverSpot,
+  pickFlankWaypoint,
+  planBotBuy,
+  sampleReactionDelaySec,
+} from './botAi';
+import { BotDeathVariant } from './characterAnim';
 import { buildArenaMap } from './map';
-import { BotRig, FpsModelFactory } from './models';
+import { BotRig, BotWeaponVisualKind, FpsModelFactory } from './models';
 import {
   calculateGentleAimAssistYawPitch,
   clampMoney,
@@ -73,7 +89,41 @@ interface BotEntity {
   spottedTimer: number;
   walkDist: number;
   koTimer: number;
+  hitReact: number;
+  deathVariant: BotDeathVariant;
+  crouching: boolean;
+  airborne: boolean;
+  aimPitch: number;
+  reloadTimer: number;
+  reloadDuration: number;
   weaponId: string;
+  ammoInMag: number;
+  hasDefuseKit: boolean;
+  grenades: GrenadeKind[];
+  grenadeCooldown: number;
+  personality: BotPersonality;
+  aiState: BotAiState;
+  path: number[];
+  goalWaypointId: number;
+  lastSeenX: number;
+  lastSeenY: number;
+  lastSeenZ: number;
+  lastSeenTimer: number;
+  coverX: number;
+  coverZ: number;
+  coverTimer: number;
+  reactionTimer: number;
+  hadTarget: boolean;
+  burstRemaining: number;
+  burstPauseTimer: number;
+  aimErrorYaw: number;
+  aimErrorTimer: number;
+  recoilBloom: number;
+  stuckCheckX: number;
+  stuckCheckZ: number;
+  stuckTimer: number;
+  escapeTimer: number;
+  escapeYaw: number;
   rig: BotRig;
 }
 
@@ -229,6 +279,10 @@ export class FpsEngine {
 
   // Bomb objective
   private bombPlanted = false;
+  private teamLastSeen: Record<TeamId, { x: number; y: number; z: number; timer: number }> = {
+    blue: { x: 0, y: 0, z: 0, timer: 0 },
+    red: { x: 0, y: 0, z: 0, timer: 0 },
+  };
   private bombTimer = 0;
   private defuseHeld = false;
   private defuseProgress = 0;
@@ -489,8 +543,15 @@ export class FpsEngine {
     }
 
     // Create 3 Blue ally bots + 4 Red enemy bots (4v4 CS-style team match!)
+    const bluePersonalities: BotPersonality[] = ['rusher', 'support', 'sniper'];
+    const redPersonalities: BotPersonality[] = ['rusher', 'sniper', 'support', 'rusher'];
     BLUE_BOT_ROSTER.forEach((entry, idx) => {
-      const rig = this.models.createBotRig(entry.bodyColor, entry.trimColor);
+      const rig = this.models.createBotRig({
+        bodyColor: entry.bodyColor,
+        trimColor: entry.trimColor,
+        team: 'blue',
+        variant: idx,
+      });
       this.scene.add(rig.root);
       this.bots.push({
         id: `blue-${idx}`,
@@ -503,11 +564,26 @@ export class FpsEngine {
         kills: 0, deaths: 0, headshots: 0,
         waypointId: 0, strafeDir: idx % 2 === 0 ? 1 : -1, strafeTimer: 1.2,
         fireCooldown: 0.8, flashTimer: 0, blindTimer: 0, muzzleTimer: 0, spottedTimer: 0,
-        walkDist: 0, koTimer: 0, weaponId: 'usps', rig,
+        walkDist: 0, koTimer: 0, hitReact: 0, deathVariant: (idx % 3) as BotDeathVariant,
+        crouching: false, airborne: false, aimPitch: 0, reloadTimer: 0, reloadDuration: 1.8,
+        weaponId: 'usps', ammoInMag: 12, hasDefuseKit: false, grenades: [], grenadeCooldown: 2,
+        personality: bluePersonalities[idx % bluePersonalities.length],
+        aiState: 'patrol', path: [], goalWaypointId: 0,
+        lastSeenX: 0, lastSeenY: 0, lastSeenZ: 0, lastSeenTimer: 0,
+        coverX: 0, coverZ: 0, coverTimer: 0,
+        reactionTimer: 0.35, hadTarget: false, burstRemaining: 3, burstPauseTimer: 0,
+        aimErrorYaw: 0, aimErrorTimer: 0, recoilBloom: 0,
+        stuckCheckX: 0, stuckCheckZ: 0, stuckTimer: 0, escapeTimer: 0, escapeYaw: 0,
+        rig,
       });
     });
     RED_BOT_ROSTER.forEach((entry, idx) => {
-      const rig = this.models.createBotRig(entry.bodyColor, entry.trimColor);
+      const rig = this.models.createBotRig({
+        bodyColor: entry.bodyColor,
+        trimColor: entry.trimColor,
+        team: 'red',
+        variant: idx,
+      });
       this.scene.add(rig.root);
       this.bots.push({
         id: `red-${idx}`,
@@ -520,7 +596,17 @@ export class FpsEngine {
         kills: 0, deaths: 0, headshots: 0,
         waypointId: 0, strafeDir: idx % 2 === 0 ? 1 : -1, strafeTimer: 1.0,
         fireCooldown: 0.8, flashTimer: 0, blindTimer: 0, muzzleTimer: 0, spottedTimer: 0,
-        walkDist: 0, koTimer: 0, weaponId: 'glock18', rig,
+        walkDist: 0, koTimer: 0, hitReact: 0, deathVariant: (idx % 3) as BotDeathVariant,
+        crouching: false, airborne: false, aimPitch: 0, reloadTimer: 0, reloadDuration: 1.8,
+        weaponId: 'glock18', ammoInMag: 20, hasDefuseKit: false, grenades: [], grenadeCooldown: 2,
+        personality: redPersonalities[idx % redPersonalities.length],
+        aiState: 'patrol', path: [], goalWaypointId: 0,
+        lastSeenX: 0, lastSeenY: 0, lastSeenZ: 0, lastSeenTimer: 0,
+        coverX: 0, coverZ: 0, coverTimer: 0,
+        reactionTimer: 0.35, hadTarget: false, burstRemaining: 3, burstPauseTimer: 0,
+        aimErrorYaw: 0, aimErrorTimer: 0, recoilBloom: 0,
+        stuckCheckX: 0, stuckCheckZ: 0, stuckTimer: 0, escapeTimer: 0, escapeYaw: 0,
+        rig,
       });
     });
 
@@ -872,61 +958,136 @@ export class FpsEngine {
       b.flashTimer = 0;
       b.muzzleTimer = 0;
       b.koTimer = 0;
-      b.waypointId = Math.floor(Math.random() * this.map.waypoints.length);
+      b.hitReact = 0;
+      b.crouching = false;
+      b.airborne = false;
+      b.aimPitch = 0;
+      b.reloadTimer = 0;
+      b.aiState = 'patrol';
+      b.lastSeenTimer = 0;
+      b.coverTimer = 0;
+      b.hadTarget = false;
+      b.burstPauseTimer = 0;
+      b.recoilBloom = 0;
+      b.grenadeCooldown = 3.5 + Math.random() * 2.5;
+      b.stuckCheckX = b.x;
+      b.stuckCheckZ = b.z;
+      b.stuckTimer = 0;
+      b.escapeTimer = 0;
+      const teamIdx = b.team === 'blue' ? blueIdx - 2 : redIdx - 1;
+      const totalTeam = b.team === 'blue' ? BLUE_BOT_ROSTER.length : RED_BOT_ROSTER.length;
+      const startWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
+      const laneWp = assignTeamLaneWaypoint(this.map.waypoints, b.team, Math.max(0, teamIdx), totalTeam);
+      b.waypointId = startWp;
+      b.goalWaypointId = laneWp;
+      b.path = findWaypointPath(this.map.waypoints, startWp, laneWp);
       b.rig.root.visible = true;
       b.rig.root.position.set(b.x, b.y, b.z);
       b.rig.bodyPivot.position.set(0, 0, 0);
       b.rig.bodyPivot.rotation.set(0, b.yaw, 0);
       b.rig.hpBarBg.visible = false;
-      b.fireCooldown = 0.6 + Math.random() * 0.6;
+      b.fireCooldown = 0.5 + Math.random() * 0.4;
       this.botAutoBuy(b);
+      const wSpec = getItem(b.weaponId);
+      b.ammoInMag = wSpec.magSize;
+      b.reloadDuration = wSpec.reloadTime;
+      b.rig.setWeaponKind(this.weaponVisualKind(b.weaponId));
+      b.rig.applyAnim({
+        horizSpeed: 0, strafeRatio: 0, forwardRatio: 0, walkDist: 0,
+        time: this.titleTime, crouching: false, airborne: false,
+        aiming: false, aimPitch: 0, reloadProgress: 0, hitReact: 0,
+        dead: false, deathProgress: 0, deathVariant: b.deathVariant,
+      });
     }
+    this.teamLastSeen.blue.timer = 0;
+    this.teamLastSeen.red.timer = 0;
     this.emitHud(true);
   }
 
+  private weaponVisualKind(weaponId: string): BotWeaponVisualKind {
+    const sub = ARSENAL_MAP[weaponId]?.subType;
+    if (sub === 'sniper') return 'sniper';
+    if (sub === 'smg') return 'smg';
+    if (sub === 'shotgun') return 'shotgun';
+    if (sub === 'mg') return 'mg';
+    if (sub === 'pistol') return 'pistol';
+    return 'rifle';
+  }
+
   private botAutoBuy(b: BotEntity): void {
-    const diff = this.settings.difficulty;
-    if (this.roundNumber === 1) {
-      b.weaponId = b.team === 'blue' ? 'usps' : 'glock18';
-      return;
-    }
-    if (b.money >= 1000 && b.armor < 50) {
-      b.money -= 1000;
-      b.armor = 100;
-      b.hasHelmet = true;
-    } else if (b.money >= 650 && b.armor < 30) {
-      b.money -= 650;
-      b.armor = 100;
-    }
+    const plan = planBotBuy(
+      b.team,
+      b.money,
+      this.roundNumber,
+      b.personality,
+      this.settings.difficulty,
+      b.weaponId,
+      b.armor,
+      b.hasHelmet,
+    );
+    b.money = Math.max(0, b.money - plan.cost);
+    if (plan.buyArmor) b.armor = 100;
+    if (plan.buyHelmet) b.hasHelmet = true;
+    if (plan.buyDefuseKit) b.hasDefuseKit = true;
+    b.weaponId = plan.weaponId;
+    b.grenades = [...plan.grenades];
+    const spec = getItem(b.weaponId);
+    b.ammoInMag = spec.magSize;
+    b.reloadDuration = spec.reloadTime;
+  }
 
-    const buyChoices = b.team === 'blue'
-      ? [
-          { id: 'awp', min: 5200, hardOnly: true },
-          { id: 'm4a1s', min: 3100, hardOnly: false },
-          { id: 'm4a4', min: 3100, hardOnly: false },
-          { id: 'famas', min: 2100, hardOnly: false },
-          { id: 'mp5sd', min: 1550, hardOnly: false },
-          { id: 'mp9', min: 1300, hardOnly: false },
-          { id: 'p250', min: 350, hardOnly: false },
-        ]
-      : [
-          { id: 'awp', min: 5200, hardOnly: true },
-          { id: 'ak47', min: 2700, hardOnly: false },
-          { id: 'galil', min: 1850, hardOnly: false },
-          { id: 'ump45', min: 1250, hardOnly: false },
-          { id: 'mac10', min: 1100, hardOnly: false },
-          { id: 'deagle', min: 750, hardOnly: false },
-        ];
-
-    for (const ch of buyChoices) {
-      if (ch.hardOnly && diff !== 'hard') continue;
-      const spec = getItem(ch.id);
-      if (b.money >= ch.min) {
-        b.money -= spec.price;
-        b.weaponId = ch.id;
-        return;
+  private reportSound(x: number, y: number, z: number, radius: number, sourceTeam: TeamId): void {
+    const cfg = BOT_DIFFICULTY_CONFIG[this.settings.difficulty];
+    for (const b of this.bots) {
+      if (!b.alive || b.team === sourceTeam || b.aiState === 'engage') continue;
+      if (canHearSound(b.x, b.z, x, z, radius, cfg.hearMult)) {
+        b.lastSeenX = x;
+        b.lastSeenY = y;
+        b.lastSeenZ = z;
+        b.lastSeenTimer = Math.max(b.lastSeenTimer, 4.2);
+        if (b.aiState === 'patrol') {
+          const sWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
+          const gWp = nearestWaypointId(this.map.waypoints, x, y, z);
+          b.path = findWaypointPath(this.map.waypoints, sWp, gWp);
+          b.goalWaypointId = gWp;
+          b.aiState = 'search';
+        }
       }
     }
+  }
+
+  private spawnBotGrenade(b: BotEntity, kind: GrenadeKind, tx: number, ty: number, tz: number): void {
+    const dx = tx - b.x;
+    const dy = ty - (b.y + 1.45);
+    const dz = tz - b.z;
+    const horiz = Math.hypot(dx, dz) || 1;
+    const flightT = Math.max(0.45, Math.min(1.25, horiz / 13.5));
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 8, 6),
+      new THREE.MeshStandardMaterial({
+        color: kind === 'he' ? 0x4b5d3f : kind === 'flash' ? 0xe0e0e0 : kind === 'smoke' ? 0x607d8b : 0xff6b35,
+        roughness: 0.45,
+        metalness: 0.5,
+      }),
+    );
+    mesh.position.set(b.x + (dx / horiz) * 0.65, b.y + 1.55, b.z + (dz / horiz) * 0.65);
+    this.scene.add(mesh);
+    this.grenadesInFlight.push({
+      id: this.grenadeSeq++,
+      kind,
+      ownerIsPlayer: false,
+      ownerTeam: b.team,
+      x: mesh.position.x,
+      y: mesh.position.y,
+      z: mesh.position.z,
+      vx: dx / flightT,
+      vy: (dy + 0.5 * 19.5 * flightT * flightT) / flightT,
+      vz: dz / flightT,
+      fuse: kind === 'flash' ? 1.25 : 1.5,
+      mesh,
+    });
+    const distS = Math.hypot(b.x - this.px, b.z - this.pz);
+    if (distS < 32) this.audio.playSwitch();
   }
 
   public buyItem(itemId: string): BuyFeedback {
@@ -1466,6 +1627,12 @@ export class FpsEngine {
       this.camera.updateProjectionMatrix();
       this.bots.forEach((b, i) => {
         b.rig.bodyPivot.rotation.y = b.yaw + Math.sin(this.titleTime + i) * 0.22;
+        b.rig.applyAnim({
+          horizSpeed: 0, strafeRatio: 0, forwardRatio: 0, walkDist: 0,
+          time: this.titleTime + i * 0.7, crouching: false, airborne: false,
+          aiming: i % 2 === 0, aimPitch: 0, reloadProgress: 0, hitReact: 0,
+          dead: false, deathProgress: 0, deathVariant: b.deathVariant,
+        });
       });
     } else if (this.mode === 'playing') {
       this.updateMatch(dt);
@@ -1523,10 +1690,17 @@ export class FpsEngine {
       if (this.bombPlanted) {
         this.bombTimer -= dt;
         const distBomb = Math.hypot(this.px - this.map.bombSite.x, this.pz - this.map.bombSite.z);
-        if (this.alive && distBomb <= this.map.bombSite.radius + 0.6 && this.defuseHeld) {
+        const playerDefusing = this.alive && distBomb <= this.map.bombSite.radius + 0.6 && this.defuseHeld;
+        const defusingBot = this.bots.find((b) => b.alive && b.team === 'blue' && b.aiState === 'defuse' && Math.hypot(b.x - this.map.bombSite.x, b.z - this.map.bombSite.z) <= this.map.bombSite.radius + 0.9);
+        if (playerDefusing) {
           this.defuseProgress += dt / getDefuseDuration(this.hasDefuseKit);
           if (this.defuseProgress >= 1) {
             this.endRound('blue', 'بمب خنثی شد');
+          }
+        } else if (defusingBot) {
+          this.defuseProgress += dt / getDefuseDuration(defusingBot.hasDefuseKit);
+          if (this.defuseProgress >= 1) {
+            this.endRound('blue', `${defusingBot.nameFa} بمب را خنثی کرد`);
           }
         } else {
           this.defuseProgress = 0;
@@ -1753,6 +1927,7 @@ export class FpsEngine {
       if (stepIdx !== this.lastStepIdx) {
         this.lastStepIdx = stepIdx;
         this.audio.playFootstep(this.sprinting, stepIdx % 2 === 0 ? -0.18 : 0.18);
+        if (this.sprinting) this.reportSound(this.px, this.py, this.pz, 14, 'blue');
       }
     }
   }
@@ -1799,6 +1974,7 @@ export class FpsEngine {
       rig.muzzleFlash.material.rotation = Math.random() * Math.PI * 2;
     }
     this.audio.playShoot(spec, 1, useLeftDual ? -0.14 : spec.model.dualWield ? 0.14 : 0);
+    this.reportSound(this.px, this.py + this.eyeY, this.pz, spec.id === 'm4a1s' || spec.id === 'usps' ? 18 : 36, 'blue');
 
     // Brass shell ejection!
     if (spec.subType !== 'taser' && !spec.model.revolver) {
@@ -2065,6 +2241,7 @@ export class FpsEngine {
     if (!bot.alive) return false;
     bot.hp -= dmg;
     bot.flashTimer = 0.08;
+    bot.hitReact = 1.0;
     bot.spottedTimer = 3.2;
     bot.rig.hpBarBg.visible = true;
     const pct = Math.max(0.01, bot.hp / 100);
@@ -2075,6 +2252,7 @@ export class FpsEngine {
       bot.alive = false;
       bot.deaths += 1;
       bot.koTimer = BOT_KO_DURATION;
+      bot.deathVariant = (Math.floor(Math.random() * 3) as BotDeathVariant);
       bot.rig.hpBarBg.visible = false;
       bot.rig.gunFlash.visible = false;
       this.spawnParticles(bot.x, bot.y + 1.1, bot.z, 14, headshot ? 0xffd54f : 0xff5252, 6.8);
@@ -2164,31 +2342,70 @@ export class FpsEngine {
   }
 
   private updateBots(dt: number): void {
-    const diffMult = this.settings.difficulty === 'easy' ? 0.58 : this.settings.difficulty === 'hard' ? 1.25 : 0.92;
+    const diff = this.settings.difficulty;
+    const cfg = BOT_DIFFICULTY_CONFIG[diff];
+    this.teamLastSeen.blue.timer = Math.max(0, this.teamLastSeen.blue.timer - dt);
+    this.teamLastSeen.red.timer = Math.max(0, this.teamLastSeen.red.timer - dt);
+
+    const followPathToward = (b: BotEntity, speed: number): void => {
+      if (b.path.length === 0) {
+        const curWp = this.map.waypoints[nearestWaypointId(this.map.waypoints, b.x, b.y, b.z)] ?? this.map.waypoints[0];
+        const nextId = curWp.neighbors[Math.floor(Math.random() * curWp.neighbors.length)] ?? 0;
+        b.path = [nextId];
+      }
+      const nextWp = this.map.waypoints.find((w) => w.id === b.path[0]) ?? this.map.waypoints[0];
+      const dx = nextWp.x - b.x;
+      const dz = nextWp.z - b.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 2.1) {
+        b.waypointId = nextWp.id;
+        b.path.shift();
+        if (b.path.length === 0) {
+          const nextId = nextWp.neighbors[Math.floor(Math.random() * nextWp.neighbors.length)] ?? nextWp.id;
+          b.path = [nextId];
+        }
+      } else {
+        const nx = dx / d;
+        const nz = dz / d;
+        b.vx = nx * speed;
+        b.vz = nz * speed;
+        const dYaw = normalizeAngle(Math.atan2(-nx, -nz) - b.yaw);
+        b.yaw += dYaw * Math.min(1, dt * 7.2);
+      }
+    };
+
     for (const b of this.bots) {
       if (!b.alive) {
         if (b.koTimer > 0) {
           b.koTimer -= dt;
           const t = Math.min(1, 1 - b.koTimer / BOT_KO_DURATION);
-          // Smooth weighted tip-over with subtle ground settle bounce
-          const fallAngle = t < 0.72
-            ? (1 - Math.pow(1 - t / 0.72, 3)) * (Math.PI * 0.51)
-            : Math.PI * 0.51 - Math.sin(((t - 0.72) / 0.28) * Math.PI) * 0.08;
-          b.rig.bodyPivot.rotation.x = fallAngle;
-          b.rig.bodyPivot.position.y = -Math.sin(fallAngle) * 0.14;
+          b.rig.applyAnim({
+            horizSpeed: 0, strafeRatio: 0, forwardRatio: 0, walkDist: b.walkDist,
+            time: this.titleTime, crouching: false, airborne: false,
+            aiming: false, aimPitch: 0, reloadProgress: 0, hitReact: 0,
+            dead: true, deathProgress: t, deathVariant: b.deathVariant,
+          });
           if (b.koTimer <= 0) {
             b.rig.root.visible = false;
-            b.rig.bodyPivot.rotation.x = 0;
-            b.rig.bodyPivot.position.y = 0;
+            b.rig.bodyPivot.rotation.set(0, b.yaw, 0);
+            b.rig.bodyPivot.position.set(0, 0, 0);
           }
         }
         continue;
       }
 
+      b.hitReact = Math.max(0, b.hitReact - dt * 5.2);
       b.blindTimer = Math.max(0, b.blindTimer - dt);
       b.spottedTimer = Math.max(0, b.spottedTimer - dt);
       b.muzzleTimer = Math.max(0, b.muzzleTimer - dt);
+      b.grenadeCooldown = Math.max(0, b.grenadeCooldown - dt);
+      b.lastSeenTimer = Math.max(0, b.lastSeenTimer - dt);
+      b.coverTimer = Math.max(0, b.coverTimer - dt);
+      b.burstPauseTimer = Math.max(0, b.burstPauseTimer - dt);
+      b.recoilBloom = Math.max(0, b.recoilBloom - dt * 0.14);
+      b.escapeTimer = Math.max(0, b.escapeTimer - dt);
       b.rig.gunFlash.visible = b.muzzleTimer > 0;
+
       if (b.flashTimer > 0) {
         b.flashTimer -= dt;
         const on = b.flashTimer > 0;
@@ -2199,8 +2416,17 @@ export class FpsEngine {
         }
       }
 
-      // Acquire nearest visible enemy team target (skipping through smoke!)
-      let targetDist = 30;
+      // Active weapon reload tick (bots reload safely behind cover!)
+      if (b.reloadTimer > 0) {
+        b.reloadTimer -= dt;
+        if (b.reloadTimer <= 0) {
+          b.ammoInMag = getItem(b.weaponId).magSize;
+          b.burstRemaining = cfg.burstMax;
+        }
+      }
+
+      // Vision cone + LOS + smoke blocking target acquisition (never sees through walls!)
+      let targetDist = b.personality === 'sniper' ? 48 : 34;
       let targetX = 0;
       let targetY = 0;
       let targetZ = 0;
@@ -2210,92 +2436,324 @@ export class FpsEngine {
       if (b.blindTimer <= 0) {
         if (b.team === 'red' && this.alive) {
           const dp = Math.hypot(this.px - b.x, this.pz - b.z);
-          if (dp < targetDist && !this.isBlockedBySmoke(b.x, b.z, this.px, this.pz) && hasLineOfSight(b.x, b.y + 1.4, b.z, this.px, this.py + 1.2, this.pz, this.map.solids)) {
+          if (
+            dp < targetDist &&
+            isInVisionCone(b.x, b.z, b.yaw, this.px, this.pz, cfg.fovRad) &&
+            !this.isBlockedBySmoke(b.x, b.z, this.px, this.pz) &&
+            hasLineOfSight(b.x, b.y + 1.4, b.z, this.px, this.py + 1.2, this.pz, this.map.solids)
+          ) {
             targetDist = dp; targetX = this.px; targetY = this.py + 1.2; targetZ = this.pz; targetIsPlayer = true;
           }
         }
         for (const other of this.bots) {
           if (other === b || !other.alive || other.team === b.team) continue;
           const d = Math.hypot(other.x - b.x, other.z - b.z);
-          if (d < targetDist && !this.isBlockedBySmoke(b.x, b.z, other.x, other.z) && hasLineOfSight(b.x, b.y + 1.4, b.z, other.x, other.y + 1.2, other.z, this.map.solids)) {
+          if (
+            d < targetDist &&
+            isInVisionCone(b.x, b.z, b.yaw, other.x, other.z, cfg.fovRad) &&
+            !this.isBlockedBySmoke(b.x, b.z, other.x, other.z) &&
+            hasLineOfSight(b.x, b.y + 1.4, b.z, other.x, other.y + 1.2, other.z, this.map.solids)
+          ) {
             targetDist = d; targetX = other.x; targetY = other.y + 1.2; targetZ = other.z; targetIsPlayer = false; targetBot = other;
           }
         }
       }
 
       const hasTarget = targetIsPlayer || targetBot !== null;
-      const moveSpeed = (hasTarget ? 4.8 : 5.7) * (this.settings.difficulty === 'hard' ? 1.08 : 1.0);
+      const spec = getItem(b.weaponId);
 
+      // Update personal + shared team target memory
       if (hasTarget) {
-        const dx = targetX - b.x;
-        const dz = targetZ - b.z;
-        const desiredYaw = Math.atan2(-dx, -dz);
-        let dYaw = desiredYaw - b.yaw;
-        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-        b.yaw += dYaw * Math.min(1, dt * 7.5 * diffMult);
-
-        b.strafeTimer -= dt;
-        if (b.strafeTimer <= 0) { b.strafeTimer = 0.75 + Math.random() * 1.1; b.strafeDir = b.strafeDir === 1 ? -1 : 1; }
-        const rx = Math.cos(b.yaw), rz = -Math.sin(b.yaw);
-        const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw);
-        const app = targetDist > 13 ? 0.6 : targetDist < 6 ? -0.45 : 0;
-        b.vx = (rx * b.strafeDir * 0.85 + fx * app) * moveSpeed;
-        b.vz = (rz * b.strafeDir * 0.85 + fz * app) * moveSpeed;
-
-        b.fireCooldown -= dt;
-        if (b.fireCooldown <= 0 && Math.abs(dYaw) < 0.35 && this.roundPhase === 'live') {
-          const spec = getItem(b.weaponId);
-          b.spottedTimer = 2.6;
-          b.muzzleTimer = 0.06;
-          b.fireCooldown = Math.max(0.28, (0.72 + Math.random() * 0.65) / diffMult);
-          const distS = Math.hypot(b.x - this.px, b.z - this.pz);
-          if (distS < 40) {
-            const pan = computeStereoPan(this.px, this.pz, this.yaw, b.x, b.z);
-            this.audio.playShoot(spec, Math.max(0.06, 0.36 * (1 - distS / 42)), pan);
-          }
-          const mp = b.rig.gunFlash.getWorldPosition(_vB);
-          this.spawnTracer(mp.x, mp.y, mp.z, targetX + (Math.random() - 0.5) * 0.08 * targetDist, targetY, targetZ + (Math.random() - 0.5) * 0.08 * targetDist, spec.tracerColor, 0.085);
-
-          const hitChance = Math.min(0.75, (targetDist < 12 ? 0.42 : 0.25) * diffMult);
-          if (Math.random() < hitChance) {
-            const isHead = Math.random() < (this.settings.difficulty === 'hard' ? 0.22 : 0.09);
-            const rawDmg = isHead ? Math.min(34, Math.round(spec.headDamage * 0.28)) : Math.min(22, Math.round(spec.bodyDamage * 0.42));
-            if (targetIsPlayer) this.damagePlayer(rawDmg, b, isHead);
-            else if (targetBot) this.damageBot(targetBot, rawDmg * 1.15, isHead, spec, b.nameFa, false, b);
-          }
+        b.lastSeenX = targetX;
+        b.lastSeenY = targetY;
+        b.lastSeenZ = targetZ;
+        b.lastSeenTimer = 5.5;
+        this.teamLastSeen[b.team] = { x: targetX, y: targetY, z: targetZ, timer: 5.0 };
+        if (!b.hadTarget) {
+          b.reactionTimer = sampleReactionDelaySec(diff);
+          b.burstRemaining = cfg.burstMin + Math.floor(Math.random() * (cfg.burstMax - cfg.burstMin + 1));
         }
+        b.hadTarget = true;
       } else {
-        const wp = this.map.waypoints[b.waypointId % this.map.waypoints.length];
-        const dx = wp.x - b.x;
-        const dz = wp.z - b.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 2.2) {
-          b.waypointId = wp.neighbors[Math.floor(Math.random() * wp.neighbors.length)];
-        } else {
-          const nx = dx / d;
-          const nz = dz / d;
-          b.vx = nx * moveSpeed;
-          b.vz = nz * moveSpeed;
-          let dYaw = Math.atan2(-nx, -nz) - b.yaw;
-          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-          b.yaw += dYaw * Math.min(1, dt * 6.5);
+        b.hadTarget = false;
+      }
+
+      // Throw tactical grenade/flash/smoke when target broke LOS behind cover
+      if (
+        this.roundPhase === 'live' &&
+        !hasTarget &&
+        b.lastSeenTimer > 2.2 &&
+        b.grenades.length > 0 &&
+        b.grenadeCooldown <= 0
+      ) {
+        const dMem = Math.hypot(b.lastSeenX - b.x, b.lastSeenZ - b.z);
+        if (dMem > 6 && dMem < 26 && Math.random() < cfg.grenadeChance * dt * 2.2) {
+          const nade = b.grenades.shift()!;
+          this.spawnBotGrenade(b, nade, b.lastSeenX, b.lastSeenY, b.lastSeenZ);
+          b.grenadeCooldown = 6.5 + Math.random() * 4;
         }
       }
 
+      // Determine Tactical AI State
+      const distBomb = Math.hypot(this.map.bombSite.x - b.x, this.map.bombSite.z - b.z);
+      if (b.reloadTimer > 0 && b.coverTimer <= 0 && hasTarget && Math.random() < cfg.useCoverProb) {
+        const cover = pickCoverSpot(b.x, b.y, b.z, targetX, targetZ, this.map.solids, this.map.halfSize);
+        if (cover) {
+          b.coverX = cover.x;
+          b.coverZ = cover.z;
+          b.coverTimer = Math.max(1.2, b.reloadTimer);
+          b.aiState = 'take_cover';
+        }
+      } else if (this.roundPhase === 'live' && b.team === 'blue' && this.bombPlanted && !hasTarget && b.hp > 25) {
+        b.aiState = 'defuse';
+      } else if (this.roundPhase === 'live' && b.team === 'red' && !this.bombPlanted && this.phaseTimer < 62 && !hasTarget && distBomb > 3.5) {
+        b.aiState = 'plant';
+      } else if (b.coverTimer > 0) {
+        b.aiState = b.hp < 32 ? 'retreat' : 'take_cover';
+      } else if (hasTarget) {
+        if (b.hp < 30 && Math.random() < cfg.useCoverProb * dt * 2.5) {
+          const cover = pickCoverSpot(b.x, b.y, b.z, targetX, targetZ, this.map.solids, this.map.halfSize);
+          if (cover) {
+            b.coverX = cover.x;
+            b.coverZ = cover.z;
+            b.coverTimer = 1.6;
+            b.aiState = 'retreat';
+          } else {
+            b.aiState = 'engage';
+          }
+        } else {
+          b.aiState = 'engage';
+        }
+      } else if (b.lastSeenTimer > 0) {
+        b.aiState = b.personality === 'rusher' && Math.random() < 0.01 ? 'flank' : 'search';
+      } else if (this.teamLastSeen[b.team].timer > 1.5 && b.aiState === 'patrol') {
+        // Help teammate who spotted an enemy!
+        const intel = this.teamLastSeen[b.team];
+        b.lastSeenX = intel.x;
+        b.lastSeenY = intel.y;
+        b.lastSeenZ = intel.z;
+        b.lastSeenTimer = 3.0;
+        const sWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
+        const gWp = nearestWaypointId(this.map.waypoints, intel.x, intel.y, intel.z);
+        b.path = findWaypointPath(this.map.waypoints, sWp, gWp);
+        b.aiState = 'search';
+      } else {
+        b.aiState = 'patrol';
+      }
+
+      const baseSpeed = (b.aiState === 'engage' ? 4.85 : 5.75) * cfg.moveSpeedMult;
+      b.crouching = false;
+
+      // Wall-tangent stuck escape overrides steering briefly if jammed
+      if (b.escapeTimer > 0) {
+        b.vx = -Math.sin(b.escapeYaw) * baseSpeed * 0.9;
+        b.vz = -Math.cos(b.escapeYaw) * baseSpeed * 0.9;
+      } else if (b.aiState === 'take_cover' || b.aiState === 'retreat') {
+        const dx = b.coverX - b.x;
+        const dz = b.coverZ - b.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.9) {
+          b.vx = (dx / d) * baseSpeed;
+          b.vz = (dz / d) * baseSpeed;
+          b.yaw += normalizeAngle(Math.atan2(-dx, -dz) - b.yaw) * Math.min(1, dt * 8);
+        } else {
+          b.vx = 0;
+          b.vz = 0;
+          b.crouching = true;
+        }
+      } else if (b.aiState === 'defuse' || b.aiState === 'plant') {
+        const dx = this.map.bombSite.x - b.x;
+        const dz = this.map.bombSite.z - b.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 2.4) {
+          if (b.path.length === 0) {
+            const sWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
+            const gWp = nearestWaypointId(this.map.waypoints, this.map.bombSite.x, this.map.bombSite.y, this.map.bombSite.z);
+            b.path = findWaypointPath(this.map.waypoints, sWp, gWp);
+          }
+          followPathToward(b, baseSpeed);
+        } else {
+          b.vx = 0;
+          b.vz = 0;
+          b.crouching = true;
+        }
+      } else if (b.aiState === 'engage' && hasTarget) {
+        // Imperfect human tracking error offset that drifts realistically
+        b.aimErrorTimer -= dt;
+        if (b.aimErrorTimer <= 0) {
+          b.aimErrorTimer = 0.22 + Math.random() * 0.3;
+          b.aimErrorYaw = (Math.random() - 0.5) * 2 * (cfg.trackingErrorRad + b.recoilBloom);
+        }
+        const dx = targetX - b.x;
+        const dz = targetZ - b.z;
+        const desiredYaw = Math.atan2(-dx, -dz) + b.aimErrorYaw;
+        const dYaw = normalizeAngle(desiredYaw - b.yaw);
+        b.yaw += dYaw * Math.min(1, dt * cfg.aimTurnSpeed);
+
+        b.strafeTimer -= dt;
+        if (b.strafeTimer <= 0) {
+          b.strafeTimer = (b.personality === 'sniper' ? 1.15 : 0.65) + Math.random() * 0.85;
+          b.strafeDir = b.strafeDir === 1 ? -1 : 1;
+        }
+        const rx = Math.cos(b.yaw), rz = -Math.sin(b.yaw);
+        const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw);
+        const idealMin = b.personality === 'sniper' ? 18 : b.personality === 'rusher' ? 5 : 10;
+        const idealMax = b.personality === 'sniper' ? 32 : b.personality === 'rusher' ? 11 : 18;
+        const app = targetDist > idealMax ? 0.68 : targetDist < idealMin ? -0.48 : 0;
+        const strafeScale = b.personality === 'sniper' ? 0.45 : 0.88;
+        b.crouching = b.personality === 'sniper' && targetDist > 16 && Math.abs(app) < 0.1;
+        const moveMul = b.crouching ? 0.35 : 1;
+        b.vx = (rx * b.strafeDir * strafeScale + fx * app) * baseSpeed * moveMul;
+        b.vz = (rz * b.strafeDir * strafeScale + fz * app) * baseSpeed * moveMul;
+
+        // Reaction delay + burst fire + reload logic
+        b.reactionTimer = Math.max(0, b.reactionTimer - dt);
+        b.fireCooldown -= dt;
+        if (
+          this.roundPhase === 'live' &&
+          b.reloadTimer <= 0 &&
+          b.reactionTimer <= 0 &&
+          b.burstPauseTimer <= 0 &&
+          b.fireCooldown <= 0 &&
+          Math.abs(dYaw) < 0.28
+        ) {
+          if (b.ammoInMag <= 0) {
+            b.reloadTimer = spec.reloadTime;
+            b.reloadDuration = spec.reloadTime;
+          } else {
+            b.ammoInMag -= 1;
+            b.spottedTimer = 2.6;
+            b.muzzleTimer = 0.06;
+            b.recoilBloom = Math.min(0.18, b.recoilBloom + 0.025);
+            b.burstRemaining -= 1;
+            const shotDelay = 1 / Math.max(0.7, spec.fireRate);
+            b.fireCooldown = targetDist > 20 ? Math.max(shotDelay * 1.9, 0.3) : Math.max(shotDelay * 1.35, 0.16);
+            if (b.burstRemaining <= 0) {
+              b.burstPauseTimer = cfg.burstPauseSec;
+              b.burstRemaining = cfg.burstMin + Math.floor(Math.random() * (cfg.burstMax - cfg.burstMin + 1));
+            }
+            const distS = Math.hypot(b.x - this.px, b.z - this.pz);
+            if (distS < 42) {
+              const pan = computeStereoPan(this.px, this.pz, this.yaw, b.x, b.z);
+              this.audio.playShoot(spec, Math.max(0.06, 0.36 * (1 - distS / 44)), pan);
+            }
+            this.reportSound(b.x, b.y + 1.4, b.z, 32, b.team);
+            const mp = b.rig.gunFlash.getWorldPosition(_vB);
+            const errSpread = (cfg.trackingErrorRad + b.recoilBloom) * targetDist * 0.65;
+            this.spawnTracer(
+              mp.x, mp.y, mp.z,
+              targetX + (Math.random() - 0.5) * errSpread,
+              targetY,
+              targetZ + (Math.random() - 0.5) * errSpread,
+              spec.tracerColor,
+              spec.subType === 'sniper' ? 0.18 : 0.085,
+            );
+
+            const hitBase = targetDist < 12 ? cfg.hitChanceClose : cfg.hitChanceFar;
+            const sniperBonus = spec.subType === 'sniper' ? 0.14 : 0;
+            if (Math.random() < Math.min(0.84, hitBase + sniperBonus)) {
+              const isHead = Math.random() < cfg.headshotProb;
+              const rawDmg = isHead ? Math.min(38, Math.round(spec.headDamage * 0.32)) : Math.min(24, Math.round(spec.bodyDamage * 0.44));
+              if (targetIsPlayer) this.damagePlayer(rawDmg, b, isHead);
+              else if (targetBot) this.damageBot(targetBot, rawDmg * 1.15, isHead, spec, b.nameFa, false, b);
+            }
+          }
+        }
+      } else if (b.aiState === 'flank') {
+        const flankWp = pickFlankWaypoint(this.map.waypoints, b.x, b.z, b.lastSeenX, b.lastSeenZ);
+        if (b.goalWaypointId !== flankWp) {
+          b.goalWaypointId = flankWp;
+          b.path = findWaypointPath(this.map.waypoints, nearestWaypointId(this.map.waypoints, b.x, b.y, b.z), flankWp);
+        }
+        followPathToward(b, baseSpeed * 1.04);
+      } else if (b.aiState === 'search') {
+        const dx = b.lastSeenX - b.x;
+        const dz = b.lastSeenZ - b.z;
+        if (Math.hypot(dx, dz) < 2.2) {
+          b.lastSeenTimer = 0;
+        } else {
+          followPathToward(b, baseSpeed * 0.96);
+        }
+      } else {
+        followPathToward(b, baseSpeed);
+      }
+
+      // Apply horizontal movement & collision
+      const prevX = b.x;
+      const prevZ = b.z;
       const nextX = THREE.MathUtils.clamp(b.x + b.vx * dt, -this.map.halfSize + 1, this.map.halfSize - 1);
       const nextZ = THREE.MathUtils.clamp(b.z + b.vz * dt, -this.map.halfSize + 1, this.map.halfSize - 1);
       const res = resolveHorizontalCollisions(nextX, b.y, nextZ, FPS_CONSTANTS.BOT_RADIUS, FPS_CONSTANTS.BOT_HEIGHT, this.map.solids);
       b.x = res.x;
       b.z = res.z;
+
+      // Stuck detector: if intending to move and progress < 0.25m over 0.55s, escape & repath
+      const wantsMove = Math.hypot(b.vx, b.vz) > 1.2;
+      if (wantsMove && b.escapeTimer <= 0) {
+        b.stuckTimer += dt;
+        if (b.stuckTimer >= 0.55) {
+          const moved = Math.hypot(b.x - b.stuckCheckX, b.z - b.stuckCheckZ);
+          if (moved < 0.28) {
+            b.escapeYaw = b.yaw + (Math.random() < 0.5 ? Math.PI * 0.6 : -Math.PI * 0.6);
+            b.escapeTimer = 0.48;
+            const curWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
+            const randomGoal = this.map.waypoints[Math.floor(Math.random() * this.map.waypoints.length)].id;
+            b.path = findWaypointPath(this.map.waypoints, curWp, randomGoal);
+          }
+          b.stuckCheckX = b.x;
+          b.stuckCheckZ = b.z;
+          b.stuckTimer = 0;
+        }
+      } else {
+        b.stuckCheckX = b.x;
+        b.stuckCheckZ = b.z;
+        b.stuckTimer = 0;
+      }
+
       const fl = sampleFloorHeight(b.x, b.y, b.z, FPS_CONSTANTS.BOT_RADIUS, this.map);
+      b.airborne = Math.abs(b.y - fl) > 0.22;
       b.y = THREE.MathUtils.damp(b.y, fl, 14, dt);
-      const spd = Math.hypot(b.vx, b.vz);
+      const actVx = (b.x - prevX) / Math.max(0.001, dt);
+      const actVz = (b.z - prevZ) / Math.max(0.001, dt);
+      const spd = Math.hypot(actVx, actVz);
       b.walkDist += spd * dt;
-      const swing = spd > 0.4 ? Math.sin(b.walkDist * 3.8) * 0.55 : 0;
-      b.rig.legL.rotation.x = swing;
-      b.rig.legR.rotation.x = -swing;
+
+      const fwdX = -Math.sin(b.yaw), fwdZ = -Math.cos(b.yaw);
+      const rightX = Math.cos(b.yaw), rightZ = -Math.sin(b.yaw);
+      const forwardRatio = spd > 0.2 ? (actVx * fwdX + actVz * fwdZ) / spd : 0;
+      const strafeRatio = spd > 0.2 ? (actVx * rightX + actVz * rightZ) / spd : 0;
+
+      if (hasTarget) {
+        const dy = targetY - (b.y + 1.45);
+        b.aimPitch = Math.atan2(dy, Math.max(0.5, targetDist));
+      } else {
+        b.aimPitch = THREE.MathUtils.damp(b.aimPitch, 0, 8, dt);
+      }
+
+      const distToCam = Math.hypot(
+        b.x - this.camera.position.x,
+        b.y - this.camera.position.y,
+        b.z - this.camera.position.z,
+      );
+      b.rig.setLod(distToCam > 22);
+      b.rig.setWeaponKind(this.weaponVisualKind(b.weaponId));
+      b.rig.applyAnim({
+        horizSpeed: spd,
+        strafeRatio,
+        forwardRatio,
+        walkDist: b.walkDist,
+        time: this.titleTime,
+        crouching: b.crouching,
+        airborne: b.airborne,
+        aiming: hasTarget || b.aiState === 'search',
+        aimPitch: b.aimPitch,
+        reloadProgress: b.reloadTimer > 0 ? Math.min(1, 1 - b.reloadTimer / Math.max(0.1, b.reloadDuration)) : 0,
+        hitReact: b.hitReact,
+        dead: false,
+        deathProgress: 0,
+        deathVariant: b.deathVariant,
+      });
+
       b.rig.root.position.set(b.x, b.y, b.z);
       b.rig.bodyPivot.rotation.y = b.yaw;
       b.rig.hpBarBg.lookAt(this.camera.position);

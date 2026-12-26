@@ -341,7 +341,7 @@ export function MapDifficultyModal({
 
           <div>
             <div className="text-xs font-black text-[#57606F] mb-2">سختی ربات‌ها</div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {DIFFICULTY_META.map((d) => {
                 const active = d.id === difficulty;
                 return (

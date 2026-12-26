@@ -3,7 +3,7 @@ import { ArsenalItem, GrenadeKind, WeaponCategory, WeaponSubType } from './arsen
 export type GameMode = 'title' | 'playing' | 'paused' | 'match_end';
 export type RoundPhase = 'buy' | 'live' | 'round_end';
 export type MapId = 'harbor' | 'desert' | 'industrial';
-export type BotDifficulty = 'easy' | 'medium' | 'hard';
+export type BotDifficulty = 'easy' | 'medium' | 'hard' | 'pro';
 export type QualityLevel = 'low' | 'medium' | 'high';
 export type TeamId = 'blue' | 'red';
 export type ActiveSlot = 1 | 2 | 3 | 4;
@@ -324,4 +324,5 @@ export const DIFFICULTY_META: { id: BotDifficulty; labelFa: string; descFa: stri
   { id: 'easy', labelFa: 'آسان', descFa: 'واکنش آرام‌تر و دقت کمتر بات‌ها' },
   { id: 'medium', labelFa: 'متوسط', descFa: 'نبرد متعادل و تاکتیکی' },
   { id: 'hard', labelFa: 'سخت', descFa: 'هدف‌گیری تیز و خرید حرفه‌ای' },
+  { id: 'pro', labelFa: 'حرفه‌ای', descFa: 'واکنش فوق‌سریع، تاکتیک تیمی و نارنجک هوشمند' },
 ];

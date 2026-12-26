@@ -51,7 +51,9 @@ export function loadSettings(): GameSettings {
     const p = JSON.parse(raw) as Partial<GameSettings>;
     const mapId: MapId = p.mapId === 'harbor' || p.mapId === 'desert' || p.mapId === 'industrial' ? p.mapId : defaults.mapId;
     const difficulty: BotDifficulty =
-      p.difficulty === 'easy' || p.difficulty === 'medium' || p.difficulty === 'hard' ? p.difficulty : defaults.difficulty;
+      p.difficulty === 'easy' || p.difficulty === 'medium' || p.difficulty === 'hard' || p.difficulty === 'pro'
+        ? p.difficulty
+        : defaults.difficulty;
     const tl = p.touchLayout ?? defaults.touchLayout;
     return {
       sensitivity: typeof p.sensitivity === 'number' ? clamp(p.sensitivity, 0.25, 3.0) : defaults.sensitivity,
