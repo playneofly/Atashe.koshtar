@@ -767,7 +767,7 @@ export function buildCatalogWeaponDetail(
 }
 
 // ============================================================================
-// UPGRADED ALL 4 KNIVES, ALL 6 GRENADES & GEAR
+// UPGRADED ALL 4 KNIVES (Legendary 3D Attachments + Sculpted Base Craft)
 // ============================================================================
 export function buildDetailedKnifeModel(
   knife: KnifeDef,
@@ -775,8 +775,11 @@ export function buildDetailedKnifeModel(
   handleMat: THREE.Material,
   accentMat: THREE.Material,
   darkSteelMat: THREE.Material,
+  skin?: CosmeticSkinDef | null,
 ): THREE.Group {
   const g = new THREE.Group();
+  const isGalaxyKarambit = skin?.id === 'knife_karambit_galaxy';
+  const isGoldBayonet = skin?.id === 'knife_bayonet_gold';
 
   if (knife.style === 'karambit') {
     const clawPts: [number, number][] = [
@@ -795,6 +798,10 @@ export function buildDetailedKnifeModel(
     // Recessed curved fuller groove cleanly seated along the talon blade face
     addPart(g, beveledBoxGeo(0.0088, 0.0038, 0.054, 0.0007), darkSteelMat, 0, 0.012, -0.082, 0.14);
     addPart(g, beveledBoxGeo(0.0082, 0.0036, 0.05, 0.0007), darkSteelMat, 0, -0.004, -0.128, 0.44);
+    // Spine jimping notches near bolster
+    for (let j = 0; j < 4; j++) {
+      addPart(g, beveledBoxGeo(0.009, 0.0032, 0.0036, 0.0005), darkSteelMat, 0, 0.025, -0.046 - j * 0.0075);
+    }
     // Contoured finger-grooved handle + Torx screws
     const karGripPts: [number, number][] = [
       [-0.076, -0.017], [-0.042, -0.011], [-0.012, -0.016], [0.018, -0.011],
@@ -802,11 +809,31 @@ export function buildDetailedKnifeModel(
     ];
     addPart(g, extrudeSideProfile(karGripPts, 0.023, { bevelThickness: 0.003, bevelSize: 0.002, bevelSegments: 2 }), handleMat, 0, 0.002, 0);
     addRivets(g, accentMat, 0.0125, [[-0.026, 0.003], [0.014, 0.003], [0.05, 0.001]], 0.0028);
-    // Bolster collar & chamfered pommel finger ring
+    // Bolster collar & chamfered dual-ring pommel finger ring
     addPart(g, beveledBoxGeo(0.025, 0.04, 0.02, 0.0025), accentMat, 0, 0.004, -0.044);
     addPart(g, beveledBoxGeo(0.018, 0.024, 0.02, 0.002), bladeMat, 0, -0.004, 0.072);
     addPart(g, new THREE.TorusGeometry(0.024, 0.0074, 12, 24), accentMat, 0, -0.007, 0.092, 0, Math.PI / 2);
     addPart(g, new THREE.TorusGeometry(0.024, 0.0042, 10, 24), bladeMat, 0, -0.007, 0.092, 0, Math.PI / 2);
+
+    // Legendary 3D attachments for `knife_karambit_galaxy`
+    if (isGalaxyKarambit) {
+      const galGlowMat = new THREE.MeshStandardMaterial({
+        color: 0xe9d5ff,
+        emissive: 0xa855f7,
+        emissiveIntensity: 1.2,
+        roughness: 0.14,
+        metalness: 0.3,
+      });
+      // Floating mini galaxy orbital ring + star crystal core inside finger ring
+      addPart(g, new THREE.TorusGeometry(0.015, 0.0018, 6, 18), galGlowMat, 0, -0.007, 0.092, 0.45, Math.PI / 2, 0.25);
+      addPart(g, new THREE.OctahedronGeometry(0.0072, 0), galGlowMat, 0, -0.007, 0.092);
+      // Glowing spine inlays along talon curve
+      addPart(g, beveledBoxGeo(0.0092, 0.0028, 0.058, 0.0006), galGlowMat, 0, 0.02, -0.088, 0.16);
+      addPart(g, beveledBoxGeo(0.0086, 0.0026, 0.048, 0.0006), galGlowMat, 0, 0.003, -0.136, 0.42);
+      // Bolster starlight crest
+      addPart(g, new THREE.OctahedronGeometry(0.006, 0), galGlowMat, 0.014, 0.004, -0.044);
+      addPart(g, new THREE.OctahedronGeometry(0.006, 0), galGlowMat, -0.014, 0.004, -0.044);
+    }
   } else if (knife.style === 'butterfly') {
     const spearPts: [number, number][] = [
       [0.0, -0.014], [0.142, -0.013], [0.192, 0.0], [0.142, 0.013], [0.0, 0.014],
@@ -858,6 +885,25 @@ export function buildDetailedKnifeModel(
       addPart(g, new THREE.TorusGeometry(0.0175, 0.0022, 6, 12), darkSteelMat, 0, 0.006, 0.04 - r * 0.018);
     }
     addPart(g, new THREE.CylinderGeometry(0.018, 0.016, 0.016, 12), accentMat, 0, 0.006, 0.06, Math.PI / 2);
+
+    // Legendary 3D attachments for `knife_bayonet_gold`
+    if (isGoldBayonet) {
+      const goldTrimMat = new THREE.MeshStandardMaterial({
+        color: 0xfde047,
+        emissive: 0xb45309,
+        emissiveIntensity: 0.42,
+        metalness: 0.96,
+        roughness: 0.16,
+      });
+      // Sculpted imperial guard wings & pommel crown cap
+      addPart(g, beveledBoxGeo(0.034, 0.014, 0.02, 0.0025), goldTrimMat, 0, 0.044, -0.072);
+      addPart(g, beveledBoxGeo(0.034, 0.014, 0.02, 0.0025), goldTrimMat, 0, -0.022, -0.072);
+      addPart(g, new THREE.OctahedronGeometry(0.012, 0), goldTrimMat, 0, 0.006, 0.072);
+      // Recessed gilded spine filigree strips along both blade sides
+      [-0.0055, 0.0055].forEach((bx) => {
+        addPart(g, beveledBoxGeo(0.0022, 0.005, 0.115, 0.0005), goldTrimMat, bx, 0.02, -0.145);
+      });
+    }
   } else {
     // Tactical Clip-Point Combat Knife with fuller groove, jimping, crossguard & G10 grip
     const bladePts: [number, number][] = [

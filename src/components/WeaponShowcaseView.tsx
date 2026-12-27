@@ -21,7 +21,26 @@ interface ShowcaseCardSpec {
   weaponId: string;
   isKnife: boolean;
   skin: CosmeticSkinDef | null;
+  angleYaw?: number;
+  anglePitch?: number;
   imageUrl?: string;
+}
+
+function createContactShadowTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.48);
+  g.addColorStop(0, 'rgba(0, 0, 0, 0.56)');
+  g.addColorStop(0.55, 'rgba(0, 0, 0, 0.22)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(canvas);
 }
 
 function resolveShowcaseCards(params: URLSearchParams): {
@@ -33,10 +52,11 @@ function resolveShowcaseCards(params: URLSearchParams): {
     rawMode === 'hands' || rawMode === 'ads' || rawMode === 'skins' ? rawMode : 'studio';
   const listParam = params.get('weaponShowcase') ?? 'hero';
   const skinParam = params.get('skin');
+  const multiAngles = params.get('angles') === '3';
 
   let ids: string[];
   if (listParam === 'hero' || listParam === '1' || listParam === '') {
-    ids = ['ak47', 'm4a1s', 'awp', 'deagle', 'glock18'];
+    ids = ['ak47', 'm4a1s', 'm4a4', 'awp', 'deagle', 'usps', 'glock18'];
   } else if (listParam === 'knives') {
     ids = KNIVES.map((k) => k.id);
   } else if (listParam === 'grenades') {
@@ -81,6 +101,14 @@ function resolveShowcaseCards(params: URLSearchParams): {
     knife_tactical: 'knife_tactical_cobalt',
   };
 
+  const angleSpecs: Array<{ label: string; yaw: number; pitch: number }> = multiAngles
+    ? [
+        { label: 'Front 3/4', yaw: 1.06, pitch: 0.11 },
+        { label: 'Side', yaw: Math.PI / 2, pitch: 0.02 },
+        { label: 'Rear 3/4', yaw: -0.96, pitch: 0.18 },
+      ]
+    : [{ label: '', yaw: 1.06, pitch: 0.11 }];
+
   const cards: ShowcaseCardSpec[] = [];
   for (const id of ids) {
     const knifeDef = KNIVES.find((k) => k.id === id);
@@ -90,14 +118,19 @@ function resolveShowcaseCards(params: URLSearchParams): {
       const skin = targetSkinId
         ? COSMETIC_SKINS.find((s) => s.id === targetSkinId) ?? null
         : null;
-      cards.push({
-        key: `${id}-${skin?.id ?? 'default'}-${mode}`,
-        title: knifeDef.nameFa,
-        subtitle: skin ? `${knifeDef.id} · ${skin.nameFa}` : `${knifeDef.id} · ${mode}`,
-        weaponId: id,
-        isKnife: true,
-        skin,
-      });
+      for (const ang of angleSpecs) {
+        const suffix = ang.label ? ` · ${ang.label}` : '';
+        cards.push({
+          key: `${id}-${skin?.id ?? 'default'}-${mode}-${ang.label || 'single'}`,
+          title: knifeDef.nameFa,
+          subtitle: skin ? `${knifeDef.id} · ${skin.nameFa}${suffix}` : `${knifeDef.id} · ${mode}${suffix}`,
+          weaponId: id,
+          isKnife: true,
+          skin,
+          angleYaw: ang.yaw,
+          anglePitch: ang.pitch,
+        });
+      }
       continue;
     }
 
@@ -112,14 +145,19 @@ function resolveShowcaseCards(params: URLSearchParams): {
         ? COSMETIC_SKINS.find((s) => s.id === fid) ?? null
         : COSMETIC_SKINS.find((s) => s.targetId === item.id) ?? null;
     }
-    cards.push({
-      key: `${item.id}-${skin?.id ?? 'default'}-${mode}`,
-      title: item.nameFa,
-      subtitle: skin ? `${item.id} · ${skin.nameFa}` : `${item.id} · ${mode}`,
-      weaponId: item.id,
-      isKnife: false,
-      skin,
-    });
+    for (const ang of angleSpecs) {
+      const suffix = ang.label ? ` · ${ang.label}` : '';
+      cards.push({
+        key: `${item.id}-${skin?.id ?? 'default'}-${mode}-${ang.label || 'single'}`,
+        title: item.nameFa,
+        subtitle: skin ? `${item.id} · ${skin.nameFa}${suffix}` : `${item.id} · ${mode}${suffix}`,
+        weaponId: item.id,
+        isKnife: false,
+        skin,
+        angleYaw: ang.yaw,
+        anglePitch: ang.pitch,
+      });
+    }
   }
 
   return { mode, cards };
@@ -170,12 +208,13 @@ export function WeaponShowcaseView() {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.24;
-    renderer.setClearColor(mode === 'hands' || mode === 'ads' ? 0x26313d : 0x161c24, 1);
+    renderer.toneMappingExposure = 1.28;
+    renderer.setClearColor(mode === 'hands' || mode === 'ads' ? 0x26313d : 0x131922, 1);
     renderer.setSize(w, h, false);
 
     const textures: FpsTextures = createFpsTextures(4);
     const envMap = buildProceduralWeaponEnv(renderer);
+    const shadowTex = createContactShadowTexture();
     const charSkin = CHARACTER_SKINS[0] ?? null;
     const includeHands = mode === 'hands' || mode === 'ads';
 
@@ -185,15 +224,17 @@ export function WeaponShowcaseView() {
       const scene = new THREE.Scene();
       scene.environment = envMap;
 
-      const amb = new THREE.AmbientLight(0xffffff, 0.72);
-      const hemi = new THREE.HemisphereLight(0xdaf0ff, 0x3b352e, 1.2);
-      const key = new THREE.DirectionalLight(0xfff4dd, 2.45);
-      key.position.set(2.4, 3.2, 3.2);
-      const fill = new THREE.DirectionalLight(0x90d4ff, 1.05);
-      fill.position.set(-2.8, 0.8, 2.0);
-      const rim = new THREE.DirectionalLight(0xffcf94, 1.5);
-      rim.position.set(1.2, 2.2, -3.4);
-      scene.add(amb, hemi, key, fill, rim);
+      const amb = new THREE.AmbientLight(0xffffff, 0.7);
+      const hemi = new THREE.HemisphereLight(0xdaf0ff, 0x383129, 1.22);
+      const key = new THREE.DirectionalLight(0xfff4dd, 2.7);
+      key.position.set(2.4, 3.4, 3.2);
+      const fill = new THREE.DirectionalLight(0x88ccff, 1.15);
+      fill.position.set(-2.9, 0.9, 2.0);
+      const rim = new THREE.DirectionalLight(0xffcf94, 1.85);
+      rim.position.set(1.4, 2.4, -3.5);
+      const topBounce = new THREE.DirectionalLight(0xc2e2ff, 0.65);
+      topBounce.position.set(0, 4.0, -0.5);
+      scene.add(amb, hemi, key, fill, rim, topBounce);
 
       const rig = card.isKnife
         ? buildKnifeRig(getKnifeDef(card.weaponId), textures, includeHands, card.skin, charSkin)
@@ -246,8 +287,7 @@ export function WeaponShowcaseView() {
 
         const holder = new THREE.Group();
         holder.add(pivot);
-        // 3/4 broadside showing beveled profile, rails, sights, and hollow muzzle bore
-        holder.rotation.set(0.11, 1.06, 0.03);
+        holder.rotation.set(card.anglePitch ?? 0.11, card.angleYaw ?? 1.06, 0.03);
         scene.add(holder);
 
         holder.updateMatrixWorld(true);
@@ -259,13 +299,31 @@ export function WeaponShowcaseView() {
           }
         });
         rBox.getSize(size);
+
+        // Soft radial studio contact shadow beneath the weapon
+        if (shadowTex) {
+          const shadowMat = new THREE.MeshBasicMaterial({
+            map: shadowTex,
+            transparent: true,
+            depthWrite: false,
+            opacity: 0.72,
+          });
+          const shadowPlane = new THREE.Mesh(
+            new THREE.PlaneGeometry(Math.max(size.x * 1.25, 0.25), Math.max(size.z * 1.6, 0.22)),
+            shadowMat,
+          );
+          shadowPlane.rotation.x = -Math.PI / 2;
+          shadowPlane.position.set(0, -size.y * 0.62, 0);
+          scene.add(shadowPlane);
+        }
+
         const vFov = THREE.MathUtils.degToRad(camera.fov);
         const hFov = 2 * Math.atan(Math.tan(vFov / 2) * (w / h));
         const distV = (size.y * 0.62) / Math.tan(vFov / 2);
         const distH = (size.x * 0.58) / Math.tan(hFov / 2);
         const dist = Math.max(distV, distH, 0.34) + size.z * 0.45;
-        camera.position.set(0, dist * 0.04, dist);
-        camera.lookAt(0, 0, 0);
+        camera.position.set(0, dist * 0.05, dist);
+        camera.lookAt(0, -size.y * 0.02, 0);
       }
 
       renderer.render(scene, camera);
@@ -277,6 +335,7 @@ export function WeaponShowcaseView() {
 
     setRenderedCards(out);
 
+    shadowTex?.dispose();
     textures.dispose();
     envMap.dispose();
     renderer.dispose();
@@ -304,7 +363,7 @@ export function WeaponShowcaseView() {
               key={card.key}
               className="relative flex flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-xl"
             >
-              <div className="relative aspect-[16/10] w-full bg-[#161c24]">
+              <div className="relative aspect-[16/10] w-full bg-[#131922]">
                 {card.imageUrl && (
                   <img
                     src={card.imageUrl}

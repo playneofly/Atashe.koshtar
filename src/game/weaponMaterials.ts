@@ -15,6 +15,8 @@ export interface WeaponMaterialPalette {
   polymerMat: THREE.MeshStandardMaterial;
   /** Oiled walnut / laminated wood for AK, Sawed-Off, R8, Berettas */
   woodMat: THREE.MeshStandardMaterial;
+  /** Stitched pebbled leather for tactical wraps, slings, and grip panels */
+  leatherMat: THREE.MeshStandardMaterial;
   /** Recessed dark steel for ports, pins, gas blocks, and sight housings */
   darkMetalMat: THREE.MeshStandardMaterial;
   /** Polished chrome / stainless for bolts, carriers, Deagle ribs, triggers */
@@ -36,6 +38,148 @@ export interface WeaponMaterialPalette {
   tritiumFrontMat: THREE.MeshBasicMaterial;
   /** Cloth tape / wick material */
   tapeMat: THREE.MeshStandardMaterial;
+}
+
+interface ProceduralLeatherMaps {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+}
+
+let cachedLeatherMaps: ProceduralLeatherMaps | null = null;
+
+function pseudoNoise(x: number, y: number, seed: number): number {
+  const n = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+/**
+ * Generates and caches a procedural stitched pebbled leather PBR texture set
+ * (albedo, roughness, normal). Returns null in non-DOM test environments.
+ */
+export function getProceduralLeatherMaps(): ProceduralLeatherMaps | null {
+  if (cachedLeatherMaps) return cachedLeatherMaps;
+  if (typeof document === 'undefined') return null;
+
+  const size = 256;
+  const heightField = new Float32Array(size * size);
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const aCtx = albedoCanvas.getContext('2d');
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d');
+
+  const normCanvas = document.createElement('canvas');
+  normCanvas.width = size;
+  normCanvas.height = size;
+  const nCtx = normCanvas.getContext('2d');
+
+  if (!aCtx || !rCtx || !nCtx) return null;
+
+  const aImg = aCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+  const nImg = nCtx.createImageData(size, size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = y * size + x;
+      const p4 = idx * 4;
+
+      // Multi-scale pebbled leather cell grain + diagonal crease patina
+      const g1 = Math.sin(x * 0.29 + pseudoNoise(Math.floor(x / 8), Math.floor(y / 8), 1) * 4.2) *
+                 Math.cos(y * 0.27 + pseudoNoise(Math.floor(x / 8), Math.floor(y / 8), 2) * 4.2);
+      const g2 = (pseudoNoise(x, y, 7) - 0.5) * 0.26;
+      const crease = Math.pow(Math.abs(Math.sin((x + y * 0.55) * 0.048)), 10) * -0.22;
+      const pebble = Math.max(0, Math.min(1, 0.55 + g1 * 0.24 + g2 + crease));
+      heightField[idx] = pebble;
+
+      // Twin edge stitching seams along top/bottom wrap borders
+      const nearSeam = y === 18 || y === 19 || y === size - 19 || y === size - 20;
+      const stitchDash = (x % 16) >= 3 && (x % 16) <= 11;
+      const isStitch = nearSeam && stitchDash;
+      const isStitchHole = nearSeam && ((x % 16) === 2 || (x % 16) === 12);
+
+      // Base saddle-brown leather with subtle sheen variation
+      const wear = Math.max(0, 1 - Math.abs(x - size * 0.5) / (size * 0.55)) * 12;
+      let r = 82 + pebble * 36 + wear * 0.7;
+      let g = 49 + pebble * 23 + wear * 0.45;
+      let b = 29 + pebble * 14 + wear * 0.25;
+
+      if (isStitch) {
+        r = 196;
+        g = 158;
+        b = 104;
+        heightField[idx] = 0.96;
+      } else if (isStitchHole) {
+        r *= 0.42;
+        g *= 0.42;
+        b *= 0.42;
+        heightField[idx] = 0.1;
+      }
+
+      aImg.data[p4] = Math.max(0, Math.min(255, Math.round(r)));
+      aImg.data[p4 + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      aImg.data[p4 + 2] = Math.max(0, Math.min(255, Math.round(b)));
+      aImg.data[p4 + 3] = 255;
+
+      // Roughness: pebbles slightly satin (0.48), creases matte (0.80)
+      const roughVal = isStitch
+        ? 198
+        : Math.max(118, Math.min(212, Math.round(205 - pebble * 74)));
+      rImg.data[p4] = roughVal;
+      rImg.data[p4 + 1] = roughVal;
+      rImg.data[p4 + 2] = roughVal;
+      rImg.data[p4 + 3] = 255;
+    }
+  }
+
+  // Sobel tangent-space normal map from heightField
+  const strength = 2.6;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const ym = (y - 1 + size) % size;
+      const yp = (y + 1) % size;
+
+      const dx = (heightField[y * size + xp] - heightField[y * size + xm]) * strength;
+      const dy = (heightField[yp * size + x] - heightField[ym * size + x]) * strength;
+      const dz = 1.0;
+      const len = Math.hypot(dx, dy, dz) || 1;
+
+      const p4 = (y * size + x) * 4;
+      nImg.data[p4] = Math.round(((-dx / len) * 0.5 + 0.5) * 255);
+      nImg.data[p4 + 1] = Math.round(((-dy / len) * 0.5 + 0.5) * 255);
+      nImg.data[p4 + 2] = Math.round(((dz / len) * 0.5 + 0.5) * 255);
+      nImg.data[p4 + 3] = 255;
+    }
+  }
+
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+  nCtx.putImageData(nImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(albedoCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+
+  const normalMap = new THREE.CanvasTexture(normCanvas);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+
+  cachedLeatherMaps = { map, roughnessMap, normalMap };
+  return cachedLeatherMaps;
 }
 
 export function resolveSkinPatternMap(
@@ -65,6 +209,7 @@ export function createWeaponMaterialPalette(
     ? textures?.saturnConstellationTex ?? resolveSkinPatternMap(skin, textures)
     : resolveSkinPatternMap(skin, textures);
   const skinRoughMap = resolveSkinRoughMap(skin, textures);
+  const leatherMaps = getProceduralLeatherMaps();
   const usePhysical = Boolean(skin && (skin.tier === 'mythic' || skin.tier === 'legendary'));
 
   // When a layered skin texture is active, keep base color light enough that the painted layer reads richly without washing out
@@ -80,37 +225,40 @@ export function createWeaponMaterialPalette(
     ? new THREE.MeshPhysicalMaterial({
         color: primaryTint,
         metalness: skin ? skin.metalness : ms.metalness,
-        roughness: isSaturnAwp ? 0.16 : skin ? skin.roughness : ms.roughness,
+        roughness: isSaturnAwp ? 0.14 : skin ? skin.roughness : ms.roughness,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.1,
+        clearcoatRoughness: 0.08,
         reflectivity: 1.0,
+        envMapIntensity: 1.32,
         map: skinPatternMap,
         roughnessMap: skinRoughMap,
         normalMap: textures?.gunMetalNormalTex ?? null,
-        normalScale: new THREE.Vector2(0.35, 0.35),
+        normalScale: new THREE.Vector2(0.42, 0.42),
         emissive: isSaturnAwp ? 0x3b0764 : skin?.emissiveColor ?? 0x000000,
-        emissiveIntensity: isSaturnAwp ? 0.24 : skin?.emissiveIntensity ? skin.emissiveIntensity * 0.35 : 0,
+        emissiveIntensity: isSaturnAwp ? 0.28 : skin?.emissiveIntensity ? skin.emissiveIntensity * 0.42 : 0,
       })
     : new THREE.MeshStandardMaterial({
         color: primaryTint,
         metalness: skin ? skin.metalness : ms.metalness,
         roughness: skin ? skin.roughness : ms.roughness,
+        envMapIntensity: 1.18,
         map: skinPatternMap,
         roughnessMap: skinRoughMap,
         normalMap: textures?.gunMetalNormalTex ?? null,
-        normalScale: new THREE.Vector2(0.4, 0.4),
+        normalScale: new THREE.Vector2(0.46, 0.46),
         emissive: skin?.emissiveColor ?? 0x000000,
         emissiveIntensity: skin?.emissiveIntensity ? skin.emissiveIntensity * 0.35 : 0,
       });
 
   const bluedSteelMat = new THREE.MeshStandardMaterial({
-    color: skin && skin.tier === 'legendary' ? 0x262e3d : 0x222933,
-    metalness: 0.9,
-    roughness: 0.26,
+    color: skin && skin.tier === 'legendary' ? 0x2a3344 : 0x222a35,
+    metalness: 0.92,
+    roughness: 0.24,
+    envMapIntensity: 1.25,
     map: textures?.gunMetalTex ?? null,
     roughnessMap: textures?.metalRoughTex ?? null,
     normalMap: textures?.gunMetalNormalTex ?? null,
-    normalScale: new THREE.Vector2(0.42, 0.42),
+    normalScale: new THREE.Vector2(0.46, 0.46),
   });
 
   const secTint = skin
@@ -124,34 +272,47 @@ export function createWeaponMaterialPalette(
   const secMat = usePhysical
     ? new THREE.MeshPhysicalMaterial({
         color: secTint,
-        metalness: 0.72,
-        roughness: 0.24,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.14,
+        metalness: 0.74,
+        roughness: 0.22,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.12,
+        envMapIntensity: 1.24,
         map: isSaturnAwp ? textures?.saturnConstellationTex ?? skinPatternMap : skinPatternMap,
         roughnessMap: skinRoughMap,
         emissive: isSaturnAwp ? 0x240b36 : 0x000000,
-        emissiveIntensity: isSaturnAwp ? 0.18 : 0,
+        emissiveIntensity: isSaturnAwp ? 0.2 : 0,
       })
     : new THREE.MeshStandardMaterial({
         color: secTint,
         metalness: ms.woodColor && !skin ? 0.06 : Math.min(0.68, (skin ? skin.metalness : ms.metalness) * 0.65),
         roughness: ms.woodColor && !skin ? 0.56 : Math.max(0.28, (skin ? skin.roughness : ms.roughness) + 0.14),
+        envMapIntensity: 1.12,
         map: ms.woodColor && !skin ? textures?.woodGrainTex ?? null : skin ? skinPatternMap : textures?.polymerTex ?? null,
         roughnessMap: skin ? skinRoughMap : null,
         bumpMap: ms.woodColor || skin ? null : textures?.polymerBumpTex ?? null,
         bumpScale: ms.woodColor || skin ? 0 : 0.0045,
         normalMap: ms.woodColor && !skin ? textures?.woodNormalTex ?? null : null,
-        normalScale: new THREE.Vector2(0.45, 0.45),
+        normalScale: new THREE.Vector2(0.5, 0.5),
       });
 
   const woodMat = new THREE.MeshStandardMaterial({
     color: skin ? new THREE.Color(skin.secondaryColor).lerp(new THREE.Color(0x9a5b2e), 0.35) : ms.woodColor ?? 0x8f4e26,
     metalness: skin ? 0.32 : 0.04,
-    roughness: skin ? 0.42 : 0.54,
+    roughness: skin ? 0.42 : 0.52,
     map: skin ? skinPatternMap : textures?.woodGrainTex ?? null,
     normalMap: textures?.woodNormalTex ?? null,
-    normalScale: new THREE.Vector2(0.48, 0.48),
+    normalScale: new THREE.Vector2(0.54, 0.54),
+  });
+
+  const leatherMat = new THREE.MeshStandardMaterial({
+    color: skin ? new THREE.Color(skin.secondaryColor).lerp(new THREE.Color(0x5c3822), 0.65) : 0x6b3f24,
+    metalness: 0.05,
+    roughness: 0.66,
+    envMapIntensity: 0.9,
+    map: leatherMaps?.map ?? textures?.gripTapeTex ?? null,
+    roughnessMap: leatherMaps?.roughnessMap ?? null,
+    normalMap: leatherMaps?.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.72, 0.72),
   });
 
   const polymerMat = new THREE.MeshStandardMaterial({
@@ -160,38 +321,42 @@ export function createWeaponMaterialPalette(
     roughness: 0.78,
     map: textures?.polymerTex ?? null,
     bumpMap: textures?.polymerBumpTex ?? null,
-    bumpScale: 0.0055,
+    bumpScale: 0.0058,
   });
 
   const darkMetalMat = new THREE.MeshStandardMaterial({
     color: 0x171b21,
-    metalness: 0.82,
-    roughness: 0.34,
+    metalness: 0.84,
+    roughness: 0.32,
+    envMapIntensity: 1.15,
     map: textures?.gunMetalTex ?? null,
     roughnessMap: textures?.metalRoughTex ?? null,
     normalMap: textures?.gunMetalNormalTex ?? null,
-    normalScale: new THREE.Vector2(0.32, 0.32),
+    normalScale: new THREE.Vector2(0.38, 0.38),
   });
 
   const accentMat = new THREE.MeshStandardMaterial({
     color: skin ? skin.accentColor : ms.accentColor,
-    metalness: 0.84,
-    roughness: 0.22,
+    metalness: 0.86,
+    roughness: 0.2,
+    envMapIntensity: 1.25,
     emissive: skin?.emissiveColor ?? 0x000000,
     emissiveIntensity: skin?.emissiveIntensity ?? 0,
   });
 
   const brassMat = new THREE.MeshStandardMaterial({
     color: 0xe6bf55,
-    metalness: 0.94,
-    roughness: 0.2,
+    metalness: 0.95,
+    roughness: 0.18,
+    envMapIntensity: 1.25,
     map: textures?.brassTex ?? null,
   });
 
   const chromeMat = new THREE.MeshStandardMaterial({
     color: skin && skin.tier === 'legendary' ? 0xffe082 : 0xe3e8ee,
-    metalness: 0.96,
-    roughness: 0.14,
+    metalness: 0.97,
+    roughness: 0.13,
+    envMapIntensity: 1.35,
     map: textures?.chromeTex ?? null,
     roughnessMap: textures?.metalRoughTex ?? null,
   });
@@ -238,6 +403,7 @@ export function createWeaponMaterialPalette(
     secMat,
     polymerMat,
     woodMat,
+    leatherMat,
     darkMetalMat,
     chromeMat,
     brassMat,
@@ -269,6 +435,7 @@ export function addArticulatedGlovedHand(
   fingerCurl = 1.0,
 ): void {
   const isRight = pose.endsWith('_right');
+  const leatherMaps = getProceduralLeatherMaps();
   const sleeveMat = new THREE.MeshStandardMaterial({
     color: charSkin ? new THREE.Color(charSkin.sleeveColor).multiplyScalar(0.68) : 0x173c5c,
     roughness: 0.86,
@@ -292,10 +459,13 @@ export function addArticulatedGlovedHand(
     map: textures?.polymerTex ?? null,
   });
   const padMat = new THREE.MeshStandardMaterial({
-    color: 0x2e343d,
-    roughness: 0.86,
+    color: charSkin ? new THREE.Color(charSkin.gloveColor).multiplyScalar(0.85) : 0x3b2a20,
+    roughness: 0.68,
     metalness: 0.04,
-    map: textures?.gripTapeTex ?? null,
+    map: leatherMaps?.map ?? textures?.gripTapeTex ?? null,
+    roughnessMap: leatherMaps?.roughnessMap ?? null,
+    normalMap: leatherMaps?.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
   });
 
   // Forearm sleeve oriented smoothly from armStart toward wristPos
@@ -441,7 +611,7 @@ export function addArticulatedGlovedHand(
   th2.position.y = 0.009;
   thumbTip.add(th2);
 
-  // Subtle palm heel leather reinforcement facing weapon grip
+  // Subtle palm heel stitched leather reinforcement facing weapon grip
   const palmHeel = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.036, 0.046), padMat);
   palmHeel.position.set(sideSign * -0.024, -0.004, -0.01);
   hand.add(palmHeel);
