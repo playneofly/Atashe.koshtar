@@ -2,7 +2,7 @@ import { ArsenalItem, GrenadeKind, WeaponCategory, WeaponSubType } from './arsen
 
 export type GameMode = 'title' | 'playing' | 'paused' | 'match_end';
 export type RoundPhase = 'buy' | 'live' | 'round_end';
-export type MapId = 'harbor' | 'desert' | 'industrial';
+export type MapId = 'harbor' | 'desert' | 'industrial' | 'karvansara';
 export type BotDifficulty = 'easy' | 'medium' | 'hard' | 'pro';
 export type QualityLevel = 'low' | 'medium' | 'high';
 export type TeamId = 'blue' | 'red';
@@ -52,9 +52,10 @@ export interface SolidBox {
   maxY: number;
   minZ: number;
   maxZ: number;
-  kind: 'wall' | 'building' | 'container' | 'crate' | 'bridge';
+  kind: 'wall' | 'building' | 'container' | 'crate' | 'bridge' | 'ground';
   color?: number;
   blocksBullets: boolean;
+  hiddenVisual?: boolean;
 }
 
 export interface RampDef {
@@ -67,6 +68,18 @@ export interface RampDef {
   yLow: number;
   yHigh: number;
   lowSide: 'min' | 'max';
+  hiddenVisual?: boolean;
+}
+
+export interface MapCalloutZone {
+  nameFa: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  minY?: number;
+  maxY?: number;
+  priority?: number;
 }
 
 export interface SpawnPoint {
@@ -122,6 +135,9 @@ export interface ArenaMapData {
   bombSites: [BombSiteDef, BombSiteDef];
   waypoints: WaypointNode[];
   propSpots: { x: number; y: number; z: number; kind: 'barrel' | 'cone' | 'bollard' | 'bush'; rot: number; scale: number }[];
+  calloutZones?: MapCalloutZone[];
+  reservoirBounds?: { minX: number; maxX: number; minZ: number; maxZ: number };
+  qanatSegments?: { minX: number; maxX: number; minZ: number; maxZ: number }[];
 }
 
 export interface KillFeedEntry {
@@ -198,6 +214,7 @@ export interface HudSnapshot {
   mode: GameMode;
   mapId: MapId;
   mapNameFa: string;
+  calloutFa: string;
   roundPhase: RoundPhase;
   roundNumber: number;
   roundsToWin: number;

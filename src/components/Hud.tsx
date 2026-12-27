@@ -166,17 +166,27 @@ export function Hud({
       <div className="relative z-30 flex items-start justify-between safe-hud-pad sm:p-3 gap-2">
         {/* Top-right (RTL start): Minimap + HP/Armor/Cash */}
         <div className="flex items-start gap-2">
-          <Minimap
-            map={map}
-            blips={hud.minimapBlips}
-            playerX={hud.playerX}
-            playerZ={hud.playerZ}
-            playerYaw={hud.playerYaw}
-            bombPlanted={hud.bombPlanted}
-            plantedSiteId={hud.plantedSiteId}
-            bombDropped={hud.bombDropped}
-            bombPos={hud.bombPos}
-          />
+          <div className="flex flex-col items-center gap-1 shrink-0">
+            <Minimap
+              map={map}
+              blips={hud.minimapBlips}
+              playerX={hud.playerX}
+              playerZ={hud.playerZ}
+              playerYaw={hud.playerYaw}
+              bombPlanted={hud.bombPlanted}
+              plantedSiteId={hud.plantedSiteId}
+              bombDropped={hud.bombDropped}
+              bombPos={hud.bombPos}
+            />
+            {hud.calloutFa && (
+              <div
+                data-testid="hud-callout"
+                className="w-[86px] sm:w-[112px] text-center px-1.5 py-0.5 rounded-lg bg-[#1A1820]/85 border border-[#FFD54F]/75 text-[#FFD54F] text-[9px] sm:text-[10px] font-black leading-tight truncate"
+              >
+                {hud.calloutFa}
+              </div>
+            )}
+          </div>
           <div className="flex flex-col gap-1 min-w-[126px] sm:min-w-[158px]">
             <div className="comic-box bg-[#FFFDF2]/94 rounded-xl px-2 py-1">
               <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-black text-[#1A1820] mb-0.5">

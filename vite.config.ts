@@ -52,7 +52,9 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         },
         devOptions: {
-          enabled: true,
+          // vite-plugin-pwa dev registration calls import.meta.hot.send over HMR WS,
+          // which throws TypeError in @vite/client when DISABLE_HMR=true.
+          enabled: process.env.DISABLE_HMR !== 'true',
           type: 'module',
         },
       }),

@@ -325,7 +325,7 @@ export function OnlineLobbyView({
 
           <div className="flex flex-col gap-1">
             <span className="text-[10px] text-[#57606F]">نقشه</span>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-2 gap-1">
               {MAP_LIST.map((m) => (
                 <button
                   key={m.id}

@@ -39,7 +39,14 @@ export function Minimap({
     const toY = (wz: number) => size * 0.5 + wz * scale;
 
     ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = map.id === 'desert' ? '#F0D5A8' : map.id === 'industrial' ? '#B0BEC5' : '#E8D5B0';
+    ctx.fillStyle =
+      map.id === 'karvansara'
+        ? '#E7C58D'
+        : map.id === 'desert'
+          ? '#F0D5A8'
+          : map.id === 'industrial'
+            ? '#B0BEC5'
+            : '#E8D5B0';
     ctx.fillRect(0, 0, size, size);
 
     ctx.strokeStyle = 'rgba(26,24,32,0.09)';
@@ -55,21 +62,58 @@ export function Minimap({
       ctx.stroke();
     }
 
-    // Ramps
+    // Sunken Site B Reservoir & Underground Qanat Tunnel overlays (Karvansara)
+    if (map.reservoirBounds) {
+      const rb = map.reservoirBounds;
+      ctx.fillStyle = 'rgba(78, 59, 41, 0.38)';
+      ctx.fillRect(toX(rb.minX), toY(rb.minZ), (rb.maxX - rb.minX) * scale, (rb.maxZ - rb.minZ) * scale);
+      ctx.strokeStyle = '#6D4C2F';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(toX(rb.minX), toY(rb.minZ), (rb.maxX - rb.minX) * scale, (rb.maxZ - rb.minZ) * scale);
+    }
+    if (map.qanatSegments && map.qanatSegments.length > 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 76, 92, 0.28)';
+      ctx.strokeStyle = '#1E88A8';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2.5, 2]);
+      for (const seg of map.qanatSegments) {
+        ctx.fillRect(toX(seg.minX), toY(seg.minZ), (seg.maxX - seg.minX) * scale, (seg.maxZ - seg.minZ) * scale);
+        ctx.strokeRect(toX(seg.minX), toY(seg.minZ), (seg.maxX - seg.minX) * scale, (seg.maxZ - seg.minZ) * scale);
+      }
+      ctx.restore();
+    }
+
+    // Ramps / Stairs
     ctx.fillStyle = '#6B7E91';
     for (const r of map.ramps) {
       ctx.fillRect(toX(r.minX), toY(r.minZ), (r.maxX - r.minX) * scale, (r.maxZ - r.minZ) * scale);
     }
 
-    // Solid map structures
+    // Solid map structures (skip terrain base ground slabs & subtle tint for walkable roof ring)
     for (const b of map.solids) {
-      if (b.kind === 'wall') ctx.fillStyle = '#57606F';
+      if (b.kind === 'ground') continue;
+      if (b.id.startsWith('kv-roof-') && !b.id.includes('par')) {
+        ctx.fillStyle = 'rgba(196, 149, 86, 0.42)';
+      } else if (b.kind === 'wall') ctx.fillStyle = '#57606F';
       else if (b.kind === 'bridge') ctx.fillStyle = '#2E8B99';
       else if (b.kind === 'building') ctx.fillStyle = '#D98C3E';
       else if (b.kind === 'container') ctx.fillStyle = '#C0392B';
       else ctx.fillStyle = '#B87333';
 
       ctx.fillRect(toX(b.minX), toY(b.minZ), (b.maxX - b.minX) * scale, (b.maxZ - b.minZ) * scale);
+    }
+
+    if (map.id === 'karvansara') {
+      // Dry octagonal turquoise courtyard fountain at center
+      ctx.fillStyle = '#2E8B99';
+      ctx.beginPath();
+      ctx.arc(toX(0), toY(0), Math.max(3, 3.0 * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#DFBA83';
+      ctx.beginPath();
+      ctx.arc(toX(0), toY(0), Math.max(1.5, 1.3 * scale), 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Bomb Sites A & B rings

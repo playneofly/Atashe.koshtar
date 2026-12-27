@@ -27,12 +27,14 @@ function box(
 }
 
 export const MAP_LIST: { id: MapId; nameFa: string; descFa: string; accent: string }[] = [
+  { id: 'karvansara', nameFa: 'کاروانسرا', descFa: 'کاروانسرای کویری با حیاط طبقاتی، بازار ادویه، آب‌انبار ویران و تونل قنات', accent: '#E8A848' },
   { id: 'harbor', nameFa: 'اسکله آفتاب', descFa: 'محوطه ساحلی، پل مرکزی و کانتینرهای رنگی', accent: '#4FC3F7' },
   { id: 'desert', nameFa: 'بازار شن', descFa: 'کوچه‌های سنگی، طاق‌های آفتابی و خط اسنایپ', accent: '#F4A261' },
   { id: 'industrial', nameFa: 'انبار فولاد', descFa: 'سکوهای فلزی، سیلوی انبار و درگیری نزدیک', accent: '#90A4AE' },
 ];
 
 export function buildArenaMap(mapId: MapId = 'harbor'): ArenaMapData {
+  if (mapId === 'karvansara') return buildKarvansaraMap();
   if (mapId === 'desert') return buildDesertMap();
   if (mapId === 'industrial') return buildIndustrialMap();
   return buildHarborMap();
@@ -395,4 +397,308 @@ function buildIndustrialMap(): ArenaMapData {
       { x: 28, y: 0, z: 0, kind: 'bollard', rot: 0, scale: 1.0 },
     ],
   };
+}
+
+function groundSlab(id: string, minX: number, maxX: number, minZ: number, maxZ: number, minY = -0.8, maxY = 2.6): SolidBox {
+  return {
+    id,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    minZ,
+    maxZ,
+    kind: 'ground',
+    color: 0xd9b37c,
+    blocksBullets: true,
+    hiddenVisual: true,
+  };
+}
+
+function solidSpan(
+  id: string,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+  kind: SolidBox['kind'],
+  color: number,
+  hiddenVisual = true,
+): SolidBox {
+  return {
+    id,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    minZ,
+    maxZ,
+    kind,
+    color,
+    blocksBullets: true,
+    hiddenVisual,
+  };
+}
+
+function buildKarvansaraMap(): ArenaMapData {
+  const S = 36;
+  const G = 2.6; // Main desert ground terrace elevation (Site B Reservoir & Qanat floor are sunken at y = 0.0)
+
+  const solids: SolidBox[] = [
+    // Outer desert fortress perimeter walls (rendered seamlessly with battlements in karvansaraVisuals)
+    solidSpan('kv-wall-n', -(S + 1.6), S + 1.6, -0.8, 8.4, -S - 1.6, -S, 'wall', 0xc99c62),
+    solidSpan('kv-wall-s', -(S + 1.6), S + 1.6, -0.8, 8.4, S, S + 1.6, 'wall', 0xc99c62),
+    solidSpan('kv-wall-w', -S - 1.6, -S, -0.8, 8.4, -(S + 1.6), S + 1.6, 'wall', 0xc99c62),
+    solidSpan('kv-wall-e', S, S + 1.6, -0.8, 8.4, -(S + 1.6), S + 1.6, 'wall', 0xc99c62),
+
+    // Watertight ground terrace slabs at y = 2.6 around the sunken Site B Reservoir & Qanat Tunnel (y = 0.0)
+    groundSlab('kv-gnd-east', -11.5, S, -S, S),
+    groundSlab('kv-gnd-farwest', -S, -29.0, -S, S),
+    groundSlab('kv-gnd-nw', -29.0, -11.5, -S, -19.0),
+    groundSlab('kv-gnd-nw-l', -29.0, -24.5, -19.0, -12.0),
+    groundSlab('kv-gnd-nw-r', -20.5, -11.5, -19.0, -12.0),
+    groundSlab('kv-gnd-b-northcol', -15.5, -11.5, -12.0, -3.2),
+    groundSlab('kv-gnd-b-pier', -15.5, -11.5, 0.8, 2.0),
+    // Underground Qanat ceiling slabs (y = 2.25 .. 2.6 -> 2.25m clear headroom below, walkable at 2.6m above)
+    groundSlab('kv-qanat-turn-ceil', -15.5, -11.5, 2.0, 6.0, 2.25, G),
+    groundSlab('kv-qanat-ceil', -15.5, -11.5, 6.0, 19.0, 2.25, G),
+    groundSlab('kv-gnd-sw-mid', -29.0, -15.5, 6.0, 19.0),
+    groundSlab('kv-gnd-sw-ramp-l', -29.0, -15.5, 19.0, 26.5),
+    groundSlab('kv-gnd-sw-base', -29.0, -11.5, 26.5, S),
+
+    // Central Caravanserai Courtyard walls with 4 wide arched entrances (N/S/E/W)
+    solidSpan('kv-cy-n-w', -11.5, -2.2, G, 6.0, -11.5, -9.8, 'building', 0xd6aa70),
+    solidSpan('kv-cy-n-e', 2.2, 11.5, G, 6.0, -11.5, -9.8, 'building', 0xd6aa70),
+    solidSpan('kv-cy-n-arch', -2.2, 2.2, 5.4, 6.0, -11.5, -9.8, 'building', 0x2e8b99),
+
+    solidSpan('kv-cy-s-w', -11.5, -2.2, G, 6.0, 9.8, 11.5, 'building', 0xd6aa70),
+    solidSpan('kv-cy-s-e', 2.2, 11.5, G, 6.0, 9.8, 11.5, 'building', 0xd6aa70),
+    solidSpan('kv-cy-s-arch', -2.2, 2.2, 5.4, 6.0, 9.8, 11.5, 'building', 0x2e8b99),
+
+    solidSpan('kv-cy-w-n', -11.5, -9.8, G, 6.0, -9.8, -2.2, 'building', 0xd6aa70),
+    solidSpan('kv-cy-w-s', -11.5, -9.8, G, 6.0, 2.2, 9.8, 'building', 0xd6aa70),
+    solidSpan('kv-cy-w-arch', -11.5, -9.8, 5.4, 6.0, -2.2, 2.2, 'building', 0x2e8b99),
+
+    solidSpan('kv-cy-e-n', 9.8, 11.5, G, 6.0, -9.8, -2.2, 'building', 0xd6aa70),
+    solidSpan('kv-cy-e-s', 9.8, 11.5, G, 6.0, 2.2, 9.8, 'building', 0xd6aa70),
+    solidSpan('kv-cy-e-arch', 9.8, 11.5, 5.4, 6.0, -2.2, 2.2, 'building', 0x2e8b99),
+
+    // Walkable Courtyard Roof Ring at y = 6.2 (with corner stair landings)
+    solidSpan('kv-roof-n', -11.5, 11.5, 5.8, 6.2, -11.5, -6.8, 'bridge', 0xc99c62),
+    solidSpan('kv-roof-s', -11.5, 11.5, 5.8, 6.2, 6.8, 11.5, 'bridge', 0xc99c62),
+    solidSpan('kv-roof-w', -11.5, -6.8, 5.8, 6.2, -6.8, 6.8, 'bridge', 0xc99c62),
+    solidSpan('kv-roof-e', 6.8, 11.5, 5.8, 6.2, -6.8, 6.8, 'bridge', 0xc99c62),
+    solidSpan('kv-roof-land-nw', -14.2, -11.5, 5.8, 6.2, -9.8, -6.8, 'bridge', 0xc99c62),
+    solidSpan('kv-roof-land-se', 11.5, 14.2, 5.8, 6.2, 6.8, 9.8, 'bridge', 0xc99c62),
+    // Roof tactical parapet cover segments (waist-high)
+    solidSpan('kv-roof-par-n', -5.2, 5.2, 6.2, 7.15, -7.25, -6.8, 'crate', 0xb6864c),
+    solidSpan('kv-roof-par-s', -5.2, 5.2, 6.2, 7.15, 6.8, 7.25, 'crate', 0xb6864c),
+    solidSpan('kv-roof-par-w', -7.25, -6.8, 6.2, 7.15, -4.5, 4.5, 'crate', 0xb6864c),
+    solidSpan('kv-roof-par-e', 6.8, 7.25, 6.2, 7.15, -4.5, 4.5, 'crate', 0xb6864c),
+
+    // Dry Fountain in Center Courtyard (low step + central dry spire breaking cross-mid spawn lines)
+    solidSpan('kv-fountain-rim', -2.8, 2.8, G, G + 0.55, -2.8, 2.8, 'crate', 0x2e8b99),
+    solidSpan('kv-fountain-spire', -1.2, 1.2, G + 0.55, 6.2, -1.2, 1.2, 'building', 0xdfba83),
+
+    // North Fortress Gatehouse & Anti-Spawn-LOS Screen Walls (Defenders spawn at Z = -28..-32)
+    solidSpan('kv-gate-n-l', -13.5, -6.8, G, 7.8, -26.5, -22.5, 'building', 0xc99c62),
+    solidSpan('kv-gate-n-r', 6.8, 13.5, G, 7.8, -26.5, -22.5, 'building', 0xc99c62),
+    solidSpan('kv-screen-n', -5.2, 5.2, G, 6.9, -18.6, -16.8, 'building', 0xd6aa70),
+
+    // South Caravan Camp & Anti-Spawn-LOS Screen Wall (Attackers spawn at Z = +28..+32)
+    solidSpan('kv-screen-s', -5.2, 5.2, G, 6.9, 16.8, 18.6, 'building', 0xd6aa70),
+    solidSpan('kv-camp-w', -22.0, -17.5, G, G + 2.4, 24.5, 27.5, 'crate', 0xa66e38),
+    solidSpan('kv-camp-e', 17.5, 22.0, G, G + 2.4, 24.5, 27.5, 'crate', 0xa66e38),
+    solidSpan('kv-camp-tent-c', -1.8, 1.8, G, G + 2.2, 23.0, 25.0, 'crate', 0xb85a3a),
+
+    // Site A (East): Spice Bazaar Stalls, Covered Bazaar Alley Walls & Upper Balcony
+    solidSpan('kv-alley-w', 14.2, 15.6, G, 5.8, 5.0, 18.5, 'building', 0xd6aa70),
+    solidSpan('kv-alley-e', 20.4, 21.8, G, 5.8, 7.0, 18.5, 'building', 0xd6aa70),
+    solidSpan('kv-a-stall-nw', 16.5, 19.6, G, G + 2.6, -6.2, -3.4, 'crate', 0xc86432),
+    solidSpan('kv-a-stall-se', 23.8, 26.6, G, G + 1.85, 1.8, 4.4, 'crate', 0x2e8b99),
+    solidSpan('kv-a-north-cut', 16.0, 25.5, G, 5.8, -11.5, -9.8, 'building', 0xd6aa70),
+    // Site A Balcony (walkable at y = 5.4) + parapet
+    solidSpan('kv-a-balcony', 27.5, 33.5, 5.0, 5.4, -9.5, -2.5, 'bridge', 0xb6864c),
+    solidSpan('kv-a-balc-par', 27.5, 28.1, 5.4, 6.35, -8.8, -3.2, 'crate', 0x2e8b99),
+
+    // Open Dune Road (Far East lane + cover breaking sniper lines)
+    solidSpan('kv-dune-rock1', 28.5, 32.5, G, G + 2.2, 12.5, 15.5, 'crate', 0xc2955e),
+    solidSpan('kv-dune-rock2', 29.0, 32.2, G, G + 1.9, 1.5, 4.2, 'crate', 0xc2955e),
+    solidSpan('kv-dune-wall-n', 27.2, 31.0, G, G + 2.4, -20.5, -18.5, 'wall', 0xc99c62),
+
+    // Site B (West): Ruined Water Reservoir Pillars, Bridge Above & West Terrace Cover
+    solidSpan('kv-b-bridge', -29.0, -15.5, 2.28, G, -8.2, -4.8, 'bridge', 0x9b7653),
+    solidSpan('kv-b-br-par-n', -27.5, -17.0, G, G + 0.9, -8.2, -7.75, 'crate', 0x2e8b99),
+    solidSpan('kv-b-br-par-s1', -27.5, -23.5, G, G + 0.9, -5.25, -4.8, 'crate', 0x2e8b99),
+    solidSpan('kv-b-br-par-s2', -20.5, -17.0, G, G + 0.9, -5.25, -4.8, 'crate', 0x2e8b99),
+
+    solidSpan('kv-b-pil-nw', -26.4, -25.1, 0, 4.5, -2.5, -1.2, 'wall', 0xc59a63),
+    solidSpan('kv-b-pil-ne', -19.9, -18.6, 0, 4.5, -2.5, -1.2, 'wall', 0xc59a63),
+    solidSpan('kv-b-pil-sw', -26.4, -25.1, 0, 4.5, 2.4, 3.7, 'wall', 0xc59a63),
+    solidSpan('kv-b-pil-se', -19.9, -18.6, 0, 4.5, 2.4, 3.7, 'wall', 0xc59a63),
+
+    // Outer West flank cover along Reservoir rim
+    solidSpan('kv-w-cover1', -34.0, -30.5, G, G + 2.0, -13.5, -11.5, 'crate', 0xc2955e),
+    solidSpan('kv-w-cover2', -34.0, -30.5, G, G + 2.0, 7.5, 9.5, 'crate', 0xc2955e),
+    solidSpan('kv-nw-arch-blk', -27.5, -25.2, G, 6.2, -23.5, -21.5, 'building', 0xc99c62),
+  ];
+
+  const ramps: RampDef[] = [
+    // Site B Sunken Reservoir Stairs (2.6 -> 0.0)
+    { id: 'kv-ramp-b-n', minX: -24.5, maxX: -20.5, minZ: -19.0, maxZ: -12.0, axis: 'z', yLow: 0, yHigh: G, lowSide: 'max', hiddenVisual: true },
+    { id: 'kv-ramp-b-e', minX: -15.5, maxX: -11.5, minZ: -3.2, maxZ: 0.8, axis: 'x', yLow: 0, yHigh: G, lowSide: 'min', hiddenVisual: true },
+    // Underground Qanat Entry Ramp (2.6 -> 0.0)
+    { id: 'kv-ramp-qanat', minX: -15.5, maxX: -11.5, minZ: 19.0, maxZ: 26.5, axis: 'z', yLow: 0, yHigh: G, lowSide: 'min', hiddenVisual: true },
+    // Courtyard Walkable Roof Ring Stairs (2.6 -> 6.2)
+    { id: 'kv-ramp-roof-nw', minX: -14.2, maxX: -11.5, minZ: -17.5, maxZ: -9.8, axis: 'z', yLow: G, yHigh: 6.2, lowSide: 'min', hiddenVisual: true },
+    { id: 'kv-ramp-roof-se', minX: 11.5, maxX: 14.2, minZ: 9.8, maxZ: 17.5, axis: 'z', yLow: G, yHigh: 6.2, lowSide: 'max', hiddenVisual: true },
+    // Site A Spice Bazaar Upper Balcony Stairs (2.6 -> 5.4)
+    { id: 'kv-ramp-a-balc', minX: 28.5, maxX: 32.0, minZ: -16.5, maxZ: -9.5, axis: 'z', yLow: G, yHigh: 5.4, lowSide: 'min', hiddenVisual: true },
+  ];
+
+  // Round 1 Defenders = Blue -> North Fortress Gate (-Z)
+  const blueSpawns: SpawnPoint[] = [
+    { x: 0, y: G, z: -29.5, yaw: Math.PI },
+    { x: -4.5, y: G, z: -30.5, yaw: Math.PI },
+    { x: 4.5, y: G, z: -30.5, yaw: Math.PI },
+    { x: -9.0, y: G, z: -29.5, yaw: Math.PI },
+    { x: 9.0, y: G, z: -29.5, yaw: Math.PI },
+  ];
+
+  // Round 1 Attackers = Red -> South Caravan Camp (+Z)
+  const redSpawns: SpawnPoint[] = [
+    { x: 0, y: G, z: 29.5, yaw: 0 },
+    { x: -4.5, y: G, z: 30.5, yaw: 0 },
+    { x: 4.5, y: G, z: 30.5, yaw: 0 },
+    { x: 9.0, y: G, z: 29.5, yaw: 0 },
+    { x: -9.0, y: G, z: 29.5, yaw: 0 },
+  ];
+
+  // Connected multi-level waypoint graph:
+  // 0: Courtyard N inner | 1: Courtyard S inner | 2: Courtyard W inner | 3: Courtyard E inner
+  // 4: North Fortress Gate (Defender Spawn) | 5: South Caravan Camp (Attacker Spawn)
+  // 6: North-West Cut (Defender B rotation) | 7: North-East Cut (Defender A rotation)
+  // 8: Covered Bazaar Alley S | 9: Covered Bazaar Alley Entry -> Site A | 10: Site A (Spice Bazaar)
+  // 11: Open Dune Road S | 12: Open Dune Road Mid | 13: Site A Balcony
+  // 14: Qanat Ramp Top (SW Camp) | 15: Underground Qanat Mid (y=0) | 16: Qanat B Mouth (y=0)
+  // 17: Site B (Ruined Water Reservoir, y=0) | 18: Site B Bridge Above (y=2.6)
+  // 19: Roof Ring NW (y=6.2) | 20: Roof Ring SE (y=6.2)
+  const waypoints: WaypointNode[] = [
+    { id: 0, x: 0, y: G, z: -6.5, neighbors: [2, 3, 4, 6, 7] },
+    { id: 1, x: 0, y: G, z: 6.5, neighbors: [2, 3, 5, 8, 14] },
+    { id: 2, x: -6.5, y: G, z: 0, neighbors: [0, 1, 17, 18] },
+    { id: 3, x: 6.5, y: G, z: 0, neighbors: [0, 1, 9, 10] },
+
+    { id: 4, x: 0, y: G, z: -24.5, neighbors: [0, 6, 7] },
+    { id: 5, x: 0, y: G, z: 24.5, neighbors: [1, 8, 11, 14] },
+
+    // Shorter Defender North Routes
+    { id: 6, x: -22.5, y: G, z: -21.0, neighbors: [0, 4, 17, 18, 19] },
+    { id: 7, x: 22.5, y: G, z: -15.5, neighbors: [0, 4, 10, 13] },
+
+    // Covered Bazaar Alley & Site A & Dune Road
+    { id: 8, x: 17.8, y: G, z: 18.0, neighbors: [1, 5, 9, 11, 20] },
+    { id: 9, x: 17.8, y: G, z: 3.8, neighbors: [3, 8, 10] },
+    { id: 10, x: 23.0, y: G, z: -2.0, neighbors: [3, 7, 9, 12, 13] },
+    { id: 11, x: 27.5, y: G, z: 20.0, neighbors: [5, 8, 12] },
+    { id: 12, x: 29.8, y: G, z: 7.5, neighbors: [10, 11] },
+    { id: 13, x: 30.2, y: 5.4, z: -6.0, neighbors: [7, 10] },
+
+    // Underground Qanat Tunnel & Site B (Sunken y=0) & Bridge (y=2.6)
+    { id: 14, x: -13.5, y: G, z: 26.8, neighbors: [1, 5, 15, 18] },
+    { id: 15, x: -13.5, y: 0, z: 12.0, neighbors: [14, 16] },
+    { id: 16, x: -13.8, y: 0, z: 3.8, neighbors: [15, 17] },
+    { id: 17, x: -22.5, y: 0, z: -0.5, neighbors: [2, 6, 16] },
+    { id: 18, x: -31.0, y: G, z: -6.5, neighbors: [2, 6, 14] },
+
+    // Walkable Courtyard Roof Ring
+    { id: 19, x: -9.2, y: 6.2, z: -9.2, neighbors: [6, 20] },
+    { id: 20, x: 9.2, y: 6.2, z: 9.2, neighbors: [8, 19] },
+  ];
+
+  const calloutZones = [
+    { nameFa: 'پشت‌بام کاروانسرا', minX: -14.5, maxX: 14.5, minZ: -12, maxZ: 12, minY: 5.0, priority: 3 },
+    { nameFa: 'بالکن بازار', minX: 27, maxX: 35, minZ: -17, maxZ: -2, minY: 4.1, priority: 3 },
+    { nameFa: 'پل آب‌انبار', minX: -30, maxX: -15, minZ: -9, maxZ: -4.2, minY: 2.0, priority: 3 },
+    { nameFa: 'تونل قنات', minX: -16.5, maxX: -10.8, minZ: 1.0, maxZ: 27, maxY: 2.1, priority: 3 },
+    { nameFa: 'آب‌انبار ویران (سایت B)', minX: -29.5, maxX: -15, minZ: -19, maxZ: 6.5, maxY: 2.3, priority: 2 },
+    { nameFa: 'بازار ادویه (سایت A)', minX: 15, maxX: 34, minZ: -12, maxZ: 6.5, priority: 1 },
+    { nameFa: 'دالان بازار', minX: 13.5, maxX: 22.5, minZ: 6.5, maxZ: 21, priority: 1 },
+    { nameFa: 'جاده تپه‌شنی', minX: 24.5, maxX: 36, minZ: -20, maxZ: 24, priority: 1 },
+    { nameFa: 'کاروانسرای مرکزی', minX: -11.5, maxX: 11.5, minZ: -11.5, maxZ: 11.5, priority: 1 },
+    { nameFa: 'دروازه قلعه', minX: -26, maxX: 26, minZ: -36, maxZ: -21, priority: 1 },
+    { nameFa: 'اردوگاه کاروان', minX: -26, maxX: 26, minZ: 21, maxZ: 36, priority: 1 },
+    { nameFa: 'محوطه کاروانسرا', minX: -36, maxX: 36, minZ: -36, maxZ: 36, priority: 0 },
+  ];
+
+  return {
+    id: 'karvansara',
+    halfSize: S,
+    nameFa: 'کاروانسرا',
+    palette: {
+      skyTop: 0x3b4d7a,
+      skyMid: 0xd9844c,
+      skyHorizon: 0xf7c36b,
+      fogColor: 0xebb16b,
+      waterOrOuterColor: 0xcf9b5e,
+      floorTint: 0xe6be84,
+      wallColor: 0xc99c62,
+      buildingA: 0xd6aa70,
+      buildingB: 0x2e8b99,
+      sunColor: 0xffd082,
+      hemiSky: 0xffd89c,
+      hemiGround: 0x996b3d,
+    },
+    solids,
+    ramps,
+    spawns: [...blueSpawns, ...redSpawns],
+    blueSpawns,
+    redSpawns,
+    bombSite: { id: 'A', labelFa: 'A', x: 23.0, y: G, z: -2.0, radius: 3.8 },
+    bombSites: [
+      { id: 'A', labelFa: 'A', x: 23.0, y: G, z: -2.0, radius: 3.8 },
+      { id: 'B', labelFa: 'B', x: -22.5, y: 0, z: -0.5, radius: 3.8 },
+    ],
+    waypoints,
+    propSpots: [
+      { x: -16, y: G, z: 27, kind: 'bush', rot: 0.4, scale: 1.15 },
+      { x: 16, y: G, z: 27, kind: 'bush', rot: 1.2, scale: 1.1 },
+      { x: -32, y: G, z: -25, kind: 'bush', rot: 2.1, scale: 1.2 },
+      { x: 32, y: G, z: -24, kind: 'bush', rot: 0.9, scale: 1.1 },
+    ],
+    calloutZones,
+    reservoirBounds: { minX: -29.0, maxX: -15.5, minZ: -12.0, maxZ: 6.0 },
+    qanatSegments: [
+      { minX: -15.5, maxX: -11.5, minZ: 2.0, maxZ: 19.0 },
+      { minX: -15.5, maxX: -11.5, minZ: 19.0, maxZ: 26.5 },
+    ],
+  };
+}
+
+export function getMapCalloutFa(map: ArenaMapData, x: number, y: number, z: number): string {
+  if (map.calloutZones && map.calloutZones.length > 0) {
+    let bestName = '';
+    let bestPrio = -999;
+    for (const cz of map.calloutZones) {
+      if (x < cz.minX || x > cz.maxX || z < cz.minZ || z > cz.maxZ) continue;
+      if (cz.minY !== undefined && y < cz.minY) continue;
+      if (cz.maxY !== undefined && y > cz.maxY) continue;
+      const p = cz.priority ?? 0;
+      if (p > bestPrio) {
+        bestPrio = p;
+        bestName = cz.nameFa;
+      }
+    }
+    if (bestName) return bestName;
+  }
+  const nearA = Math.hypot(x - map.bombSites[0].x, z - map.bombSites[0].z) < 9.5;
+  if (nearA) return 'سایت A';
+  const nearB = Math.hypot(x - map.bombSites[1].x, z - map.bombSites[1].z) < 9.5;
+  if (nearB) return 'سایت B';
+  if (z < -16) return 'محوطه شمال';
+  if (z > 16) return 'محوطه جنوب';
+  if (Math.abs(x) < 12 && Math.abs(z) < 12) return 'میانه نقشه';
+  return map.nameFa;
 }

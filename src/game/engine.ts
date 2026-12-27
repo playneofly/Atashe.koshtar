@@ -27,7 +27,8 @@ import {
   MissionMetric,
   SkinTier,
 } from './cosmetics';
-import { buildArenaMap } from './map';
+import { buildKarvansaraVisuals, KarvansaraBuildResult } from './karvansaraVisuals';
+import { buildArenaMap, getMapCalloutFa } from './map';
 import { BotRig, BotWeaponVisualKind, FpsModelFactory } from './models';
 import {
   calculateGentleAimAssistYawPitch,
@@ -318,6 +319,7 @@ export class FpsEngine {
 
   private map: ArenaMapData;
   private mapGroup = new THREE.Group();
+  private karvansaraVisuals: KarvansaraBuildResult | null = null;
   private bombMesh: THREE.Group;
   private bombLedMesh!: THREE.Mesh;
   private bombLedMat!: THREE.MeshBasicMaterial;
@@ -599,7 +601,7 @@ export class FpsEngine {
         const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
         const gpu = String(gl.getParameter(param));
         gl.getExtension('WEBGL_lose_context')?.loseContext();
-        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu) || (typeof navigator !== 'undefined' && navigator.webdriver === true);
       } catch {
         return true;
       }
@@ -987,6 +989,8 @@ export class FpsEngine {
 
   private rebuildWorldForMap(mapData: ArenaMapData): void {
     this.map = mapData;
+    this.karvansaraVisuals?.dispose();
+    this.karvansaraVisuals = null;
     while (this.mapGroup.children.length > 0) {
       const child = this.mapGroup.children[0];
       this.disposeObject3DResources(child);
@@ -997,11 +1001,21 @@ export class FpsEngine {
     this.clouds.length = 0;
 
     const pal = mapData.palette;
+    const isKarvansara = mapData.id === 'karvansara';
     this.scene.background = new THREE.Color(pal.skyMid);
-    this.scene.fog = new THREE.Fog(pal.fogColor, 46, 130);
+    this.scene.fog = new THREE.Fog(pal.fogColor, isKarvansara ? 44 : 46, isKarvansara ? 128 : 130);
     this.hemiLight.color.setHex(pal.hemiSky);
     this.hemiLight.groundColor.setHex(pal.hemiGround);
+    this.hemiLight.intensity = isKarvansara ? 1.15 : 1.08;
     this.sunLight.color.setHex(pal.sunColor);
+    if (isKarvansara) {
+      // Warm low-angle golden sunset light casting dramatic courtyard & arch shadows
+      this.sunLight.position.set(-46, 22, 18);
+      this.sunLight.intensity = 1.7;
+    } else {
+      this.sunLight.position.set(28, 42, 22);
+      this.sunLight.intensity = 1.45;
+    }
 
     const S = mapData.halfSize;
 
@@ -1028,15 +1042,20 @@ export class FpsEngine {
     outer.position.y = -0.9;
     this.mapGroup.add(outer);
 
-    const floor = new THREE.Mesh(
-      new THREE.BoxGeometry(S * 2 + 2.4, 1.6, S * 2 + 2.4),
-      this.models.toon(pal.floorTint, this.textures.floorTex),
-    );
-    floor.position.set(0, -0.8, 0);
-    floor.receiveShadow = true;
-    this.mapGroup.add(floor);
+    if (!isKarvansara) {
+      const floor = new THREE.Mesh(
+        new THREE.BoxGeometry(S * 2 + 2.4, 1.6, S * 2 + 2.4),
+        this.models.toon(pal.floorTint, this.textures.floorTex),
+      );
+      floor.position.set(0, -0.8, 0);
+      floor.receiveShadow = true;
+      this.mapGroup.add(floor);
+    } else {
+      this.karvansaraVisuals = buildKarvansaraVisuals(mapData, this.textures, this.isSoftwareGl);
+      this.mapGroup.add(this.karvansaraVisuals.group);
+    }
 
-    // Painted Bomb Site A & B rings + floor labels
+    // Painted Bomb Site A & B rings + floor labels (elevated cleanly to site.y!)
     for (const site of mapData.bombSites) {
       const siteColor = site.id === 'A' ? 0xff5252 : 0xff9f43;
       const cssColor = site.id === 'A' ? '#FF5252' : '#FF9F43';
@@ -1051,7 +1070,7 @@ export class FpsEngine {
         }),
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(site.x, 0.02, site.z);
+      ring.position.set(site.x, site.y + 0.02, site.z);
       this.mapGroup.add(ring);
 
       const decalTex = this.createBombSiteDecalTexture(site.id, cssColor);
@@ -1068,11 +1087,12 @@ export class FpsEngine {
         }),
       );
       decal.rotation.x = -Math.PI / 2;
-      decal.position.set(site.x, 0.025, site.z);
+      decal.position.set(site.x, site.y + 0.025, site.z);
       this.mapGroup.add(decal);
     }
 
     for (const b of mapData.solids) {
+      if (b.hiddenVisual) continue;
       const w = b.maxX - b.minX;
       const h = b.maxY - b.minY;
       const d = b.maxZ - b.minZ;
@@ -1094,6 +1114,7 @@ export class FpsEngine {
 
     // Ramps (supports both X and Z axes)
     for (const r of mapData.ramps) {
+      if (r.hiddenVisual) continue;
       const w = r.maxX - r.minX;
       const d = r.maxZ - r.minZ;
       const rise = r.yHigh - r.yLow;
@@ -1140,20 +1161,22 @@ export class FpsEngine {
     makeInst(groups.bollard, new THREE.CylinderGeometry(0.22, 0.28, 0.85, 8), this.models.toon(0xffd13b), 0.425);
     makeInst(groups.bush, new THREE.DodecahedronGeometry(0.95, 0), this.models.toon(0x46b94c), 0.62);
 
-    // Horizon mesas
-    [[-58, -56, 28, 20], [62, -52, 32, 24], [-64, 48, 26, 18], [60, 58, 30, 22]].forEach(([x, z, r, h], i) => {
-      const m = this.models.addOutlined(
-        this.mapGroup,
-        new THREE.CylinderGeometry(r * 0.45, r * 0.72, h, 7),
-        this.models.toon(i % 2 === 0 ? pal.buildingA : pal.wallColor),
-        0.28,
-        false,
-      );
-      m.position.set(x, h * 0.5 - 1.5, z);
-    });
+    // Horizon mesas (for non-Karvansara maps; Karvansara builds golden dunes in buildKarvansaraVisuals)
+    if (!isKarvansara) {
+      [[-58, -56, 28, 20], [62, -52, 32, 24], [-64, 48, 26, 18], [60, 58, 30, 22]].forEach(([x, z, r, h], i) => {
+        const m = this.models.addOutlined(
+          this.mapGroup,
+          new THREE.CylinderGeometry(r * 0.45, r * 0.72, h, 7),
+          this.models.toon(i % 2 === 0 ? pal.buildingA : pal.wallColor),
+          0.28,
+          false,
+        );
+        m.position.set(x, h * 0.5 - 1.5, z);
+      });
+    }
 
-    // Clouds
-    const cloudMat = this.models.toon(0xffffff);
+    // Clouds (warm sunset peach-gold on Karvansara)
+    const cloudMat = this.models.toon(isKarvansara ? 0xffd3a1 : 0xffffff);
     for (let i = 0; i < 8; i++) {
       const c = new THREE.Group();
       const s1 = this.models.addOutlined(c, new THREE.SphereGeometry(2.8, 8, 6), cloudMat, 0.14, false);
@@ -1854,6 +1877,8 @@ export class FpsEngine {
     this.resizeObserver?.disconnect();
     this.clearActiveHazards();
     this.clearRemotePlayers();
+    this.karvansaraVisuals?.dispose();
+    this.karvansaraVisuals = null;
     this.disposeObject3DResources(this.mapGroup);
     for (const tex of this.ownedMapTextures) tex.dispose();
     this.ownedMapTextures.length = 0;
@@ -3736,6 +3761,7 @@ export class FpsEngine {
   private scheduleNextFrame(): void {
     if (this.disposed) return;
     if (this.isSoftwareGl) {
+      const gapMs = typeof navigator !== 'undefined' && navigator.webdriver ? 240 : 80;
       const gl = this.renderer.getContext() as WebGL2RenderingContext;
       const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       if (sync) {
@@ -3744,23 +3770,39 @@ export class FpsEngine {
           if (this.disposed) { gl.deleteSync(sync); return; }
           if (gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.UNSIGNALED) {
             this.isTimerFrame = true;
-            this.frameId = window.setTimeout(poll, 6);
+            this.frameId = window.setTimeout(poll, 12);
           } else {
             gl.deleteSync(sync);
             this.isTimerFrame = true;
-            this.frameId = window.setTimeout(this.tick, 80);
+            this.frameId = window.setTimeout(this.tick, gapMs);
           }
         };
         this.isTimerFrame = true;
-        this.frameId = window.setTimeout(poll, 6);
+        this.frameId = window.setTimeout(poll, 12);
         return;
       }
       this.isTimerFrame = true;
-      this.frameId = window.setTimeout(this.tick, 80);
+      this.frameId = window.setTimeout(this.tick, gapMs);
     } else {
       this.isTimerFrame = false;
       this.frameId = requestAnimationFrame(this.tick);
     }
+  }
+
+  private debugCameraFrozen = false;
+
+  public debugSetInspectCamera(x: number, y: number, z: number, lx: number, ly: number, lz: number): void {
+    this.debugCameraFrozen = true;
+    this.viewModelAnchor.visible = false;
+    this.camera.position.set(x, y, z);
+    this.camera.lookAt(lx, ly, lz);
+    this.camera.fov = 72;
+    this.camera.updateProjectionMatrix();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  public debugReleaseInspectCamera(): void {
+    this.debugCameraFrozen = false;
   }
 
   private tick = (): void => {
@@ -3792,10 +3834,18 @@ export class FpsEngine {
       if (c.mesh.position.x > 85) c.mesh.position.x = -85;
     }
 
+    if (this.debugCameraFrozen) {
+      this.karvansaraVisuals?.update(dt);
+      this.renderer.render(this.scene, this.camera);
+      this.scheduleNextFrame();
+      return;
+    }
+
     if (this.mode === 'title') {
       const a = this.titleTime * 0.2;
-      this.camera.position.set(Math.sin(a) * 28, 12.5, Math.cos(a) * 28);
-      this.camera.lookAt(0, 2.2, 0);
+      const isKv = this.map.id === 'karvansara';
+      this.camera.position.set(Math.sin(a) * (isKv ? 31 : 28), isKv ? 16.5 : 12.5, Math.cos(a) * (isKv ? 31 : 28));
+      this.camera.lookAt(0, isKv ? 4.0 : 2.2, 0);
       this.viewModelAnchor.visible = false;
       this.camera.fov = 66;
       this.camera.updateProjectionMatrix();
@@ -3818,6 +3868,7 @@ export class FpsEngine {
       this.updateMatch(dt);
     }
 
+    this.karvansaraVisuals?.update(dt);
     this.updateTracers(dt);
     this.updateParticles(dt);
     this.updateShells(dt);
@@ -3965,7 +4016,7 @@ export class FpsEngine {
             if (carrierBot) {
               const site =
                 this.map.bombSites.find((s) => s.id === carrierBot.targetBombSiteId) ?? this.map.bombSites[0];
-              if (Math.hypot(carrierBot.x - site.x, carrierBot.z - site.z) <= site.radius + 0.45) {
+              if (Math.hypot(carrierBot.x - site.x, carrierBot.z - site.z) <= site.radius + 0.45 && Math.abs(carrierBot.y - site.y) < 1.8) {
                 activePlantSite = site;
                 planterName = carrierBot.nameFa;
               }
@@ -6270,11 +6321,15 @@ export class FpsEngine {
 
     const specX = currentSpectated?.x ?? currentSpecRemote?.x ?? 0;
     const specZ = currentSpectated?.z ?? currentSpecRemote?.z ?? 0;
+    const activeCalloutX = currentSpectated?.x ?? currentSpecRemote?.x ?? this.px;
+    const activeCalloutY = currentSpectated?.y ?? currentSpecRemote?.y ?? this.py;
+    const activeCalloutZ = currentSpectated?.z ?? currentSpecRemote?.z ?? this.pz;
 
     this.onHudUpdate({
       mode: this.mode,
       mapId: this.map.id,
       mapNameFa: this.map.nameFa,
+      calloutFa: getMapCalloutFa(this.map, activeCalloutX, activeCalloutY, activeCalloutZ),
       roundPhase: this.roundPhase,
       roundNumber: this.roundNumber,
       roundsToWin: this.onlineActive ? this.onlineRoundsToWin : FPS_CONSTANTS.ROUNDS_TO_WIN,

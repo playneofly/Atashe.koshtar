@@ -26,6 +26,12 @@ export interface FpsTextures {
   gloveNormalTex: THREE.CanvasTexture;
   saturnNebulaTex: THREE.CanvasTexture;
   saturnConstellationTex: THREE.CanvasTexture;
+  kvSandstoneTex: THREE.CanvasTexture;
+  kvSandstoneNormalTex: THREE.CanvasTexture;
+  kvFloorStoneTex: THREE.CanvasTexture;
+  kvPersianTileTex: THREE.CanvasTexture;
+  kvCarvedDoorTex: THREE.CanvasTexture;
+  kvAwningTex: THREE.CanvasTexture;
   skinTextures: Record<'solid' | 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'crimson' | 'gold', THREE.CanvasTexture>;
   skinRoughTextures: Record<'solid' | 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'crimson' | 'gold', THREE.CanvasTexture>;
   dispose: () => void;
@@ -878,6 +884,135 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
     gold: goldRoughTex,
   };
 
+  // ==================== KARVANSARA DESERT ARCHITECTURE TEXTURES ====================
+  // 1. Desert Sandstone Ashlar Masonry + Normal Map
+  const [ksC, ksCtx] = makeCanvas(256, 256);
+  const [ksH, ksHCtx] = makeCanvas(256, 256);
+  ksCtx.fillStyle = '#CFA268';
+  ksCtx.fillRect(0, 0, 256, 256);
+  ksHCtx.fillStyle = '#909090';
+  ksHCtx.fillRect(0, 0, 256, 256);
+  const rowH = 32;
+  for (let row = 0; row < 8; row++) {
+    const y = row * rowH;
+    const offset = (row % 2) * 32;
+    for (let col = -1; col < 5; col++) {
+      const x = col * 64 + offset;
+      const n = pseudoNoise(col + row * 7, row);
+      const r = Math.round(202 + n * 28);
+      const g = Math.round(154 + n * 26);
+      const b = Math.round(98 + n * 22);
+      ksCtx.fillStyle = `rgb(${r},${g},${b})`;
+      ksCtx.fillRect(x + 2, y + 2, 60, rowH - 4);
+      const hv = Math.round(145 + n * 48);
+      ksHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+      ksHCtx.fillRect(x + 2, y + 2, 60, rowH - 4);
+    }
+    ksCtx.fillStyle = 'rgba(92, 58, 28, 0.36)';
+    ksCtx.fillRect(0, y, 256, 2);
+    ksHCtx.fillStyle = '#383838';
+    ksHCtx.fillRect(0, y, 256, 2);
+  }
+  for (let i = 0; i < 420; i++) {
+    const px = pseudoNoise(i, 211) * 256;
+    const py = pseudoNoise(i, 223) * 256;
+    ksCtx.fillStyle = i % 3 === 0 ? 'rgba(255,232,190,0.18)' : 'rgba(110,72,38,0.14)';
+    ksCtx.fillRect(px, py, 3, 2);
+  }
+  const kvSandstoneTex = finalizeColor(ksC, 3, 2, maxAniso);
+  const kvSandstoneNormalTex = heightCanvasToNormal(ksH, 2.1, 3, 2, maxAniso);
+
+  // 2. Desert Flagstone & Wind-Swept Sand Floor
+  const [kfC, kfCtx] = makeCanvas(256, 256);
+  kfCtx.fillStyle = '#DFB87E';
+  kfCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 64) {
+    for (let x = 0; x < 256; x += 64) {
+      const n = pseudoNoise(x * 0.1, y * 0.1);
+      kfCtx.fillStyle = n > 0.5 ? '#E5C38D' : '#D5AB71';
+      kfCtx.fillRect(x + 2, y + 2, 60, 60);
+      kfCtx.strokeStyle = 'rgba(110, 74, 38, 0.25)';
+      kfCtx.lineWidth = 2;
+      kfCtx.strokeRect(x + 2, y + 2, 60, 60);
+    }
+  }
+  // Subtle diagonal sand drift streaks
+  kfCtx.fillStyle = 'rgba(250, 225, 178, 0.22)';
+  for (let i = 0; i < 14; i++) {
+    const sy = pseudoNoise(i, 301) * 256;
+    kfCtx.fillRect(0, sy, 256, 5);
+  }
+  const kvFloorStoneTex = finalizeColor(kfC, 14, 14, maxAniso);
+
+  // 3. Glazed Persian Turquoise & Cobalt Mosaic Tilework
+  const [ktC, ktCtx] = makeCanvas(256, 256);
+  ktCtx.fillStyle = '#0F4C5C';
+  ktCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 64) {
+    for (let x = 0; x < 256; x += 64) {
+      const cx = x + 32;
+      const cy = y + 32;
+      ktCtx.fillStyle = '#1E88A8';
+      ktCtx.fillRect(x + 3, y + 3, 58, 58);
+      // 8-point Persian geometric star
+      ktCtx.save();
+      ktCtx.translate(cx, cy);
+      ktCtx.fillStyle = '#F6C25B';
+      ktCtx.fillRect(-16, -16, 32, 32);
+      ktCtx.rotate(Math.PI / 4);
+      ktCtx.fillStyle = '#38D9D2';
+      ktCtx.fillRect(-16, -16, 32, 32);
+      ktCtx.restore();
+      ktCtx.fillStyle = '#1B3A6B';
+      ktCtx.beginPath();
+      ktCtx.arc(cx, cy, 7, 0, Math.PI * 2);
+      ktCtx.fill();
+      ktCtx.strokeStyle = '#FFF3D1';
+      ktCtx.lineWidth = 2;
+      ktCtx.strokeRect(x + 3, y + 3, 58, 58);
+    }
+  }
+  const kvPersianTileTex = finalizeColor(ktC, 2, 1, maxAniso);
+
+  // 4. Carved Cedar Wooden Caravanserai Door with Brass Studs
+  const [kdC, kdCtx] = makeCanvas(128, 256);
+  kdCtx.fillStyle = '#5B3318';
+  kdCtx.fillRect(0, 0, 128, 256);
+  for (let x = 0; x < 128; x += 16) {
+    kdCtx.fillStyle = x % 32 === 0 ? '#693C1E' : '#512B12';
+    kdCtx.fillRect(x, 0, 14, 256);
+    kdCtx.fillStyle = '#2B1508';
+    kdCtx.fillRect(x + 14, 0, 2, 256);
+  }
+  // Carved recessed rectangular panels + brass crossbands & studs
+  kdCtx.strokeStyle = '#331A0A';
+  kdCtx.lineWidth = 4;
+  kdCtx.strokeRect(14, 18, 100, 96);
+  kdCtx.strokeRect(14, 134, 100, 102);
+  kdCtx.fillStyle = '#C9983A';
+  kdCtx.fillRect(6, 54, 116, 10);
+  kdCtx.fillRect(6, 186, 116, 10);
+  for (let bx = 16; bx < 120; bx += 22) {
+    kdCtx.beginPath();
+    kdCtx.arc(bx, 59, 3, 0, Math.PI * 2);
+    kdCtx.arc(bx, 191, 3, 0, Math.PI * 2);
+    kdCtx.fill();
+  }
+  const kvCarvedDoorTex = finalizeColor(kdC, 1, 1, maxAniso);
+
+  // 5. Bazaar Striped Awning Cloth (Crimson, Saffron & Cream)
+  const [kaC, kaCtx] = makeCanvas(128, 128);
+  const awningColors = ['#C0392B', '#FFF0D6', '#E69F28', '#FFF0D6'];
+  for (let x = 0; x < 128; x += 16) {
+    kaCtx.fillStyle = awningColors[(x / 16) % awningColors.length];
+    kaCtx.fillRect(x, 0, 16, 128);
+  }
+  kaCtx.fillStyle = 'rgba(0,0,0,0.08)';
+  for (let y = 0; y < 128; y += 8) {
+    kaCtx.fillRect(0, y, 128, 2);
+  }
+  const kvAwningTex = finalizeColor(kaC, 2, 1, maxAniso);
+
   return {
     toonGradient,
     floorTex,
@@ -904,6 +1039,12 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
     gloveNormalTex,
     saturnNebulaTex,
     saturnConstellationTex,
+    kvSandstoneTex,
+    kvSandstoneNormalTex,
+    kvFloorStoneTex,
+    kvPersianTileTex,
+    kvCarvedDoorTex,
+    kvAwningTex,
     skinTextures,
     skinRoughTextures,
     dispose: () => {
@@ -932,6 +1073,12 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
       gloveNormalTex.dispose();
       saturnNebulaTex.dispose();
       saturnConstellationTex.dispose();
+      kvSandstoneTex.dispose();
+      kvSandstoneNormalTex.dispose();
+      kvFloorStoneTex.dispose();
+      kvPersianTileTex.dispose();
+      kvCarvedDoorTex.dispose();
+      kvAwningTex.dispose();
       Object.values(skinTextures).forEach((t) => t.dispose());
       Object.values(skinRoughTextures).forEach((t) => t.dispose());
     },

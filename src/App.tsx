@@ -86,6 +86,7 @@ const EMPTY_HUD: HudSnapshot = {
   mode: 'title',
   mapId: 'harbor',
   mapNameFa: 'اسکله آفتاب',
+  calloutFa: '',
   roundPhase: 'buy',
   roundNumber: 1,
   roundsToWin: FPS_CONSTANTS.ROUNDS_TO_WIN,
@@ -373,6 +374,7 @@ export default function App() {
     );
     engine.setAuthLocked(true);
     engineRef.current = engine;
+    (el as HTMLElement & { __fpsEngine?: FpsEngine }).__fpsEngine = engine;
     mapRef.current = engine.getArenaMap();
 
     return () => {

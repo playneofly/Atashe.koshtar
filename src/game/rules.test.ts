@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildArenaMap, MAP_LIST } from './map';
+import { buildArenaMap, getMapCalloutFa, MAP_LIST } from './map';
 import {
   calculateGentleAimAssistYawPitch,
   clampMoney,
@@ -29,8 +29,8 @@ import {
 import { planBotBuy } from './botAi';
 import { BLUE_BOT_ROSTER, FPS_CONSTANTS, RED_BOT_ROSTER } from './types';
 
-test('all 3 maps build cleanly with 5v5 unobstructed team spawns, two bomb sites A & B, ramps, and connected waypoints', () => {
-  assert.equal(MAP_LIST.length, 3);
+test('all 4 maps build cleanly with 5v5 unobstructed team spawns, two bomb sites A & B, ramps, and connected waypoints', () => {
+  assert.equal(MAP_LIST.length, 4);
   assert.equal(BLUE_BOT_ROSTER.length, 4, 'player + 4 blue bots = 5');
   assert.equal(RED_BOT_ROSTER.length, 5, '5 red bots = 5');
   for (const m of MAP_LIST) {
@@ -207,4 +207,77 @@ test('money and surviving weapons carry over across side swaps', () => {
   assert.equal(plan.weaponId, 'ak47');
   assert.equal(plan.buyArmor, false);
   assert.equal(plan.buyHelmet, false);
+});
+
+test('Karvansara desert map enforces tactical balance, verticality, underground Qanat, roof ring, and Persian callouts', () => {
+  const kv = buildArenaMap('karvansara');
+  assert.equal(kv.nameFa, 'کاروانسرا');
+
+  // 1. ZERO spawn-to-spawn sightlines across all 25 spawn combinations
+  for (const bs of kv.blueSpawns) {
+    for (const rs of kv.redSpawns) {
+      const los = hasLineOfSight(
+        bs.x,
+        bs.y + FPS_CONSTANTS.EYE_HEIGHT,
+        bs.z,
+        rs.x,
+        rs.y + FPS_CONSTANTS.EYE_HEIGHT,
+        rs.z,
+        kv.solids,
+      );
+      assert.equal(los, false, `no spawn-to-spawn LOS between (${bs.x},${bs.z}) and (${rs.x},${rs.z})`);
+    }
+  }
+
+  // 2. Site A (East) is on main terrace y=2.6; Site B (West Reservoir) is sunken y=0.0 lower than ground
+  const siteA = kv.bombSites[0];
+  const siteB = kv.bombSites[1];
+  assert.ok(siteA.x > 15 && siteA.y === 2.6, 'Site A sits on east ground terrace');
+  assert.ok(siteB.x < -15 && siteB.y === 0, 'Site B sits sunken lower than ground terrace');
+
+  // 3. Bridge above Site B allows walking ON top (y=2.6) and standing/moving UNDERNEATH (y=0.0)
+  const underBridgeFloor = sampleFloorHeight(-22.5, 0.0, -6.5, FPS_CONSTANTS.PLAYER_RADIUS, kv);
+  assert.equal(underBridgeFloor, 0);
+  const underBridgePush = resolveHorizontalCollisions(-22.5, 0.0, -6.5, FPS_CONSTANTS.PLAYER_RADIUS, FPS_CONSTANTS.PLAYER_HEIGHT, kv.solids);
+  assert.equal(underBridgePush.x, -22.5);
+  assert.equal(underBridgePush.z, -6.5);
+  const onBridgeFloor = sampleFloorHeight(-22.5, 2.65, -6.5, FPS_CONSTANTS.PLAYER_RADIUS, kv);
+  assert.equal(onBridgeFloor, 2.6);
+
+  // 4. Underground Qanat Tunnel passes beneath courtyard ground slab with unobstructed headroom
+  const qanatFloor = sampleFloorHeight(-13.5, 0.0, 12.0, FPS_CONSTANTS.PLAYER_RADIUS, kv);
+  assert.equal(qanatFloor, 0);
+  const qanatPush = resolveHorizontalCollisions(-13.5, 0.0, 12.0, FPS_CONSTANTS.PLAYER_RADIUS, FPS_CONSTANTS.PLAYER_HEIGHT, kv.solids);
+  assert.equal(qanatPush.x, -13.5);
+  assert.equal(qanatPush.z, 12.0);
+  const aboveQanatFloor = sampleFloorHeight(-13.5, 2.65, 12.0, FPS_CONSTANTS.PLAYER_RADIUS, kv);
+  assert.equal(aboveQanatFloor, 2.6);
+
+  // 5. Central Courtyard Walkable Roof Ring sits at y=6.2
+  assert.equal(sampleFloorHeight(0, 6.25, -9.2, FPS_CONSTANTS.PLAYER_RADIUS, kv), 6.2);
+
+  // 6. Defender rotation between Site A & Site B (north gate route) is shorter than Attacker rotation (south camp / qanat)
+  const pathDist = (ids: number[]): number => {
+    let total = 0;
+    for (let i = 0; i < ids.length - 1; i++) {
+      const a = kv.waypoints.find((w) => w.id === ids[i])!;
+      const b = kv.waypoints.find((w) => w.id === ids[i + 1])!;
+      total += Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    }
+    return total;
+  };
+  const defRotLen = pathDist([17, 6, 4, 7, 10]); // Site B -> NW -> Defender Gate -> NE -> Site A
+  const atkRotLen = pathDist([17, 16, 15, 14, 5, 8, 9, 10]); // Site B -> Qanat -> South Camp -> Bazaar Alley -> Site A
+  assert.ok(defRotLen < atkRotLen, `Defender rotation (${defRotLen.toFixed(1)}m) must be shorter than Attacker rotation (${atkRotLen.toFixed(1)}m)`);
+
+  // 7. Persian callouts resolve accurately across tiers
+  assert.equal(getMapCalloutFa(kv, 0, 2.6, 29), 'اردوگاه کاروان');
+  assert.equal(getMapCalloutFa(kv, 0, 2.6, -29), 'دروازه قلعه');
+  assert.equal(getMapCalloutFa(kv, 0, 2.6, 4), 'کاروانسرای مرکزی');
+  assert.equal(getMapCalloutFa(kv, 0, 6.2, -9.2), 'پشت‌بام کاروانسرا');
+  assert.equal(getMapCalloutFa(kv, 23, 2.6, -2), 'بازار ادویه (سایت A)');
+  assert.equal(getMapCalloutFa(kv, 30, 5.4, -6), 'بالکن بازار');
+  assert.equal(getMapCalloutFa(kv, -22.5, 0, -0.5), 'آب‌انبار ویران (سایت B)');
+  assert.equal(getMapCalloutFa(kv, -22.5, 2.6, -6.5), 'پل آب‌انبار');
+  assert.equal(getMapCalloutFa(kv, -13.5, 0, 12), 'تونل قنات');
 });
