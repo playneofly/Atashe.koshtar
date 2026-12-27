@@ -1,11 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Award, Coins, Crosshair, Map, Plus, Settings, Target } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Award, Coins, Crosshair, LogOut, Map, Plus, Settings, Target } from 'lucide-react';
 import { BuyMenu } from './components/BuyMenu';
 import { EquipmentModal } from './components/EquipmentModal';
 import { GalaxyDrawBanner } from './components/GalaxyDrawBanner';
 import { GalaxyDrawModal } from './components/GalaxyDrawModal';
 import { Hud } from './components/Hud';
 import { ArenaTitleEmblem } from './components/Icons';
+import { LoginScreen } from './components/LoginScreen';
 import { MissionsModal } from './components/MissionsModal';
 import {
   MapDifficultyModal,
@@ -41,6 +42,20 @@ import {
   saveCosmeticState,
 } from './game/cosmetics';
 import { FpsEngine } from './game/engine';
+import {
+  auth,
+  ensureAuthPersistence,
+  logoutUser,
+  mapFirebaseAuthErrorFa,
+  onAuthStateChanged,
+  signInWithGoogle,
+  User,
+} from './game/firebase';
+import {
+  loadOrMigrateUserSave,
+  mapFirestoreErrorFa,
+  saveUserCloudData,
+} from './game/cloudSave';
 import { MAP_LIST } from './game/map';
 import { formatCoinsFa, toFaDigits } from './game/rules';
 import { preloadAllArsenalPreviews } from './game/weaponPreviewCache';
@@ -169,6 +184,26 @@ export default function App() {
   const [cosmetics, setCosmetics] = useState<CosmeticSaveState>(() => loadCosmeticState());
   const [hud, setHud] = useState<HudSnapshot>(EMPTY_HUD);
 
+  const [authStatus, setAuthStatus] = useState<'checking' | 'signed_out' | 'signed_in'>('checking');
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [authErrorFa, setAuthErrorFa] = useState<string | null>(null);
+  const [cloudNoticeFa, setCloudNoticeFa] = useState<string | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  const authUserRef = useRef<User | null>(null);
+  const profileRef = useRef<ProfileStats>(profile);
+  const cosmeticsRef = useRef<CosmeticSaveState>(cosmetics);
+  const settingsRef = useRef<GameSettings>(settings);
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const cloudHydratedUidRef = useRef<string | null>(null);
+
+  authUserRef.current = authUser;
+  profileRef.current = profile;
+  cosmeticsRef.current = cosmetics;
+  settingsRef.current = settings;
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [loadoutOpen, setLoadoutOpen] = useState(false);
@@ -194,6 +229,46 @@ export default function App() {
     profileOpen ||
     redeemOpen ||
     buyMenuOpen;
+
+  const flushCloudSave = useCallback(
+    async (overrides?: {
+      profile?: ProfileStats;
+      cosmetics?: CosmeticSaveState;
+      favoriteLoadoutId?: string;
+    }) => {
+      const user = authUserRef.current;
+      if (!user || cloudHydratedUidRef.current !== user.uid) return;
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+      try {
+        await saveUserCloudData({
+          user,
+          profile: overrides?.profile ?? profileRef.current,
+          cosmetics: overrides?.cosmetics ?? cosmeticsRef.current,
+          favoriteLoadoutId: overrides?.favoriteLoadoutId ?? settingsRef.current.favoriteLoadoutId,
+        });
+        setCloudNoticeFa((prev) => (prev && prev.includes('خطا') ? null : prev));
+      } catch (err) {
+        console.warn('Firestore save warning:', err);
+        setCloudNoticeFa(mapFirestoreErrorFa(err));
+      }
+    },
+    [],
+  );
+
+  const scheduleCloudSave = useCallback(() => {
+    const user = authUserRef.current;
+    if (!user || cloudHydratedUidRef.current !== user.uid) return;
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+    }
+    cloudSyncTimerRef.current = window.setTimeout(() => {
+      cloudSyncTimerRef.current = null;
+      void flushCloudSave();
+    }, 900);
+  }, [flushCloudSave]);
 
   // Global mobile hardening: block context menu + track portrait/fullscreen/resize
   useEffect(() => {
@@ -228,11 +303,14 @@ export default function App() {
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
-    const autoStart = new URLSearchParams(window.location.search).get('autostart') === '1';
     const handleMissionEvt = (metric: MissionMetric, delta: number) => {
       setCosmetics((prev) => {
         const next = recordMissionProgress(prev, metric, delta);
-        if (next !== prev) saveCosmeticState(next);
+        if (next !== prev) {
+          saveCosmeticState(next);
+          cosmeticsRef.current = next;
+          scheduleCloudSave();
+        }
         return next;
       });
     };
@@ -243,11 +321,16 @@ export default function App() {
         if (engineRef.current) mapRef.current = engineRef.current.getArenaMap();
         setHud(snap);
       },
-      (nextProfile) => setProfile(nextProfile),
-      autoStart,
+      (nextProfile) => {
+        setProfile(nextProfile);
+        profileRef.current = nextProfile;
+        void flushCloudSave({ profile: nextProfile });
+      },
+      false,
       cosmetics,
       handleMissionEvt,
     );
+    engine.setAuthLocked(true);
     engineRef.current = engine;
     mapRef.current = engine.getArenaMap();
 
@@ -257,6 +340,125 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Auth persistence & session listener (no login flash when already signed in)
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+
+    void ensureAuthPersistence().finally(() => {
+      if (!active) return;
+      unsubscribe = onAuthStateChanged(auth, async (user) => {
+        if (!active) return;
+        if (!user) {
+          cloudHydratedUidRef.current = null;
+          setAuthUser(null);
+          setAvatarFailed(false);
+          setAuthStatus('signed_out');
+          setBuyMenuOpen(false);
+          setScoreboardOpen(false);
+          setSettingsOpen(false);
+          setMapModalOpen(false);
+          setLoadoutOpen(false);
+          setGalaxyDrawOpen(false);
+          setMissionsOpen(false);
+          setProfileOpen(false);
+          setRedeemOpen(false);
+          engineRef.current?.setAuthLocked(true);
+          return;
+        }
+
+        setAuthUser(user);
+        setAvatarFailed(false);
+        setAuthErrorFa(null);
+
+        try {
+          const hydrated = await loadOrMigrateUserSave(
+            user,
+            profileRef.current,
+            cosmeticsRef.current,
+            settingsRef.current.favoriteLoadoutId,
+          );
+          if (!active) return;
+
+          cloudHydratedUidRef.current = user.uid;
+          setProfile(hydrated.profile);
+          profileRef.current = hydrated.profile;
+          saveProfile(hydrated.profile);
+
+          setCosmetics(hydrated.cosmetics);
+          cosmeticsRef.current = hydrated.cosmetics;
+          saveCosmeticState(hydrated.cosmetics);
+
+          if (hydrated.favoriteLoadoutId !== settingsRef.current.favoriteLoadoutId) {
+            const nextSettings = {
+              ...settingsRef.current,
+              favoriteLoadoutId: hydrated.favoriteLoadoutId,
+            };
+            setSettings(nextSettings);
+            settingsRef.current = nextSettings;
+            saveSettings(nextSettings);
+            engineRef.current?.updateSettings(nextSettings);
+          }
+
+          engineRef.current?.setProfile(hydrated.profile);
+          engineRef.current?.setCosmetics(hydrated.cosmetics);
+          engineRef.current?.setAuthLocked(false);
+
+          if (hydrated.migrated) {
+            setCloudNoticeFa('ذخیره قبلی شما به حساب گوگل منتقل شد!');
+            window.setTimeout(() => {
+              setCloudNoticeFa((prev) =>
+                prev === 'ذخیره قبلی شما به حساب گوگل منتقل شد!' ? null : prev,
+              );
+            }, 4000);
+          } else {
+            setCloudNoticeFa(null);
+          }
+        } catch (err) {
+          console.warn('Firestore hydrate error:', err);
+          // Allow playing with local save while warning about Firestore rules/connection
+          cloudHydratedUidRef.current = user.uid;
+          engineRef.current?.setAuthLocked(false);
+          setCloudNoticeFa(mapFirestoreErrorFa(err));
+        }
+
+        setAuthStatus('signed_in');
+      });
+    });
+
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleGoogleSignIn = async () => {
+    setSigningIn(true);
+    setAuthErrorFa(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setAuthErrorFa(mapFirebaseAuthErrorFa(err));
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await flushCloudSave();
+      await logoutUser();
+    } catch (err) {
+      setCloudNoticeFa(mapFirebaseAuthErrorFa(err));
+    } finally {
+      setLoggingOut(false);
+    }
+  };
 
   // Preload cached weapon shop previews once during idle startup
   useEffect(() => {
@@ -314,10 +516,15 @@ export default function App() {
 
   // Close buy menu automatically once round enters live phase? Keep accessible so user can inspect prices anytime!
   const handleSettingsChange = (next: GameSettings) => {
+    const loadoutChanged = next.favoriteLoadoutId !== settingsRef.current.favoriteLoadoutId;
     setSettings(next);
+    settingsRef.current = next;
     saveSettings(next);
     engineRef.current?.updateSettings(next);
     if (engineRef.current) mapRef.current = engineRef.current.getArenaMap();
+    if (loadoutChanged) {
+      void flushCloudSave({ favoriteLoadoutId: next.favoriteLoadoutId });
+    }
   };
 
   const handleOpenBuy = () => {
@@ -329,20 +536,27 @@ export default function App() {
     const empty = getEmptyProfile();
     saveProfile(empty);
     setProfile(empty);
+    profileRef.current = empty;
+    engineRef.current?.setProfile(empty);
+    void flushCloudSave({ profile: empty });
   };
 
-  const applyCosmeticsUpdate = (next: CosmeticSaveState) => {
+  const applyCosmeticsUpdate = (next: CosmeticSaveState, nextProfileOverride?: ProfileStats) => {
     setCosmetics(next);
+    cosmeticsRef.current = next;
     saveCosmeticState(next);
     engineRef.current?.setCosmetics(next);
+    void flushCloudSave({ cosmetics: next, profile: nextProfileOverride });
   };
 
-  const spendProfileCoins = (cost: number): boolean => {
-    if (profile.coins < cost) return false;
+  const spendProfileCoins = (cost: number): ProfileStats | null => {
+    if (profile.coins < cost) return null;
     const nextProfile = { ...profile, coins: profile.coins - cost };
     setProfile(nextProfile);
+    profileRef.current = nextProfile;
     saveProfile(nextProfile);
-    return true;
+    engineRef.current?.setProfile(nextProfile);
+    return nextProfile;
   };
 
   const handleEquipKnife = (knifeId: string) => {
@@ -351,12 +565,17 @@ export default function App() {
   };
 
   const handleBuyKnife = (knife: KnifeDef) => {
-    if (cosmetics.ownedKnifeIds.includes(knife.id) || !spendProfileCoins(knife.unlockCoins)) return;
-    applyCosmeticsUpdate({
-      ...cosmetics,
-      ownedKnifeIds: [...cosmetics.ownedKnifeIds, knife.id],
-      equippedKnifeId: knife.id,
-    });
+    if (cosmetics.ownedKnifeIds.includes(knife.id)) return;
+    const nextProfile = spendProfileCoins(knife.unlockCoins);
+    if (!nextProfile) return;
+    applyCosmeticsUpdate(
+      {
+        ...cosmetics,
+        ownedKnifeIds: [...cosmetics.ownedKnifeIds, knife.id],
+        equippedKnifeId: knife.id,
+      },
+      nextProfile,
+    );
   };
 
   const handleEquipCharacter = (charId: string) => {
@@ -365,12 +584,17 @@ export default function App() {
   };
 
   const handleBuyCharacter = (char: CharacterSkinDef) => {
-    if (cosmetics.ownedCharacterIds.includes(char.id) || !spendProfileCoins(char.unlockCoins)) return;
-    applyCosmeticsUpdate({
-      ...cosmetics,
-      ownedCharacterIds: [...cosmetics.ownedCharacterIds, char.id],
-      equippedCharacterId: char.id,
-    });
+    if (cosmetics.ownedCharacterIds.includes(char.id)) return;
+    const nextProfile = spendProfileCoins(char.unlockCoins);
+    if (!nextProfile) return;
+    applyCosmeticsUpdate(
+      {
+        ...cosmetics,
+        ownedCharacterIds: [...cosmetics.ownedCharacterIds, char.id],
+        equippedCharacterId: char.id,
+      },
+      nextProfile,
+    );
   };
 
   const handleEquipSkin = (targetId: string, skinId: string | null) => {
@@ -379,19 +603,22 @@ export default function App() {
 
   const handleBuySkin = (skin: CosmeticSkinDef) => {
     if (!skin.shopPriceCoins || cosmetics.ownedSkinIds.includes(skin.id)) return;
-    if (!spendProfileCoins(skin.shopPriceCoins)) return;
+    const nextProfile = spendProfileCoins(skin.shopPriceCoins);
+    if (!nextProfile) return;
     const unlocked: CosmeticSaveState = {
       ...cosmetics,
       ownedSkinIds: [...cosmetics.ownedSkinIds, skin.id],
     };
-    applyCosmeticsUpdate(equipCosmeticSkin(unlocked, skin.targetId, skin.id));
+    applyCosmeticsUpdate(equipCosmeticSkin(unlocked, skin.targetId, skin.id), nextProfile);
   };
 
   const handleGalaxySpinComplete = (nextState: CosmeticSaveState, nextCoins: number) => {
     const nextProfile = { ...profile, coins: nextCoins };
     setProfile(nextProfile);
+    profileRef.current = nextProfile;
     saveProfile(nextProfile);
-    applyCosmeticsUpdate(nextState);
+    engineRef.current?.setProfile(nextProfile);
+    applyCosmeticsUpdate(nextState, nextProfile);
   };
 
   const handleEquipWonSkin = (skin: CosmeticSkinDef) => {
@@ -410,8 +637,10 @@ export default function App() {
     if (!res.ok) return;
     const nextProfile = { ...profile, coins: res.nextCoins };
     setProfile(nextProfile);
+    profileRef.current = nextProfile;
     saveProfile(nextProfile);
-    applyCosmeticsUpdate(res.nextState);
+    engineRef.current?.setProfile(nextProfile);
+    applyCosmeticsUpdate(res.nextState, nextProfile);
     engineRef.current?.playDrawWin('legendary');
   };
 
@@ -445,11 +674,72 @@ export default function App() {
     >
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
+      {/* Auth Loading / Login Screen (first screen for everyone, responsive portrait & landscape) */}
+      {authStatus !== 'signed_in' && (
+        <LoginScreen
+          mode={authStatus === 'checking' ? 'checking' : 'login'}
+          signingIn={signingIn}
+          errorFa={authErrorFa}
+          onGoogleSignIn={() => void handleGoogleSignIn()}
+        />
+      )}
+
       {/* Main Menu Overlay over live animated 3D background */}
-      {hud.mode === 'title' && !anyModalOpen && (
+      {authStatus === 'signed_in' && hud.mode === 'title' && !anyModalOpen && (
         <div className="fixed inset-0 z-20 pointer-events-none flex flex-col items-center justify-between safe-hud-pad py-3 sm:py-8 px-4">
           {/* Top-Left Galaxy Draw Banner with real Mythic AWP Saturn 3D render */}
           <GalaxyDrawBanner onClick={() => setGalaxyDrawOpen(true)} />
+
+          {/* Top-Right Signed-In Google User Card + Logout */}
+          {authUser && (
+            <div
+              dir="rtl"
+              data-testid="menu-user-card"
+              className="fixed z-30 pointer-events-auto flex items-center gap-2 comic-box bg-[#FFFDF2]/95 text-[#1A1820] rounded-2xl pl-2 pr-2.5 py-1.5 shadow-lg max-w-[230px]"
+              style={{
+                top: 'max(10px, env(safe-area-inset-top))',
+                right: 'max(10px, env(safe-area-inset-right))',
+              }}
+            >
+              {authUser.photoURL && !avatarFailed ? (
+                <img
+                  src={authUser.photoURL}
+                  alt={authUser.displayName ?? 'آواتار کاربر'}
+                  onError={() => setAvatarFailed(true)}
+                  referrerPolicy="no-referrer"
+                  className="w-8 h-8 rounded-full border-2 border-[#1A1820] object-cover shrink-0"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full border-2 border-[#1A1820] bg-[#4FC3F7] text-[#1A1820] flex items-center justify-center font-black text-xs shrink-0">
+                  {(authUser.displayName || 'ک').slice(0, 1)}
+                </div>
+              )}
+              <span className="text-[11px] sm:text-xs font-black truncate max-w-[96px]">
+                {authUser.displayName || 'بازیکن'}
+              </span>
+              <button
+                type="button"
+                data-testid="btn-logout"
+                disabled={loggingOut}
+                onClick={() => void handleLogout()}
+                aria-label="خروج از حساب گوگل"
+                className="comic-btn px-2 py-1 rounded-xl bg-[#FF5252] hover:bg-[#FF6B6B] text-white text-[10px] font-black inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-60"
+              >
+                <LogOut className="w-3 h-3" />
+                <span>خروج</span>
+              </button>
+            </div>
+          )}
+
+          {cloudNoticeFa && (
+            <div
+              data-testid="cloud-notice-toast"
+              className="fixed z-30 left-1/2 -translate-x-1/2 comic-box bg-[#FFD54F]/95 text-[#1A1820] text-[11px] font-black px-3.5 py-1 rounded-xl shadow pointer-events-none"
+              style={{ top: 'max(12px, env(safe-area-inset-top))' }}
+            >
+              {cloudNoticeFa}
+            </div>
+          )}
 
           <div className="mt-0.5 sm:mt-2 flex flex-col items-center gap-2 sm:gap-2.5">
             <div className="scale-75 sm:scale-100 origin-top">
@@ -730,15 +1020,18 @@ export default function App() {
           onCoinsGranted={(nextCoins) => {
             const nextProfile = { ...profile, coins: nextCoins };
             setProfile(nextProfile);
+            profileRef.current = nextProfile;
             saveProfile(nextProfile);
+            engineRef.current?.setProfile(nextProfile);
+            void flushCloudSave({ profile: nextProfile });
           }}
           onSuccessSound={() => engineRef.current?.playDrawWin('legendary')}
           onClose={() => setRedeemOpen(false)}
         />
       )}
 
-      {/* Portrait Rotate-Your-Phone Overlay */}
-      <RotateOverlay visible={isPortrait} />
+      {/* Portrait Rotate-Your-Phone Overlay (only after sign-in; login works in both portrait & landscape) */}
+      <RotateOverlay visible={authStatus === 'signed_in' && isPortrait} />
     </main>
   );
 }

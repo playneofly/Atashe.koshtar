@@ -630,62 +630,68 @@ export function getDefaultCosmeticState(): CosmeticSaveState {
   };
 }
 
+export function sanitizeCosmeticState(rawInput: Partial<CosmeticSaveState> | null | undefined): CosmeticSaveState {
+  const def = getDefaultCosmeticState();
+  if (!rawInput || typeof rawInput !== 'object') return def;
+  const p = rawInput;
+  const ownedKnifeIds = Array.isArray(p.ownedKnifeIds)
+    ? Array.from(new Set(['knife_tactical', ...p.ownedKnifeIds.filter((id) => KNIFE_MAP[id])]))
+    : def.ownedKnifeIds;
+  const ownedCharacterIds = Array.isArray(p.ownedCharacterIds)
+    ? Array.from(new Set(['char_classic', ...p.ownedCharacterIds.filter((id) => CHARACTER_MAP[id])]))
+    : def.ownedCharacterIds;
+  const ownedSkinIds = Array.isArray(p.ownedSkinIds)
+    ? Array.from(new Set(p.ownedSkinIds.filter((id) => SKIN_MAP[id])))
+    : [];
+  const luckyDrawWonIds = Array.isArray(p.luckyDrawWonIds)
+    ? Array.from(new Set(p.luckyDrawWonIds.filter((id) => GALAXY_DRAW_POOL.some((s) => s.skinId === id))))
+    : [];
+  const equippedKnifeId =
+    typeof p.equippedKnifeId === 'string' && ownedKnifeIds.includes(p.equippedKnifeId)
+      ? p.equippedKnifeId
+      : 'knife_tactical';
+  const equippedCharacterId =
+    typeof p.equippedCharacterId === 'string' && ownedCharacterIds.includes(p.equippedCharacterId)
+      ? p.equippedCharacterId
+      : 'char_classic';
+  const equippedSkins: Record<string, string> = {};
+  if (p.equippedSkins && typeof p.equippedSkins === 'object') {
+    for (const [k, v] of Object.entries(p.equippedSkins)) {
+      if (typeof v === 'string' && ownedSkinIds.includes(v)) {
+        equippedSkins[k] = v;
+      }
+    }
+  }
+  const missions: Record<string, DailyMissionProgress> = { ...def.missions };
+  if (p.missions && typeof p.missions === 'object') {
+    for (const m of DAILY_MISSIONS) {
+      const entry = p.missions[m.id];
+      if (entry && typeof entry === 'object') {
+        missions[m.id] = {
+          progress: Math.max(0, Math.min(m.target, Math.floor(Number(entry.progress) || 0))),
+          claimed: Boolean(entry.claimed),
+        };
+      }
+    }
+  }
+  return {
+    ownedKnifeIds,
+    ownedSkinIds,
+    ownedCharacterIds,
+    equippedKnifeId,
+    equippedCharacterId,
+    equippedSkins,
+    luckyDrawWonIds,
+    missions,
+  };
+}
+
 export function loadCosmeticState(): CosmeticSaveState {
   const def = getDefaultCosmeticState();
   try {
     const raw = localStorage.getItem(COSMETICS_KEY);
     if (!raw) return def;
-    const p = JSON.parse(raw) as Partial<CosmeticSaveState>;
-    const ownedKnifeIds = Array.isArray(p.ownedKnifeIds)
-      ? Array.from(new Set(['knife_tactical', ...p.ownedKnifeIds.filter((id) => KNIFE_MAP[id])]))
-      : def.ownedKnifeIds;
-    const ownedCharacterIds = Array.isArray(p.ownedCharacterIds)
-      ? Array.from(new Set(['char_classic', ...p.ownedCharacterIds.filter((id) => CHARACTER_MAP[id])]))
-      : def.ownedCharacterIds;
-    const ownedSkinIds = Array.isArray(p.ownedSkinIds)
-      ? Array.from(new Set(p.ownedSkinIds.filter((id) => SKIN_MAP[id])))
-      : [];
-    const luckyDrawWonIds = Array.isArray(p.luckyDrawWonIds)
-      ? Array.from(new Set(p.luckyDrawWonIds.filter((id) => GALAXY_DRAW_POOL.some((s) => s.skinId === id))))
-      : [];
-    const equippedKnifeId =
-      typeof p.equippedKnifeId === 'string' && ownedKnifeIds.includes(p.equippedKnifeId)
-        ? p.equippedKnifeId
-        : 'knife_tactical';
-    const equippedCharacterId =
-      typeof p.equippedCharacterId === 'string' && ownedCharacterIds.includes(p.equippedCharacterId)
-        ? p.equippedCharacterId
-        : 'char_classic';
-    const equippedSkins: Record<string, string> = {};
-    if (p.equippedSkins && typeof p.equippedSkins === 'object') {
-      for (const [k, v] of Object.entries(p.equippedSkins)) {
-        if (typeof v === 'string' && ownedSkinIds.includes(v)) {
-          equippedSkins[k] = v;
-        }
-      }
-    }
-    const missions: Record<string, DailyMissionProgress> = { ...def.missions };
-    if (p.missions && typeof p.missions === 'object') {
-      for (const m of DAILY_MISSIONS) {
-        const entry = p.missions[m.id];
-        if (entry && typeof entry === 'object') {
-          missions[m.id] = {
-            progress: Math.max(0, Math.min(m.target, Math.floor(Number(entry.progress) || 0))),
-            claimed: Boolean(entry.claimed),
-          };
-        }
-      }
-    }
-    return {
-      ownedKnifeIds,
-      ownedSkinIds,
-      ownedCharacterIds,
-      equippedKnifeId,
-      equippedCharacterId,
-      equippedSkins,
-      luckyDrawWonIds,
-      missions,
-    };
+    return sanitizeCosmeticState(JSON.parse(raw) as Partial<CosmeticSaveState>);
   } catch {
     return def;
   }

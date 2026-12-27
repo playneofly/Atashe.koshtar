@@ -364,6 +364,8 @@ export class FpsEngine {
   private spectatedBoltTimer = 0;
   private shopOpen = false;
   private lastShopRenderTime = 0;
+  private authLocked = false;
+  private titleParticles: THREE.Points | null = null;
   private damageFlash = 0;
   private flashBlind = 0;
   private kills = 0;
@@ -708,7 +710,9 @@ export class FpsEngine {
       this.renderer.compile(this.scene, this.camera);
     }
 
-    if (autoStart) {
+    this.buildTitleAmbientParticles();
+
+    if (autoStart && !this.authLocked) {
       this.startMatch();
     } else {
       this.setMode('title');
@@ -716,6 +720,58 @@ export class FpsEngine {
 
     this.lastTs = performance.now();
     this.scheduleNextFrame();
+  }
+
+  private buildTitleAmbientParticles(): void {
+    const count = 90;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const palette = [
+      new THREE.Color(0xffd54f),
+      new THREE.Color(0xff7043),
+      new THREE.Color(0x81d4fa),
+      new THREE.Color(0xfffdf2),
+    ];
+    for (let i = 0; i < count; i++) {
+      const r = 6 + Math.random() * 28;
+      const theta = Math.random() * Math.PI * 2;
+      positions[i * 3] = Math.cos(theta) * r;
+      positions[i * 3 + 1] = 1.2 + Math.random() * 14;
+      positions[i * 3 + 2] = Math.sin(theta) * r;
+      const c = palette[i % palette.length];
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const spriteCanvas = document.createElement('canvas');
+    spriteCanvas.width = 32;
+    spriteCanvas.height = 32;
+    const sctx = spriteCanvas.getContext('2d');
+    if (sctx) {
+      const grad = sctx.createRadialGradient(16, 16, 1, 16, 16, 15);
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      sctx.fillStyle = grad;
+      sctx.fillRect(0, 0, 32, 32);
+    }
+    const spriteTex = new THREE.CanvasTexture(spriteCanvas);
+
+    const mat = new THREE.PointsMaterial({
+      size: 0.55,
+      map: spriteTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const pts = new THREE.Points(geo, mat);
+    this.scene.add(pts);
+    this.titleParticles = pts;
   }
 
   private buildBombProp(): THREE.Group {
@@ -968,6 +1024,18 @@ export class FpsEngine {
     if (this.mode === 'playing') {
       this.applyActiveViewModelVisibility();
       this.emitHud(true);
+    }
+  }
+
+  public setProfile(next: ProfileStats): void {
+    this.profile = { ...next, killsByWeapon: { ...next.killsByWeapon } };
+    this.emitHud(true);
+  }
+
+  public setAuthLocked(locked: boolean): void {
+    this.authLocked = locked;
+    if (locked && this.mode !== 'title') {
+      this.goToTitle();
     }
   }
 
@@ -1642,6 +1710,7 @@ export class FpsEngine {
     this.audio.unlock();
     const code = e.code;
     if (this.mode === 'title' && (code === 'Enter' || code === 'Space')) {
+      if (this.authLocked) return;
       e.preventDefault();
       this.startMatch();
       return;
@@ -1724,6 +1793,7 @@ export class FpsEngine {
   }
 
   public startMatch(overrideMap?: MapId): void {
+    if (this.authLocked) return;
     this.audio.unlock();
     if (overrideMap && overrideMap !== this.map.id) {
       this.settings.mapId = overrideMap;
@@ -2026,6 +2096,11 @@ export class FpsEngine {
       this.viewModelAnchor.visible = false;
       this.camera.fov = 66;
       this.camera.updateProjectionMatrix();
+      if (this.titleParticles) {
+        this.titleParticles.visible = true;
+        this.titleParticles.rotation.y = this.titleTime * 0.08;
+        this.titleParticles.position.y = Math.sin(this.titleTime * 0.7) * 0.65;
+      }
       this.bots.forEach((b, i) => {
         b.rig.bodyPivot.rotation.y = b.yaw + Math.sin(this.titleTime + i) * 0.22;
         b.rig.applyAnim({
@@ -2036,6 +2111,7 @@ export class FpsEngine {
         });
       });
     } else if (this.mode === 'playing') {
+      if (this.titleParticles) this.titleParticles.visible = false;
       this.updateMatch(dt);
     }
 
