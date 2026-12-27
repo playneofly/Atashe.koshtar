@@ -404,7 +404,7 @@ export default function App() {
     void ensureAuthPersistence().finally(() => {
       if (!active) return;
       unsubscribe = onAuthStateChanged(auth, async (user) => {
-        if (!active || resolved) return;
+        if (!active) return;
         resolved = true;
         clearTimeout(authTimeoutTimer);
         if (!user) {
