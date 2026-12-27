@@ -477,60 +477,14 @@ export function Hud({
         </div>
       </div>
 
-      {/* Spectator Overlay */}
-      {hud.spectating && (
-        <div
-          data-hud-interactive="true"
-          data-testid="spectator-banner"
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 pointer-events-auto flex flex-col items-center gap-2"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <div className="comic-box bg-[#1A1820]/90 text-[#FFFDF2] rounded-2xl px-5 py-2.5 flex flex-col items-center gap-1.5 shadow-xl">
-            <div className="text-xs font-black text-[#FFD54F] flex items-center gap-1.5 flex-wrap justify-center">
-              <Eye className="w-4 h-4 text-[#4FC3F7]" />
-              <span>
-                {hud.spectatedNameFa ? `در حال تماشای: ${hud.spectatedNameFa}` : 'نمای کلی نقشه (هیچ هم‌تیمی زنده نیست)'}
-              </span>
-              {hud.spectatedHasBomb && <span className="px-1.5 py-0.5 rounded bg-[#FF5252] text-white text-[9px]">حامل بمب</span>}
-              {hud.spectatedDefusing && <span className="px-1.5 py-0.5 rounded bg-[#4FC3F7] text-[#1A1820] text-[9px]">در حال خنثی‌سازی</span>}
-            </div>
-            {hud.spectatedNameFa && (
-              <div className="text-[11px] font-bold text-[#2ED573] tabular-nums">
-                سلامتی: {toFaDigits(hud.spectatedHp)}٪ · سلاح: {hud.spectatedWeaponNameFa ?? 'کلت'}
-              </div>
-            )}
-            {hud.spectatedNameFa && (
-              <div className="flex items-center gap-2 mt-1">
-                <button
-                  type="button"
-                  data-testid="spectate-prev-btn"
-                  style={{ touchAction: 'manipulation' }}
-                  onClick={onPrevSpectate}
-                  className="pointer-events-auto comic-btn px-4 py-1.5 rounded-xl bg-[#FFD54F] text-[#1A1820] text-xs font-black cursor-pointer"
-                >
-                  یار قبلی
-                </button>
-                <button
-                  type="button"
-                  data-testid="spectate-next-btn"
-                  style={{ touchAction: 'manipulation' }}
-                  onClick={onNextSpectate}
-                  className="pointer-events-auto comic-btn px-4 py-1.5 rounded-xl bg-[#FFD54F] text-[#1A1820] text-xs font-black cursor-pointer"
-                >
-                  یار بعدی
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {/* Spectator overlay moved to bottom panel */}
 
-      {/* Round End Banner */}
+      {/* Small Announcement Banner under score bar */}
       {hud.roundBannerText && (
-        <div className="fixed top-[24%] left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none animate-banner-pop">
           <div
-            className={`comic-box-lg rounded-3xl px-7 py-2.5 text-2xl sm:text-3xl font-black comic-outline whitespace-nowrap ${
-              hud.roundBannerWin ? 'bg-[#2ED573] text-white' : 'bg-[#FF5252] text-white'
+            className={`comic-box rounded-xl px-4 py-1 text-xs sm:text-sm font-black text-white shadow-md whitespace-nowrap ${
+              hud.roundBannerWin ? 'bg-[#2ED573]' : 'bg-[#FF5252]'
             }`}
           >
             {hud.roundBannerText}
@@ -685,12 +639,53 @@ export function Hud({
         )}
       </div>
 
-      {/* Waiting for next round overlay when eliminated */}
-      {!hud.alive && hud.roundPhase !== 'round_end' && (
-        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
-          <div className="comic-box bg-[#1A1820]/85 text-[#FFFDF2] rounded-2xl px-5 py-2 text-center">
-            <div className="text-sm font-black text-[#FF5252]">در این راند حذف شدی</div>
-            <div className="text-[11px] font-bold text-[#FFD54F]">تا پایان راند منتظر بمان...</div>
+      {/* Merged Compact Bottom Spectator / Eliminated Panel */}
+      {(hud.spectating || (!hud.alive && hud.roundPhase !== 'round_end')) && (
+        <div
+          data-hud-interactive="true"
+          data-testid="spectator-banner"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 pointer-events-auto flex flex-col items-center gap-1"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="comic-box bg-[#1A1820]/92 text-[#FFFDF2] rounded-xl px-4 py-1.5 flex flex-col items-center gap-1 shadow-lg max-w-xs text-center">
+            {!hud.alive && (
+              <div className="text-[11px] font-black text-[#FF5252]">در این راند حذف شدی</div>
+            )}
+            <div className="text-[11px] font-black text-[#FFD54F] flex items-center gap-1 flex-wrap justify-center">
+              <Eye className="w-3.5 h-3.5 text-[#4FC3F7]" />
+              <span>
+                {hud.spectating && hud.spectatedNameFa ? `تماشا: ${hud.spectatedNameFa}` : 'در انتظار پایان راند...'}
+              </span>
+              {hud.spectatedHasBomb && <span className="px-1 py-0.2 rounded bg-[#FF5252] text-white text-[8px]">حامل بمب</span>}
+              {hud.spectatedDefusing && <span className="px-1 py-0.2 rounded bg-[#4FC3F7] text-[#1A1820] text-[8px]">خنثی‌سازی</span>}
+            </div>
+            {hud.spectating && hud.spectatedNameFa && (
+              <div className="text-[10px] font-bold text-[#2ED573] tabular-nums">
+                سلامتی: {toFaDigits(hud.spectatedHp)}٪ · {hud.spectatedWeaponNameFa ?? 'کلت'}
+              </div>
+            )}
+            {hud.spectating && (
+              <div className="flex items-center gap-2 mt-0.5">
+                <button
+                  type="button"
+                  data-testid="spectate-prev-btn"
+                  style={{ touchAction: 'manipulation' }}
+                  onClick={onPrevSpectate}
+                  className="pointer-events-auto comic-btn px-3 py-1 rounded-lg bg-[#FFD54F] text-[#1A1820] text-[11px] font-black cursor-pointer"
+                >
+                  یار قبلی
+                </button>
+                <button
+                  type="button"
+                  data-testid="spectate-next-btn"
+                  style={{ touchAction: 'manipulation' }}
+                  onClick={onNextSpectate}
+                  className="pointer-events-auto comic-btn px-3 py-1 rounded-lg bg-[#FFD54F] text-[#1A1820] text-[11px] font-black cursor-pointer"
+                >
+                  یار بعدی
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

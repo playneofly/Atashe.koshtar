@@ -424,6 +424,7 @@ export class FpsEngine {
   private redLossStreak = 0;
   private phaseTimer: number = FPS_CONSTANTS.BUY_PHASE_TIME;
   private roundBannerText: string | null = null;
+  private roundBannerTimer = 0;
   private roundBannerWin: boolean | null = null;
   private matchRewardCoins = 0;
   private killFeedSeq = 1;
@@ -2124,12 +2125,16 @@ export class FpsEngine {
   }
 
   public nextSpectatorTeammate(): void {
+    this.roundBannerText = null;
+    this.roundBannerTimer = 0;
     const living = this.getLivingSpectateTargets();
     if (living.length === 0) return;
     this.spectateTargetIdx = (this.spectateTargetIdx + 1) % living.length;
   }
 
   public prevSpectatorTeammate(): void {
+    this.roundBannerText = null;
+    this.roundBannerTimer = 0;
     const living = this.getLivingSpectateTargets();
     if (living.length === 0) return;
     this.spectateTargetIdx = (this.spectateTargetIdx - 1 + living.length) % living.length;
@@ -3573,6 +3578,8 @@ export class FpsEngine {
     this.scopeZoomLevel = 0;
     this.spectateDelayTimer = 2.0;
     this.spectating = false;
+    this.roundBannerText = null;
+    this.roundBannerTimer = 0;
     // Dying loses weapons and armor (money is always preserved)
     this.primaryId = null;
     this.hasTaser = false;
@@ -3894,6 +3901,8 @@ export class FpsEngine {
     if (this.lastKillTimer <= 0) this.lastKillBanner = null;
     this.streakTimer = Math.max(0, this.streakTimer - dt);
     if (this.streakTimer <= 0) this.streakBanner = null;
+    this.roundBannerTimer = Math.max(0, this.roundBannerTimer - dt);
+    if (this.roundBannerTimer <= 0) this.roundBannerText = null;
     this.emptyClickCooldown = Math.max(0, this.emptyClickCooldown - dt);
     this.shellDropCooldown = Math.max(0, this.shellDropCooldown - dt);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.1);

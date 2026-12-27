@@ -11,16 +11,9 @@ import {
 } from 'firebase/auth';
 import { getDatabase } from 'firebase/database';
 import { getFirestore } from 'firebase/firestore';
+import { GAME_CONFIG } from './config';
 
-export const firebaseConfig = {
-  apiKey: 'AIzaSyA17dkfnPS2JBMoOO0H8fbzfbxySrhJ2yY',
-  authDomain: 'atashekoshtar.firebaseapp.com',
-  databaseURL: 'https://atashekoshtar-default-rtdb.europe-west1.firebasedatabase.app',
-  projectId: 'atashekoshtar',
-  storageBucket: 'atashekoshtar.firebasestorage.app',
-  messagingSenderId: '223558551078',
-  appId: '1:223558551078:web:4ae1e43dc31116a40308e7',
-};
+export const firebaseConfig = GAME_CONFIG.firebase;
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 
@@ -47,9 +40,6 @@ export interface InAppBrowserInfo {
   appNameFa: string | null;
 }
 
-/**
- * Detects common mobile in-app browsers/WebViews where Google OAuth popups fail.
- */
 export function detectInAppBrowser(userAgent: string): InAppBrowserInfo {
   const ua = userAgent || '';
   if (/Telegram|TGWebApp/i.test(ua)) return { isInApp: true, appNameFa: 'تلگرام' };
@@ -65,9 +55,6 @@ export function detectInAppBrowser(userAgent: string): InAppBrowserInfo {
   return { isInApp: false, appNameFa: null };
 }
 
-/**
- * Converts Firebase Auth error codes into clear Persian messages.
- */
 export function mapFirebaseAuthErrorFa(err: unknown): string {
   const code =
     err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
@@ -82,23 +69,23 @@ export function mapFirebaseAuthErrorFa(err: unknown): string {
     case 'auth/cancelled-popup-request':
       return 'درخواست قبلی ورود لغو شد. لطفاً دوباره روی دکمه «ورود با گوگل» بزنید.';
     case 'auth/network-request-failed':
-      return 'اتصال اینترنت برقرار نشد. لطفاً اینترنت خود را بررسی کرده و دوباره تلاش کنید.';
+      return 'اتصال به اینترنت برقرار نشد (تحریم یا کندی شبکه). لطفاً بدون نیاز به گوگل، در حالت آفلاین/مهمان بازی کنید.';
     case 'auth/unauthorized-domain':
-      return 'این دامنه در تنظیمات Firebase Authentication مجاز نیست. لطفاً دامنه سایت را در Authorized Domains پروژه atashekoshtar اضافه کنید.';
+      return 'این دامنه در تنظیمات Firebase Authentication مجاز نیست.';
     case 'auth/operation-not-allowed':
-      return 'ورود با گوگل در تنظیمات Firebase Console فعال نیست. لطفاً روش Google Sign-In را فعال کنید.';
+      return 'ورود با گوگل در تنظیمات فعال نیست.';
     case 'auth/account-exists-with-different-credential':
       return 'این ایمیل قبلاً با روش دیگری ثبت شده است.';
     case 'auth/user-disabled':
       return 'این حساب کاربری غیرفعال شده است.';
     case 'auth/too-many-requests':
-      return 'تعداد تلاش‌ها زیاد بوده است. لطفاً چند لحظه صبر کنید و دوباره امتحان کنید.';
+      return 'تعداد تلاش‌ها زیاد بوده است. لطفاً چند لحظه صبر کنید.';
     case 'auth/internal-error':
-      return 'خطای داخلی در سرویس گوگل رخ داد. اگر داخل مرورگر برنامه هستید، لینک را در کروم (Chrome) باز کنید.';
+      return 'خطای داخلی در سرویس گوگل. لطفاً اتصال اینترنت خود را بررسی کنید.';
     default:
       return code
-        ? `خطا در ورود با گوگل (${code}). لطفاً دوباره تلاش کنید یا لینک را در مرورگر کروم باز کنید.`
-        : 'ورود با گوگل انجام نشد. لطفاً دوباره تلاش کنید.';
+        ? `خطا در ورود با گوگل (${code}). در صورت محدودیت شبکه، بازی به صورت محلی و آفلاین اجرا می‌شود.`
+        : 'ورود با گوگل انجام نشد. اتصال اینترنت یا دسترسی به گوگل برقرار نیست.';
   }
 }
 

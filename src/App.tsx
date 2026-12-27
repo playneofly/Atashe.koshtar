@@ -47,6 +47,7 @@ import {
   resetDailyMissions,
   saveCosmeticState,
 } from './game/cosmetics';
+import { GAME_CONFIG } from './game/config';
 import { FpsEngine } from './game/engine';
 import {
   auth,
@@ -388,11 +389,24 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let unsubscribe: (() => void) | null = null;
+    let resolved = false;
+
+    const authTimeoutTimer = window.setTimeout(() => {
+      if (!active || resolved) return;
+      if (authStatus === 'checking') {
+        resolved = true;
+        console.warn('Auth check timed out (network blockage or weak connection). Proceeding to guest mode.');
+        setAuthStatus('signed_out');
+        engineRef.current?.setAuthLocked(true);
+      }
+    }, GAME_CONFIG.authTimeoutMs);
 
     void ensureAuthPersistence().finally(() => {
       if (!active) return;
       unsubscribe = onAuthStateChanged(auth, async (user) => {
-        if (!active) return;
+        if (!active || resolved) return;
+        resolved = true;
+        clearTimeout(authTimeoutTimer);
         if (!user) {
           cloudHydratedUidRef.current = null;
           setAuthUser(null);

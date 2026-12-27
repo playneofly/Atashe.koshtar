@@ -1,0 +1,14 @@
+export const GAME_CONFIG = {
+  appNameFa: 'میدان آتش',
+  version: '1.0.0',
+  firebase: {
+    apiKey: 'AIzaSyA17dkfnPS2JBMoOO0H8fbzfbxySrhJ2yY',
+    authDomain: 'atashekoshtar.firebaseapp.com',
+    databaseURL: 'https://atashekoshtar-default-rtdb.europe-west1.firebasedatabase.app',
+    projectId: 'atashekoshtar',
+    storageBucket: 'atashekoshtar.firebasestorage.app',
+    messagingSenderId: '223558551078',
+    appId: '1:223558551078:web:4ae1e43dc31116a40308e7',
+  },
+  authTimeoutMs: 5000, // 5s timeout so weak network or blocked Google never blocks startup
+};
