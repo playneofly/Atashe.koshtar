@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BotAnimInput, computeBotAnimPose } from './characterAnim';
 import { CharacterSkinDef } from './cosmetics';
 import { FpsTextures } from './textures';
+import { beveledBoxGeo, extrudeSideProfile, hollowBarrelGeometry } from './weaponParts';
 
 export const INK_COLOR = 0x1a1820;
 
@@ -169,74 +170,90 @@ export class FpsModelFactory {
   private buildBotWeaponMeshes(gunMat: THREE.Material, woodMat: THREE.Material, accentMat: THREE.Material): Record<BotWeaponVisualKind, THREE.Group> {
     const mk = () => new THREE.Group();
 
-    // Rifle (AK/M4 composite)
+    // Rifle (AK / M4 composite beveled silhouette with hollow barrel & curved mag)
     const rifle = mk();
-    const rBody = this.addOutlined(rifle, new THREE.BoxGeometry(0.065, 0.095, 0.44), gunMat, 0.014, false);
-    rBody.position.set(0, 0.02, -0.14);
-    const rBarrel = this.addOutlined(rifle, new THREE.CylinderGeometry(0.016, 0.018, 0.3, 6), gunMat, 0.008, false);
-    rBarrel.rotation.x = Math.PI / 2;
-    rBarrel.position.set(0, 0.035, -0.48);
-    const rMag = this.addOutlined(rifle, new THREE.BoxGeometry(0.038, 0.13, 0.055), accentMat, 0.009, false);
-    rMag.position.set(0, -0.08, -0.18);
-    rMag.rotation.x = 0.25;
-    const rStock = this.addOutlined(rifle, new THREE.BoxGeometry(0.05, 0.08, 0.19), woodMat, 0.01, false);
-    rStock.position.set(0, 0.005, 0.14);
+    const rBody = this.addOutlined(rifle, beveledBoxGeo(0.064, 0.088, 0.42, 0.005), gunMat, 0.012, false);
+    rBody.position.set(0, 0.022, -0.14);
+    const rHandguard = this.addOutlined(rifle, beveledBoxGeo(0.062, 0.072, 0.2, 0.004), woodMat, 0.01, false);
+    rHandguard.position.set(0, 0.024, -0.35);
+    const rBarrel = this.addOutlined(rifle, hollowBarrelGeometry(0.016, 0.009, 0.3, 8), gunMat, 0.006, false);
+    rBarrel.position.set(0, 0.036, -0.5);
+    const rSight = this.addOutlined(rifle, beveledBoxGeo(0.016, 0.038, 0.026, 0.002), gunMat, 0.005, false);
+    rSight.position.set(0, 0.062, -0.44);
+    const rMagPts: [number, number][] = [[-0.022, 0.05], [0.024, 0.05], [0.044, -0.055], [0.022, -0.135], [-0.018, -0.125], [0.0, -0.05]];
+    const rMag = this.addOutlined(rifle, extrudeSideProfile(rMagPts, 0.036, { bevelThickness: 0.0025, bevelSize: 0.002, bevelSegments: 1 }), accentMat, 0.008, false);
+    rMag.position.set(0, -0.05, -0.18);
+    const rGrip = this.addOutlined(rifle, beveledBoxGeo(0.038, 0.095, 0.04, 0.003), woodMat, 0.008, false);
+    rGrip.position.set(0, -0.045, -0.02);
+    rGrip.rotation.x = -0.26;
+    const rStock = this.addOutlined(rifle, beveledBoxGeo(0.048, 0.082, 0.2, 0.004), woodMat, 0.01, false);
+    rStock.position.set(0, 0.004, 0.14);
 
-    // Sniper (long barrel + scope)
+    // Sniper (long heavy hollow barrel, muzzle brake, cheek-riser stock & optic)
     const sniper = mk();
-    const sBody = this.addOutlined(sniper, new THREE.BoxGeometry(0.06, 0.088, 0.56), accentMat, 0.012, false);
-    sBody.position.set(0, 0.015, -0.12);
-    const sBarrel = this.addOutlined(sniper, new THREE.CylinderGeometry(0.016, 0.02, 0.52, 6), gunMat, 0.008, false);
-    sBarrel.rotation.x = Math.PI / 2;
+    const sBody = this.addOutlined(sniper, beveledBoxGeo(0.062, 0.088, 0.54, 0.005), accentMat, 0.011, false);
+    sBody.position.set(0, 0.015, -0.11);
+    const sStock = this.addOutlined(sniper, beveledBoxGeo(0.05, 0.082, 0.22, 0.004), accentMat, 0.01, false);
+    sStock.position.set(0, 0.004, 0.15);
+    const sBarrel = this.addOutlined(sniper, hollowBarrelGeometry(0.018, 0.01, 0.52, 8), gunMat, 0.006, false);
     sBarrel.position.set(0, 0.038, -0.62);
-    const sScope = this.addOutlined(sniper, new THREE.CylinderGeometry(0.028, 0.028, 0.24, 8), gunMat, 0.008, false);
-    sScope.rotation.x = Math.PI / 2;
+    const sBrake = this.addOutlined(sniper, beveledBoxGeo(0.034, 0.03, 0.058, 0.003), gunMat, 0.005, false);
+    sBrake.position.set(0, 0.038, -0.89);
+    const sScope = this.addOutlined(sniper, hollowBarrelGeometry(0.028, 0.018, 0.26, 8), gunMat, 0.006, false);
     sScope.position.set(0, 0.1, -0.16);
+    const sMag = this.addOutlined(sniper, beveledBoxGeo(0.036, 0.12, 0.058, 0.003), gunMat, 0.008, false);
+    sMag.position.set(0, -0.065, -0.16);
 
-    // SMG (compact)
+    // SMG (compact beveled frame + reflex optic + slim mag)
     const smg = mk();
-    const mBody = this.addOutlined(smg, new THREE.BoxGeometry(0.065, 0.09, 0.3), gunMat, 0.012, false);
+    const mBody = this.addOutlined(smg, beveledBoxGeo(0.062, 0.086, 0.3, 0.005), gunMat, 0.011, false);
     mBody.position.set(0, 0.02, -0.1);
-    const mBar = this.addOutlined(smg, new THREE.CylinderGeometry(0.016, 0.016, 0.14, 6), gunMat, 0.007, false);
-    mBar.rotation.x = Math.PI / 2;
-    mBar.position.set(0, 0.03, -0.3);
-    const mMag = this.addOutlined(smg, new THREE.BoxGeometry(0.032, 0.12, 0.042), gunMat, 0.007, false);
-    mMag.position.set(0, -0.075, -0.11);
+    const mBar = this.addOutlined(smg, hollowBarrelGeometry(0.016, 0.009, 0.16, 8), gunMat, 0.006, false);
+    mBar.position.set(0, 0.03, -0.31);
+    const mMag = this.addOutlined(smg, beveledBoxGeo(0.032, 0.125, 0.042, 0.003), accentMat, 0.006, false);
+    mMag.position.set(0, -0.072, -0.11);
+    mMag.rotation.x = 0.14;
+    const mOptic = this.addOutlined(smg, beveledBoxGeo(0.038, 0.034, 0.055, 0.003), gunMat, 0.005, false);
+    mOptic.position.set(0, 0.08, -0.1);
 
-    // Shotgun
+    // Shotgun (pump forend + dual tubes + hollow barrel)
     const shotgun = mk();
-    const shBody = this.addOutlined(shotgun, new THREE.BoxGeometry(0.068, 0.082, 0.42), woodMat, 0.012, false);
+    const shBody = this.addOutlined(shotgun, beveledBoxGeo(0.066, 0.082, 0.42, 0.005), woodMat, 0.011, false);
     shBody.position.set(0, 0.015, -0.14);
-    const shBar = this.addOutlined(shotgun, new THREE.CylinderGeometry(0.022, 0.022, 0.38, 6), gunMat, 0.009, false);
-    shBar.rotation.x = Math.PI / 2;
-    shBar.position.set(0, 0.04, -0.44);
+    const shBar = this.addOutlined(shotgun, hollowBarrelGeometry(0.021, 0.013, 0.4, 8), gunMat, 0.007, false);
+    shBar.position.set(0, 0.042, -0.45);
+    const shTube = this.addOutlined(shotgun, new THREE.CylinderGeometry(0.016, 0.016, 0.34, 7), gunMat, 0.006, false);
+    shTube.rotation.x = Math.PI / 2;
+    shTube.position.set(0, 0.014, -0.42);
+    const shPump = this.addOutlined(shotgun, beveledBoxGeo(0.058, 0.044, 0.15, 0.004), woodMat, 0.007, false);
+    shPump.position.set(0, 0.008, -0.38);
 
-    // MG
+    // MG (heavy vented shroud + box ammo drum)
     const mg = mk();
-    const mgBody = this.addOutlined(mg, new THREE.BoxGeometry(0.088, 0.11, 0.52), gunMat, 0.014, false);
+    const mgBody = this.addOutlined(mg, beveledBoxGeo(0.086, 0.106, 0.52, 0.006), gunMat, 0.012, false);
     mgBody.position.set(0, 0.025, -0.18);
-    const mgBox = this.addOutlined(mg, new THREE.BoxGeometry(0.11, 0.11, 0.12), accentMat, 0.01, false);
+    const mgBox = this.addOutlined(mg, beveledBoxGeo(0.11, 0.11, 0.118, 0.005), accentMat, 0.009, false);
     mgBox.position.set(0, -0.085, -0.18);
-    const mgBar = this.addOutlined(mg, new THREE.CylinderGeometry(0.02, 0.022, 0.34, 6), gunMat, 0.008, false);
-    mgBar.rotation.x = Math.PI / 2;
+    const mgBar = this.addOutlined(mg, hollowBarrelGeometry(0.02, 0.011, 0.36, 8), gunMat, 0.007, false);
     mgBar.position.set(0, 0.04, -0.56);
 
-    // Pistol
+    // Pistol (beveled frame, slide, hollow barrel)
     const pistol = mk();
-    const pSlide = this.addOutlined(pistol, new THREE.BoxGeometry(0.045, 0.056, 0.18), gunMat, 0.009, false);
+    const pSlide = this.addOutlined(pistol, beveledBoxGeo(0.044, 0.052, 0.185, 0.004), gunMat, 0.008, false);
     pSlide.position.set(0, 0.03, -0.08);
-    const pGrip = this.addOutlined(pistol, new THREE.BoxGeometry(0.04, 0.09, 0.045), accentMat, 0.008, false);
+    const pGrip = this.addOutlined(pistol, beveledBoxGeo(0.038, 0.088, 0.042, 0.004), accentMat, 0.007, false);
     pGrip.position.set(0, -0.025, -0.02);
     pGrip.rotation.x = -0.25;
 
-    // Knife
+    // Knife (beveled clip-point blade + guard + handle)
     const knife = mk();
-    const kHandle = this.addOutlined(knife, new THREE.BoxGeometry(0.032, 0.04, 0.12), accentMat, 0.006, false);
+    const kHandle = this.addOutlined(knife, beveledBoxGeo(0.03, 0.038, 0.12, 0.003), accentMat, 0.005, false);
     kHandle.position.set(0, 0.01, -0.02);
-    const kGuard = this.addOutlined(knife, new THREE.BoxGeometry(0.056, 0.052, 0.02), gunMat, 0.005, false);
+    const kGuard = this.addOutlined(knife, beveledBoxGeo(0.054, 0.052, 0.018, 0.002), gunMat, 0.005, false);
     kGuard.position.set(0, 0.015, -0.085);
-    const kBlade = this.addOutlined(knife, new THREE.BoxGeometry(0.014, 0.042, 0.2), this.toon(0xcfd8dc), 0.006, false);
-    kBlade.position.set(0, 0.02, -0.19);
+    const kBladePts: [number, number][] = [[0, -0.016], [0.15, -0.014], [0.2, 0.004], [0.145, 0.018], [0, 0.02]];
+    const kBlade = this.addOutlined(knife, extrudeSideProfile(kBladePts, 0.012, { bevelThickness: 0.002, bevelSize: 0.0015, bevelSegments: 1 }), this.toon(0xcfd8dc), 0.005, false);
+    kBlade.position.set(0, 0.018, -0.092);
 
     return { rifle, sniper, smg, shotgun, mg, pistol, knife };
   }

@@ -31,8 +31,8 @@ const _boundsSphere = new THREE.Sphere();
 function computeMeshBounds(root: THREE.Object3D): THREE.Box3 {
   _boundsBox.makeEmpty();
   root.updateMatrixWorld(true);
-  root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh && obj.visible) {
+  root.traverseVisible((obj) => {
+    if (obj instanceof THREE.Mesh) {
       _childBox.setFromObject(obj);
       _boundsBox.union(_childBox);
     }

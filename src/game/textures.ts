@@ -13,14 +13,21 @@ export interface FpsTextures {
   muzzleFlashTex: THREE.CanvasTexture;
   cartoonBurstTex: THREE.CanvasTexture;
   gunMetalTex: THREE.CanvasTexture;
+  gunMetalNormalTex: THREE.CanvasTexture;
   metalRoughTex: THREE.CanvasTexture;
   polymerTex: THREE.CanvasTexture;
   polymerBumpTex: THREE.CanvasTexture;
   woodGrainTex: THREE.CanvasTexture;
+  woodNormalTex: THREE.CanvasTexture;
   brassTex: THREE.CanvasTexture;
+  chromeTex: THREE.CanvasTexture;
+  gripTapeTex: THREE.CanvasTexture;
+  gloveFabricTex: THREE.CanvasTexture;
+  gloveNormalTex: THREE.CanvasTexture;
   saturnNebulaTex: THREE.CanvasTexture;
   saturnConstellationTex: THREE.CanvasTexture;
-  skinTextures: Record<'saturn' | 'galaxy' | 'nebula' | 'emerald' | 'gold', THREE.CanvasTexture>;
+  skinTextures: Record<'solid' | 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'crimson' | 'gold', THREE.CanvasTexture>;
+  skinRoughTextures: Record<'solid' | 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'crimson' | 'gold', THREE.CanvasTexture>;
   dispose: () => void;
 }
 
@@ -56,6 +63,85 @@ function finalizeLinear(canvas: HTMLCanvasElement, rx = 1, ry = 1, aniso = 4): T
 function pseudoNoise(i: number, j: number): number {
   const n = Math.sin(i * 12.9898 + j * 78.233) * 43758.5453;
   return n - Math.floor(n);
+}
+
+/** Converts a grayscale height canvas into a crisp tangent-space NormalMap */
+function heightCanvasToNormal(heightCanvas: HTMLCanvasElement, strength = 2.2, rx = 1, ry = 1, aniso = 4): THREE.CanvasTexture {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const srcCtx = heightCanvas.getContext('2d')!;
+  const src = srcCtx.getImageData(0, 0, w, h).data;
+  const [outC, outCtx] = makeCanvas(w, h);
+  const img = outCtx.createImageData(w, h);
+  const dst = img.data;
+
+  const sample = (x: number, y: number): number => {
+    const wx = ((x % w) + w) % w;
+    const wy = ((y % h) + h) % h;
+    return src[(wy * w + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const hL = sample(x - 1, y);
+      const hR = sample(x + 1, y);
+      const hU = sample(x, y - 1);
+      const hD = sample(x, y + 1);
+      const dx = (hL - hR) * strength;
+      const dy = (hU - hD) * strength;
+      const dz = 1.0;
+      const invLen = 1 / Math.hypot(dx, dy, dz);
+      const idx = (y * w + x) * 4;
+      dst[idx] = Math.round(((dx * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round(((dy * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round(((dz * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+  outCtx.putImageData(img, 0, 0);
+  return finalizeLinear(outC, rx, ry, aniso);
+}
+
+/** Paints subtle edge-wear scuffs & brushed scratches onto any layered skin canvas */
+function overlayWearAndEngravings(ctx: CanvasRenderingContext2D, w: number, h: number, seed: number, accentStroke: string): void {
+  ctx.save();
+  // Tactical recessed armor seams
+  ctx.strokeStyle = 'rgba(10, 14, 20, 0.42)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.24);
+  ctx.lineTo(w * 0.36, h * 0.24);
+  ctx.lineTo(w * 0.48, h * 0.36);
+  ctx.lineTo(w, h * 0.36);
+  ctx.moveTo(0, h * 0.78);
+  ctx.lineTo(w * 0.58, h * 0.78);
+  ctx.lineTo(w * 0.7, h * 0.66);
+  ctx.lineTo(w, h * 0.66);
+  ctx.stroke();
+
+  // Accent bevel pinstripe beside seam
+  ctx.strokeStyle = accentStroke;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.24 + 3);
+  ctx.lineTo(w * 0.35, h * 0.24 + 3);
+  ctx.lineTo(w * 0.47, h * 0.36 + 3);
+  ctx.lineTo(w, h * 0.36 + 3);
+  ctx.stroke();
+
+  // Metallic edge-wear flecks & micro-scratches
+  for (let i = 0; i < 34; i++) {
+    const sx = pseudoNoise(i + seed, 17) * w;
+    const sy = pseudoNoise(i + seed, 29) * h;
+    const len = 8 + pseudoNoise(i + seed, 43) * 28;
+    ctx.strokeStyle = `rgba(232, 240, 248, ${0.14 + pseudoNoise(i + seed, 51) * 0.22})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + len, sy + (pseudoNoise(i + seed, 61) - 0.5) * 4);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 export function createFpsTextures(maxAniso: number): FpsTextures {
@@ -250,7 +336,7 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   const muzzleFlashTex = new THREE.CanvasTexture(mC);
   muzzleFlashTex.colorSpace = THREE.SRGBColorSpace;
 
-  // Phase 5: Cartoon kill impact starburst ring
+  // Cartoon kill impact starburst ring
   const [cbC, cbCtx] = makeCanvas(160, 160);
   cbCtx.translate(80, 80);
   star(cbCtx, 72, 34, 10, '#FFD54F', '#1A1820', 5);
@@ -265,201 +351,426 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   const cartoonBurstTex = new THREE.CanvasTexture(cbC);
   cartoonBurstTex.colorSpace = THREE.SRGBColorSpace;
 
-  // Phase 2 PBR: Brushed blued gunmetal steel with subtle edge wear & micro-scratches
+  // ==================== REALISTIC PBR WEAPON SURFACES ====================
+  // 1. Brushed Blued Gunmetal Steel (albedo + height->normal + roughness)
   const [gmC, gmCtx] = makeCanvas(256, 256);
-  gmCtx.fillStyle = '#D4DAE0';
+  const [gmH, gmHCtx] = makeCanvas(256, 256);
+  const gmGrad = gmCtx.createLinearGradient(0, 0, 0, 256);
+  gmGrad.addColorStop(0, '#D4DCE6');
+  gmGrad.addColorStop(0.5, '#C0CBD8');
+  gmGrad.addColorStop(1, '#CED8E3');
+  gmCtx.fillStyle = gmGrad;
   gmCtx.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 2) {
-    const shade = 198 + Math.floor(pseudoNoise(y, 3) * 38);
-    gmCtx.fillStyle = `rgb(${shade},${shade + 2},${shade + 6})`;
+  gmHCtx.fillStyle = '#808080';
+  gmHCtx.fillRect(0, 0, 256, 256);
+
+  for (let y = 0; y < 256; y += 1.5) {
+    const n = pseudoNoise(y, 3);
+    const shade = 186 + Math.floor(n * 42);
+    gmCtx.fillStyle = `rgb(${shade},${shade + 5},${shade + 13})`;
     gmCtx.fillRect(0, y, 256, 1.5);
+    const hv = 114 + Math.floor(n * 28);
+    gmHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    gmHCtx.fillRect(0, y, 256, 1.5);
   }
-  // Fine edge wear streaks
-  for (let k = 0; k < 28; k++) {
+  // Directional steel scratches & edge wear highlights
+  for (let k = 0; k < 44; k++) {
     const sx = pseudoNoise(k, 11) * 256;
     const sy = pseudoNoise(k, 19) * 256;
-    const len = 14 + pseudoNoise(k, 23) * 36;
-    gmCtx.strokeStyle = `rgba(248, 252, 255, ${0.18 + pseudoNoise(k, 31) * 0.22})`;
+    const len = 14 + pseudoNoise(k, 23) * 44;
+    const dy = (pseudoNoise(k, 7) - 0.5) * 5;
+    gmCtx.strokeStyle = `rgba(246, 250, 255, ${0.18 + pseudoNoise(k, 31) * 0.25})`;
     gmCtx.lineWidth = 1;
     gmCtx.beginPath();
     gmCtx.moveTo(sx, sy);
-    gmCtx.lineTo(sx + len, sy + (pseudoNoise(k, 7) - 0.5) * 4);
+    gmCtx.lineTo(sx + len, sy + dy);
     gmCtx.stroke();
+
+    gmHCtx.strokeStyle = 'rgba(42, 42, 42, 0.45)';
+    gmHCtx.lineWidth = 1.2;
+    gmHCtx.beginPath();
+    gmHCtx.moveTo(sx, sy);
+    gmHCtx.lineTo(sx + len, sy + dy);
+    gmHCtx.stroke();
   }
-  // Engraved panel seam lines
-  gmCtx.strokeStyle = 'rgba(20, 26, 34, 0.22)';
+  // Machined seam & proof stamp groove
+  gmCtx.strokeStyle = 'rgba(18, 24, 32, 0.28)';
   gmCtx.lineWidth = 2;
   gmCtx.beginPath();
   gmCtx.moveTo(0, 128);
   gmCtx.lineTo(256, 128);
   gmCtx.stroke();
-  const gunMetalTex = finalizeColor(gmC, 2, 1, maxAniso);
+  gmHCtx.strokeStyle = '#303030';
+  gmHCtx.lineWidth = 2.5;
+  gmHCtx.beginPath();
+  gmHCtx.moveTo(0, 128);
+  gmHCtx.lineTo(256, 128);
+  gmHCtx.stroke();
 
-  // Linear roughness variation map for metals (brighter = rougher worn pockets, darker = polished edges)
-  const [mrC, mrCtx] = makeCanvas(128, 128);
-  mrCtx.fillStyle = '#5C5C5C';
-  mrCtx.fillRect(0, 0, 128, 128);
-  for (let y = 0; y < 128; y += 2) {
-    const v = 64 + Math.floor(pseudoNoise(y, 41) * 90);
+  const gunMetalTex = finalizeColor(gmC, 2, 2, maxAniso);
+  const gunMetalNormalTex = heightCanvasToNormal(gmH, 2.0, 2, 2, maxAniso);
+
+  // Metal roughness map (linear: brighter = rougher worn pockets, darker = polished slide bevels)
+  const [mrC, mrCtx] = makeCanvas(256, 256);
+  mrCtx.fillStyle = '#525252';
+  mrCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 2) {
+    const v = 54 + Math.floor(pseudoNoise(y, 41) * 76);
     mrCtx.fillStyle = `rgb(${v},${v},${v})`;
-    mrCtx.fillRect(0, y, 128, 2);
+    mrCtx.fillRect(0, y, 256, 2);
   }
-  for (let k = 0; k < 18; k++) {
-    const x = pseudoNoise(k, 53) * 128;
-    const y = pseudoNoise(k, 59) * 128;
-    mrCtx.fillStyle = 'rgba(200,200,200,0.35)';
-    mrCtx.fillRect(x, y, 10 + pseudoNoise(k, 61) * 16, 4);
+  for (let k = 0; k < 28; k++) {
+    const x = pseudoNoise(k, 53) * 256;
+    const y = pseudoNoise(k, 59) * 256;
+    mrCtx.fillStyle = k % 3 === 0 ? 'rgba(34,34,34,0.45)' : 'rgba(170,170,170,0.32)';
+    mrCtx.fillRect(x, y, 12 + pseudoNoise(k, 61) * 28, 3);
   }
-  const metalRoughTex = finalizeLinear(mrC, 2, 1, maxAniso);
+  const metalRoughTex = finalizeLinear(mrC, 2, 2, maxAniso);
 
-  // Matte stippled polymer texture (tactile diamond checkering for grips & frames!)
-  const [pmC, pmCtx] = makeCanvas(128, 128);
-  pmCtx.fillStyle = '#C8CED4';
-  pmCtx.fillRect(0, 0, 128, 128);
-  const [pbC, pbCtx] = makeCanvas(128, 128);
-  pbCtx.fillStyle = '#606060';
-  pbCtx.fillRect(0, 0, 128, 128);
-  for (let y = 0; y < 128; y += 6) {
-    for (let x = 0; x < 128; x += 6) {
+  // 2. Matte Stippled Polymer (diamond-checkered frame/grip micro-relief)
+  const [pmC, pmCtx] = makeCanvas(256, 256);
+  pmCtx.fillStyle = '#C4CBD4';
+  pmCtx.fillRect(0, 0, 256, 256);
+  const [pbC, pbCtx] = makeCanvas(256, 256);
+  pbCtx.fillStyle = '#545454';
+  pbCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 6) {
+    for (let x = 0; x < 256; x += 6) {
       const off = (y / 6) % 2 === 0 ? 0 : 3;
-      const shade = 175 + Math.floor(pseudoNoise(x, y) * 35);
-      pmCtx.fillStyle = `rgb(${shade},${shade + 1},${shade + 3})`;
-      pmCtx.fillRect(x + off, y, 3, 3);
+      const shade = 166 + Math.floor(pseudoNoise(x, y) * 34);
+      pmCtx.fillStyle = `rgb(${shade},${shade + 2},${shade + 5})`;
+      pmCtx.fillRect(x + off, y, 3.2, 3.2);
       pbCtx.fillStyle = '#DCDCDC';
-      pbCtx.fillRect(x + off, y, 3, 3);
+      pbCtx.fillRect(x + off, y, 3.2, 3.2);
     }
   }
+  // Subtle injection-mold seam
+  pmCtx.fillStyle = 'rgba(20,24,28,0.16)';
+  pmCtx.fillRect(0, 126, 256, 3);
   const polymerTex = finalizeColor(pmC, 3, 3, maxAniso);
   const polymerBumpTex = finalizeLinear(pbC, 3, 3, maxAniso);
 
-  // Rich oiled walnut wood grain texture for AK-47, Sawed-Off, R8, Berettas
+  // 3. Rich Oiled Walnut / Laminated Wood Grain + Normal Map
   const [wgC, wgCtx] = makeCanvas(256, 256);
-  wgCtx.fillStyle = '#9C582B';
+  const [wgH, wgHCtx] = makeCanvas(256, 256);
+  wgCtx.fillStyle = '#A65B2B';
   wgCtx.fillRect(0, 0, 256, 256);
+  wgHCtx.fillStyle = '#808080';
+  wgHCtx.fillRect(0, 0, 256, 256);
   for (let y = 0; y < 256; y += 2) {
     const wave = Math.sin(y * 0.14) * 14 + Math.cos(y * 0.05) * 8;
     const tone = pseudoNoise(y, 73);
-    wgCtx.fillStyle = tone > 0.55 ? 'rgba(62, 28, 10, 0.34)' : tone < 0.25 ? 'rgba(218, 146, 82, 0.28)' : 'rgba(130, 70, 32, 0.2)';
-    wgCtx.fillRect(0, (y + Math.round(wave * 0.2) + 256) % 256, 256, 2);
+    const py = (y + Math.round(wave * 0.2) + 256) % 256;
+    wgCtx.fillStyle =
+      tone > 0.6
+        ? 'rgba(58, 24, 8, 0.38)'
+        : tone < 0.24
+          ? 'rgba(226, 152, 84, 0.32)'
+          : 'rgba(136, 72, 32, 0.22)';
+    wgCtx.fillRect(0, py, 256, 2);
+    const hv = tone > 0.6 ? 98 : tone < 0.24 ? 146 : 128;
+    wgHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    wgHCtx.fillRect(0, py, 256, 2);
   }
-  // Subtle wood knot ring
-  wgCtx.strokeStyle = 'rgba(54, 24, 8, 0.36)';
-  wgCtx.lineWidth = 2;
+  wgCtx.strokeStyle = 'rgba(50, 20, 6, 0.42)';
+  wgCtx.lineWidth = 2.2;
   wgCtx.beginPath();
-  wgCtx.ellipse(160, 128, 28, 12, 0.15, 0, Math.PI * 2);
+  wgCtx.ellipse(158, 128, 34, 14, 0.15, 0, Math.PI * 2);
   wgCtx.stroke();
   wgCtx.beginPath();
-  wgCtx.ellipse(160, 128, 14, 6, 0.15, 0, Math.PI * 2);
+  wgCtx.ellipse(158, 128, 17, 7, 0.15, 0, Math.PI * 2);
   wgCtx.stroke();
+  // Varnish scuff lines
+  for (let k = 0; k < 14; k++) {
+    wgCtx.strokeStyle = 'rgba(255, 224, 178, 0.16)';
+    wgCtx.lineWidth = 1;
+    wgCtx.beginPath();
+    wgCtx.moveTo(pseudoNoise(k, 81) * 256, pseudoNoise(k, 83) * 256);
+    wgCtx.lineTo(pseudoNoise(k, 81) * 256 + 26, pseudoNoise(k, 83) * 256 + 2);
+    wgCtx.stroke();
+  }
   const woodGrainTex = finalizeColor(wgC, 2, 1, maxAniso);
+  const woodNormalTex = heightCanvasToNormal(wgH, 1.8, 2, 1, maxAniso);
 
-  // Warm brushed brass texture for shells, M249/Negev belts, accents
+  // 4. Warm Brushed Brass & Satin Chrome
   const [brC, brCtx] = makeCanvas(128, 128);
-  brCtx.fillStyle = '#E0B954';
+  brCtx.fillStyle = '#E5BE58';
   brCtx.fillRect(0, 0, 128, 128);
   for (let y = 0; y < 128; y += 2) {
-    const v = Math.floor(pseudoNoise(y, 89) * 32);
-    brCtx.fillStyle = `rgb(${215 + v * 0.8}, ${172 + v * 0.7}, ${74 + v * 0.5})`;
+    const v = Math.floor(pseudoNoise(y, 89) * 34);
+    brCtx.fillStyle = `rgb(${216 + v * 0.8}, ${174 + v * 0.7}, ${74 + v * 0.5})`;
     brCtx.fillRect(0, y, 128, 1.5);
   }
   const brassTex = finalizeColor(brC, 2, 1, maxAniso);
 
-  // ==================== COSMETIC SKIN TEXTURES (PHASE 2-4) ====================
+  const [chC, chCtx] = makeCanvas(128, 128);
+  chCtx.fillStyle = '#E4E9EF';
+  chCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 2) {
+    const v = 212 + Math.floor(pseudoNoise(y, 93) * 34);
+    chCtx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
+    chCtx.fillRect(0, y, 128, 1.5);
+  }
+  const chromeTex = finalizeColor(chC, 2, 1, maxAniso);
+
+  // 5. Rubberized Grip Tape / Cheek Pad & Tactical Glove Fabric
+  const [gtC, gtCtx] = makeCanvas(128, 128);
+  gtCtx.fillStyle = '#24292E';
+  gtCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 4) {
+    for (let x = 0; x < 128; x += 4) {
+      const s = 26 + Math.floor(pseudoNoise(x, y) * 28);
+      gtCtx.fillStyle = `rgb(${s},${s + 2},${s + 4})`;
+      gtCtx.fillRect(x, y, 2, 2);
+    }
+  }
+  const gripTapeTex = finalizeColor(gtC, 3, 3, maxAniso);
+
+  const [glC, glCtx] = makeCanvas(128, 128);
+  const [glH, glHCtx] = makeCanvas(128, 128);
+  glCtx.fillStyle = '#CDD4DC';
+  glCtx.fillRect(0, 0, 128, 128);
+  glHCtx.fillStyle = '#707070';
+  glHCtx.fillRect(0, 0, 128, 128);
+  // Tactical ripstop / Kevlar cross-weave
+  for (let y = 0; y < 128; y += 4) {
+    for (let x = 0; x < 128; x += 4) {
+      const check = ((x + y) / 4) % 2 === 0;
+      const base = check ? 204 : 178;
+      glCtx.fillStyle = `rgb(${base},${base + 2},${base + 6})`;
+      glCtx.fillRect(x, y, 4, 4);
+      const hv = check ? 148 : 104;
+      glHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+      glHCtx.fillRect(x, y, 4, 4);
+    }
+  }
+  const gloveFabricTex = finalizeColor(glC, 4, 4, maxAniso);
+  const gloveNormalTex = heightCanvasToNormal(glH, 1.8, 4, 4, maxAniso);
+
+  // ==================== LAYERED COSMETIC SKIN TEXTURES ====================
+  // Helper to construct paired (albedo + roughness) layered maps per pattern!
+  const makeSkinPair = (
+    draw: (ctx: CanvasRenderingContext2D, rCtx: CanvasRenderingContext2D) => void,
+    seed: number,
+    accentStroke: string,
+  ): [THREE.CanvasTexture, THREE.CanvasTexture] => {
+    const [c, ctx] = makeCanvas(256, 256);
+    const [rc, rCtx] = makeCanvas(256, 256);
+    rCtx.fillStyle = '#484848';
+    rCtx.fillRect(0, 0, 256, 256);
+    draw(ctx, rCtx);
+    overlayWearAndEngravings(ctx, 256, 256, seed, accentStroke);
+    return [finalizeColor(c, 1, 1, maxAniso), finalizeLinear(rc, 1, 1, maxAniso)];
+  };
+
+  // Solid / Anodized tactical (Cobalt Steel, etc.)
+  const [solidTex, solidRoughTex] = makeSkinPair((ctx, rCtx) => {
+    const grad2 = ctx.createLinearGradient(0, 0, 256, 256);
+    grad2.addColorStop(0, '#C8D6E5');
+    grad2.addColorStop(0.5, '#EDF2F7');
+    grad2.addColorStop(1, '#A3B6C8');
+    ctx.fillStyle = grad2;
+    ctx.fillRect(0, 0, 256, 256);
+    // Carbon tech inlays
+    ctx.fillStyle = 'rgba(18, 24, 34, 0.34)';
+    ctx.fillRect(0, 0, 256, 44);
+    ctx.fillRect(0, 212, 256, 44);
+    rCtx.fillStyle = '#8A8A8A';
+    rCtx.fillRect(0, 0, 256, 44);
+    rCtx.fillRect(0, 212, 256, 44);
+  }, 11, 'rgba(255, 255, 255, 0.48)');
+
   // 1. Mythic Saturn (Crimson nebula + golden orbital arcs + stars)
-  const [satC, satCtx] = makeCanvas(256, 256);
-  const satGrad = satCtx.createLinearGradient(0, 0, 256, 256);
-  satGrad.addColorStop(0, '#5B0B21');
-  satGrad.addColorStop(0.5, '#8F1D34');
-  satGrad.addColorStop(1, '#1B0D24');
-  satCtx.fillStyle = satGrad;
-  satCtx.fillRect(0, 0, 256, 256);
-  satCtx.strokeStyle = 'rgba(255, 213, 79, 0.72)';
-  satCtx.lineWidth = 4;
-  for (let i = 0; i < 4; i++) {
-    satCtx.beginPath();
-    satCtx.ellipse(128, 128, 52 + i * 26, 22 + i * 10, -0.35, 0, Math.PI * 2);
-    satCtx.stroke();
-  }
-  for (let i = 0; i < 42; i++) {
-    satCtx.fillStyle = i % 3 === 0 ? '#FFD54F' : '#FFFFFF';
-    satCtx.fillRect(pseudoNoise(i, 91) * 250, pseudoNoise(i, 97) * 250, 2.5, 2.5);
-  }
-  const saturnTex = finalizeColor(satC, 1, 1, maxAniso);
-
-  // 2. Legendary Galaxy / Starlight (Deep space + golden constellation swirls)
-  const [galC, galCtx] = makeCanvas(256, 256);
-  const galGrad = galCtx.createLinearGradient(0, 0, 256, 256);
-  galGrad.addColorStop(0, '#14192E');
-  galGrad.addColorStop(0.5, '#3B1E6D');
-  galGrad.addColorStop(1, '#1A1820');
-  galCtx.fillStyle = galGrad;
-  galCtx.fillRect(0, 0, 256, 256);
-  galCtx.strokeStyle = 'rgba(255, 213, 79, 0.55)';
-  galCtx.lineWidth = 2;
-  for (let i = 0; i < 6; i++) {
-    galCtx.beginPath();
-    galCtx.moveTo(pseudoNoise(i, 101) * 256, pseudoNoise(i, 103) * 256);
-    galCtx.lineTo(pseudoNoise(i + 1, 107) * 256, pseudoNoise(i + 1, 109) * 256);
-    galCtx.stroke();
-  }
-  for (let i = 0; i < 60; i++) {
-    galCtx.fillStyle = i % 4 === 0 ? '#FFD54F' : i % 2 === 0 ? '#74B9FF' : '#FFFFFF';
-    const sz = i % 5 === 0 ? 3.5 : 2;
-    galCtx.fillRect(pseudoNoise(i, 113) * 252, pseudoNoise(i, 127) * 252, sz, sz);
-  }
-  const galaxyTex = finalizeColor(galC, 1, 1, maxAniso);
-
-  // 3. Epic Nebula (Violet energy waves)
-  const [nebC, nebCtx] = makeCanvas(256, 256);
-  nebCtx.fillStyle = '#24143B';
-  nebCtx.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 8) {
-    nebCtx.fillStyle = y % 16 === 0 ? 'rgba(192, 132, 252, 0.35)' : 'rgba(56, 189, 248, 0.22)';
-    nebCtx.beginPath();
-    nebCtx.moveTo(0, y);
-    for (let x = 0; x <= 256; x += 32) {
-      nebCtx.lineTo(x, y + Math.sin(x * 0.04 + y * 0.05) * 10);
+  const [saturnTex, saturnRoughTex] = makeSkinPair((ctx, rCtx) => {
+    const satGrad = ctx.createLinearGradient(0, 0, 256, 256);
+    satGrad.addColorStop(0, '#5B0B21');
+    satGrad.addColorStop(0.5, '#9F1D3A');
+    satGrad.addColorStop(1, '#1B0D24');
+    ctx.fillStyle = satGrad;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = 'rgba(255, 213, 79, 0.78)';
+    ctx.lineWidth = 4;
+    rCtx.strokeStyle = '#181818';
+    rCtx.lineWidth = 6;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.ellipse(128, 128, 52 + i * 26, 22 + i * 10, -0.35, 0, Math.PI * 2);
+      ctx.stroke();
+      rCtx.beginPath();
+      rCtx.ellipse(128, 128, 52 + i * 26, 22 + i * 10, -0.35, 0, Math.PI * 2);
+      rCtx.stroke();
     }
-    nebCtx.lineTo(256, y + 6);
-    nebCtx.lineTo(0, y + 6);
-    nebCtx.closePath();
-    nebCtx.fill();
-  }
-  const nebulaTex = finalizeColor(nebC, 1, 1, maxAniso);
-
-  // 4. Uncommon Emerald / Aurora (Hex-tech emerald camo)
-  const [emC, emCtx] = makeCanvas(256, 256);
-  emCtx.fillStyle = '#144D36';
-  emCtx.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 24) {
-    for (let x = 0; x < 256; x += 24) {
-      emCtx.fillStyle = (x + y) % 48 === 0 ? '#2ED573' : '#1E8449';
-      emCtx.globalAlpha = 0.35 + pseudoNoise(x, y) * 0.35;
-      emCtx.fillRect(x + 2, y + 2, 18, 18);
+    for (let i = 0; i < 46; i++) {
+      ctx.fillStyle = i % 3 === 0 ? '#FFD54F' : '#FFFFFF';
+      ctx.fillRect(pseudoNoise(i, 91) * 250, pseudoNoise(i, 97) * 250, 2.5, 2.5);
     }
-  }
-  emCtx.globalAlpha = 1;
-  const emeraldTex = finalizeColor(emC, 1, 1, maxAniso);
+  }, 23, 'rgba(255, 213, 79, 0.65)');
 
-  // 5. Gold Filigree
-  const [gfC, gfCtx] = makeCanvas(256, 256);
-  gfCtx.fillStyle = '#D4AF37';
-  gfCtx.fillRect(0, 0, 256, 256);
-  gfCtx.strokeStyle = 'rgba(255, 249, 196, 0.6)';
-  gfCtx.lineWidth = 3;
-  for (let i = -64; i < 320; i += 32) {
-    gfCtx.beginPath();
-    gfCtx.moveTo(i, 0);
-    gfCtx.lineTo(i + 128, 256);
-    gfCtx.stroke();
-  }
-  const goldFiligreeTex = finalizeColor(gfC, 1, 1, maxAniso);
+  // 2. Starlight (Midnight navy + sculpted gold filigree arcs + starburst compass)
+  const [starlightTex, starlightRoughTex] = makeSkinPair((ctx, rCtx) => {
+    const grad2 = ctx.createLinearGradient(0, 0, 256, 256);
+    grad2.addColorStop(0, '#101628');
+    grad2.addColorStop(0.55, '#1D2948');
+    grad2.addColorStop(1, '#0A0D18');
+    ctx.fillStyle = grad2;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = 'rgba(255, 215, 100, 0.85)';
+    ctx.lineWidth = 2.6;
+    rCtx.strokeStyle = '#1A1A1A';
+    rCtx.lineWidth = 4;
+    for (let i = 0; i < 5; i++) {
+      const y = 38 + i * 44;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(72, y - 24, 184, y + 24, 256, y);
+      ctx.stroke();
+      rCtx.beginPath();
+      rCtx.moveTo(0, y);
+      rCtx.bezierCurveTo(72, y - 24, 184, y + 24, 256, y);
+      rCtx.stroke();
+    }
+    for (let i = 0; i < 54; i++) {
+      ctx.fillStyle = i % 3 === 0 ? '#FFE082' : '#FFFFFF';
+      const sz = i % 6 === 0 ? 3.5 : 2;
+      ctx.fillRect(pseudoNoise(i, 151) * 252, pseudoNoise(i, 157) * 252, sz, sz);
+    }
+  }, 37, 'rgba(255, 215, 90, 0.72)');
 
-  // 6. Seamless Animated Cosmic Nebula Texture (tileable for UV scrolling on Mythic AWP Saturn)
+  // 3. Legendary Galaxy (Deep cosmic blue-violet + golden constellations)
+  const [galaxyTex, galaxyRoughTex] = makeSkinPair((ctx, rCtx) => {
+    const galGrad = ctx.createLinearGradient(0, 0, 256, 256);
+    galGrad.addColorStop(0, '#121830');
+    galGrad.addColorStop(0.5, '#3A1C70');
+    galGrad.addColorStop(1, '#181622');
+    ctx.fillStyle = galGrad;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = 'rgba(255, 213, 79, 0.62)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      ctx.moveTo(pseudoNoise(i, 101) * 256, pseudoNoise(i, 103) * 256);
+      ctx.lineTo(pseudoNoise(i + 1, 107) * 256, pseudoNoise(i + 1, 109) * 256);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 68; i++) {
+      ctx.fillStyle = i % 4 === 0 ? '#FFD54F' : i % 2 === 0 ? '#74B9FF' : '#FFFFFF';
+      const sz = i % 5 === 0 ? 3.5 : 2;
+      ctx.fillRect(pseudoNoise(i, 113) * 252, pseudoNoise(i, 127) * 252, sz, sz);
+    }
+    rCtx.fillStyle = '#282828';
+    rCtx.fillRect(20, 40, 216, 176);
+  }, 47, 'rgba(116, 185, 255, 0.6)');
+
+  // 4. Epic Nebula (Violet energy waves + dark carbon base)
+  const [nebulaTex, nebulaRoughTex] = makeSkinPair((ctx, rCtx) => {
+    ctx.fillStyle = '#201036';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 8) {
+      ctx.fillStyle = y % 16 === 0 ? 'rgba(192, 132, 252, 0.42)' : 'rgba(56, 189, 248, 0.24)';
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      for (let x = 0; x <= 256; x += 32) {
+        ctx.lineTo(x, y + Math.sin(x * 0.04 + y * 0.05) * 10);
+      }
+      ctx.lineTo(256, y + 6);
+      ctx.lineTo(0, y + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+    rCtx.fillStyle = '#323232';
+    rCtx.fillRect(0, 60, 256, 136);
+  }, 59, 'rgba(192, 132, 252, 0.65)');
+
+  // 5. Uncommon Emerald (Anodized diagonal emerald alloy + satin carbon stripes + hex traces)
+  const [emeraldTex, emeraldRoughTex] = makeSkinPair((ctx, rCtx) => {
+    const eGrad = ctx.createLinearGradient(0, 0, 256, 256);
+    eGrad.addColorStop(0, '#0D3B28');
+    eGrad.addColorStop(0.5, '#1EAE60');
+    eGrad.addColorStop(1, '#092B1D');
+    ctx.fillStyle = eGrad;
+    ctx.fillRect(0, 0, 256, 256);
+    // Crisp diagonal brushed alloy bands
+    ctx.fillStyle = 'rgba(85, 239, 196, 0.24)';
+    rCtx.fillStyle = '#242424';
+    for (let i = -128; i < 384; i += 44) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + 20, 0);
+      ctx.lineTo(i + 132, 256);
+      ctx.lineTo(i + 112, 256);
+      ctx.closePath();
+      ctx.fill();
+      rCtx.beginPath();
+      rCtx.moveTo(i, 0);
+      rCtx.lineTo(i + 20, 0);
+      rCtx.lineTo(i + 132, 256);
+      rCtx.lineTo(i + 112, 256);
+      rCtx.closePath();
+      rCtx.fill();
+    }
+    // Fine metallic trace lines
+    ctx.strokeStyle = 'rgba(180, 255, 220, 0.52)';
+    ctx.lineWidth = 1.6;
+    for (let y = 32; y < 256; y += 56) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(96, y);
+      ctx.lineTo(124, y + 18);
+      ctx.lineTo(256, y + 18);
+      ctx.stroke();
+    }
+  }, 71, 'rgba(120, 255, 200, 0.55)');
+
+  // 6. Crimson Flame (Carbon-black undercoat + crimson racing stripes & ember flecks)
+  const [crimsonTex, crimsonRoughTex] = makeSkinPair((ctx, rCtx) => {
+    const grad2 = ctx.createLinearGradient(0, 0, 256, 256);
+    grad2.addColorStop(0, '#4B0D14');
+    grad2.addColorStop(0.5, '#A31621');
+    grad2.addColorStop(1, '#26080C');
+    ctx.fillStyle = grad2;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = 'rgba(255, 118, 117, 0.35)';
+    for (let i = -128; i < 384; i += 36) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + 18, 0);
+      ctx.lineTo(i + 130, 256);
+      ctx.lineTo(i + 112, 256);
+      ctx.closePath();
+      ctx.fill();
+    }
+    rCtx.fillStyle = '#303030';
+    rCtx.fillRect(0, 48, 256, 160);
+  }, 83, 'rgba(255, 107, 107, 0.65)');
+
+  // 7. Gold Filigree (Brushed gold base + bright mirror scroll lines)
+  const [goldFiligreeTex, goldRoughTex] = makeSkinPair((ctx, rCtx) => {
+    const gGrad = ctx.createLinearGradient(0, 0, 256, 256);
+    gGrad.addColorStop(0, '#C79B2C');
+    gGrad.addColorStop(0.5, '#F6D365');
+    gGrad.addColorStop(1, '#B3871F');
+    ctx.fillStyle = gGrad;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = 'rgba(255, 251, 214, 0.72)';
+    ctx.lineWidth = 3;
+    rCtx.strokeStyle = '#181818';
+    rCtx.lineWidth = 4;
+    for (let i = -64; i < 320; i += 32) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + 128, 256);
+      ctx.stroke();
+      rCtx.beginPath();
+      rCtx.moveTo(i, 0);
+      rCtx.lineTo(i + 128, 256);
+      rCtx.stroke();
+    }
+  }, 97, 'rgba(255, 250, 220, 0.8)');
+
+  // Seamless Animated Cosmic Nebula Texture (Mythic AWP Saturn)
   const [snC, snCtx] = makeCanvas(256, 256);
   snCtx.fillStyle = '#140624';
   snCtx.fillRect(0, 0, 256, 256);
-  // Seamless tiled radial nebula puffs (wrapped across 256px edges)
   const puffs = [
     { x: 64, y: 64, r: 86, c0: 'rgba(192, 38, 211, 0.52)', c1: 'rgba(126, 34, 206, 0.0)' },
     { x: 192, y: 128, r: 94, c0: 'rgba(168, 85, 247, 0.48)', c1: 'rgba(88, 28, 135, 0.0)' },
@@ -477,20 +788,18 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
       }
     }
   }
-  // Swirling cosmic plasma ribbons (periodic across x=0..256)
   for (let band = 0; band < 4; band++) {
     snCtx.strokeStyle = band % 2 === 0 ? 'rgba(232, 121, 249, 0.38)' : 'rgba(253, 224, 71, 0.24)';
     snCtx.lineWidth = 3 + (band % 2) * 2;
     snCtx.beginPath();
     for (let x = 0; x <= 256; x += 8) {
       const a = (x / 256) * Math.PI * 2;
-      const y = ((band * 64 + Math.sin(a * 2 + band) * 24 + Math.cos(a + band * 1.7) * 14) % 256 + 256) % 256;
+      const y = (((band * 64 + Math.sin(a * 2 + band) * 24 + Math.cos(a + band * 1.7) * 14) % 256) + 256) % 256;
       if (x === 0) snCtx.moveTo(x, y);
       else snCtx.lineTo(x, y);
     }
     snCtx.stroke();
   }
-  // Stardust sparkles
   for (let i = 0; i < 85; i++) {
     const sx = pseudoNoise(i, 131) * 254;
     const sy = pseudoNoise(i, 137) * 254;
@@ -500,7 +809,7 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   }
   const saturnNebulaTex = finalizeColor(snC, 1.5, 1.5, maxAniso);
 
-  // 7. Engraved Constellation Armor Texture (deep crimson-obsidian + golden engraved star maps)
+  // Engraved Constellation Armor Texture (Mythic AWP Saturn)
   const [scC, scCtx] = makeCanvas(256, 256);
   const scGrad = scCtx.createLinearGradient(0, 0, 256, 256);
   scGrad.addColorStop(0, '#2A0818');
@@ -508,9 +817,7 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   scGrad.addColorStop(1, '#160922');
   scCtx.fillStyle = scGrad;
   scCtx.fillRect(0, 0, 256, 256);
-
-  // Geometric armor panel seams
-  scCtx.strokeStyle = 'rgba(255, 213, 79, 0.32)';
+  scCtx.strokeStyle = 'rgba(255, 213, 79, 0.34)';
   scCtx.lineWidth = 2;
   scCtx.beginPath();
   scCtx.moveTo(0, 48);
@@ -522,8 +829,6 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   scCtx.lineTo(180, 168);
   scCtx.lineTo(256, 168);
   scCtx.stroke();
-
-  // Connected golden & violet engraved constellations
   const constellations: [number, number][][] = [
     [[24, 92], [58, 72], [92, 108], [134, 88], [166, 122], [218, 96]],
     [[36, 168], [76, 146], [116, 174], [142, 142], [192, 152]],
@@ -538,7 +843,6 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
       else scCtx.lineTo(px, py);
     });
     scCtx.stroke();
-
     for (const [px, py] of chain) {
       scCtx.fillStyle = '#FFE082';
       scCtx.beginPath();
@@ -554,11 +858,24 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   const saturnConstellationTex = finalizeColor(scC, 1, 1, maxAniso);
 
   const skinTextures = {
+    solid: solidTex,
     saturn: saturnTex,
+    starlight: starlightTex,
     galaxy: galaxyTex,
     nebula: nebulaTex,
     emerald: emeraldTex,
+    crimson: crimsonTex,
     gold: goldFiligreeTex,
+  };
+  const skinRoughTextures = {
+    solid: solidRoughTex,
+    saturn: saturnRoughTex,
+    starlight: starlightRoughTex,
+    galaxy: galaxyRoughTex,
+    nebula: nebulaRoughTex,
+    emerald: emeraldRoughTex,
+    crimson: crimsonRoughTex,
+    gold: goldRoughTex,
   };
 
   return {
@@ -574,14 +891,21 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
     muzzleFlashTex,
     cartoonBurstTex,
     gunMetalTex,
+    gunMetalNormalTex,
     metalRoughTex,
     polymerTex,
     polymerBumpTex,
     woodGrainTex,
+    woodNormalTex,
     brassTex,
+    chromeTex,
+    gripTapeTex,
+    gloveFabricTex,
+    gloveNormalTex,
     saturnNebulaTex,
     saturnConstellationTex,
     skinTextures,
+    skinRoughTextures,
     dispose: () => {
       toonGradient.dispose();
       floorTex.dispose();
@@ -595,18 +919,21 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
       muzzleFlashTex.dispose();
       cartoonBurstTex.dispose();
       gunMetalTex.dispose();
+      gunMetalNormalTex.dispose();
       metalRoughTex.dispose();
       polymerTex.dispose();
       polymerBumpTex.dispose();
       woodGrainTex.dispose();
+      woodNormalTex.dispose();
       brassTex.dispose();
+      chromeTex.dispose();
+      gripTapeTex.dispose();
+      gloveFabricTex.dispose();
+      gloveNormalTex.dispose();
       saturnNebulaTex.dispose();
       saturnConstellationTex.dispose();
-      saturnTex.dispose();
-      galaxyTex.dispose();
-      nebulaTex.dispose();
-      emeraldTex.dispose();
-      goldFiligreeTex.dispose();
+      Object.values(skinTextures).forEach((t) => t.dispose());
+      Object.values(skinRoughTextures).forEach((t) => t.dispose());
     },
   };
 }
