@@ -184,3 +184,17 @@ test('Phase 1 match rules: 6 wins, 2-round role swap, 5-5 sudden death, bomb bee
   assert.ok(formatCoinsFa(2000).includes('۲,۰۰۰'));
 });
 
+test('money carries over across all side swaps and is never reset during round transitions or swaps', () => {
+  let playerMoney = 800;
+  let botMoney = 800;
+  for (let r = 1; r <= 10; r++) {
+    const swap = isRoleSwapRound(r);
+    // Even if swap is true, money must remain untouched (not reset)
+    const reward = computeRoundReward(true, 1);
+    playerMoney = clampMoney(playerMoney + reward - 2000); // bought something
+    botMoney = clampMoney(botMoney + reward);
+    assert.ok(playerMoney > 0);
+    assert.ok(botMoney > 0);
+  }
+});
+

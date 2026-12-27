@@ -43,6 +43,7 @@ import {
 import { FpsEngine } from './game/engine';
 import { MAP_LIST } from './game/map';
 import { formatCoinsFa, toFaDigits } from './game/rules';
+import { preloadAllArsenalPreviews } from './game/weaponPreviewCache';
 import {
   detectDefaultTouch,
   getEmptyProfile,
@@ -147,6 +148,14 @@ const EMPTY_HUD: HudSnapshot = {
   damageNumberSeq: 0,
   lastKill: null,
   streakBanner: null,
+  spectating: false,
+  spectatedNameFa: null,
+  spectatedTeam: null,
+  spectatedHp: 100,
+  spectatedMaxHp: 100,
+  spectatedWeaponNameFa: null,
+  spectatedHasBomb: false,
+  spectatedDefusing: false,
   fpsModeQuality: 'medium',
 };
 
@@ -248,6 +257,19 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Preload cached weapon shop previews once during idle startup
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      preloadAllArsenalPreviews();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Throttle game rendering while shop is open for instant zero-lag feel
+  useEffect(() => {
+    engineRef.current?.setShopOpen(buyMenuOpen);
+  }, [buyMenuOpen]);
 
   // Keyboard shortcuts: Tab scoreboard + B buy menu toggle
   useEffect(() => {
@@ -557,13 +579,16 @@ export default function App() {
             onToggleMute={() => handleSettingsChange({ ...settings, muted: !settings.muted })}
             onPause={() => engineRef.current?.pauseMatch()}
             onLockPointer={() => engineRef.current?.requestPointerLock()}
+            onPrevSpectate={() => engineRef.current?.prevSpectatorTeammate()}
+            onNextSpectate={() => engineRef.current?.nextSpectatorTeammate()}
           />
 
           <TouchControls
-            visible={touchVisible && !anyModalOpen && !scoreboardOpen}
+            visible={touchVisible && !anyModalOpen && !scoreboardOpen && !hud.spectating}
             scoped={hud.scoped || hud.adsBlend > 0.35}
             crouching={hud.crouching}
             canBuy={hud.roundPhase === 'buy' && hud.alive}
+            freezeTime={hud.roundPhase === 'buy'}
             nearBombDefuse={hud.nearBombDefuse && hud.alive}
             nearBombPlant={Boolean(hud.nearBombPlantSite && hud.playerHasBomb && hud.alive)}
             activeSlot={hud.activeSlot}
@@ -583,15 +608,14 @@ export default function App() {
             onDefuse={(held) => engineRef.current?.setTouchDefuse(held)}
           />
 
-          {buyMenuOpen && (
-            <BuyMenu
-              hud={hud}
-              cosmetics={cosmetics}
-              onBuy={(id) => engineRef.current?.buyItem(id) ?? { ok: false, reasonFa: 'خطا' }}
-              onSkipBuy={() => engineRef.current?.skipBuyPhase()}
-              onClose={() => setBuyMenuOpen(false)}
-            />
-          )}
+          <BuyMenu
+            visible={buyMenuOpen}
+            hud={hud}
+            cosmetics={cosmetics}
+            onBuy={(id) => engineRef.current?.buyItem(id) ?? { ok: false, reasonFa: 'خطا' }}
+            onSkipBuy={() => engineRef.current?.skipBuyPhase()}
+            onClose={() => setBuyMenuOpen(false)}
+          />
 
           {(tabHeld || scoreboardOpen) && !buyMenuOpen && (
             <ScoreboardTable

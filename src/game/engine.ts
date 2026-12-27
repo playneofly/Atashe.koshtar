@@ -352,6 +352,18 @@ export class FpsEngine {
   private hasDefuseKit = false;
   private money: number = FPS_CONSTANTS.START_MONEY;
   private alive = true;
+  private spectating = false;
+  private spectateDelayTimer = 0;
+  private spectateTargetIdx = 0;
+  private spectateCamPos = new THREE.Vector3();
+  private spectateCamYaw = 0;
+  private spectateCamPitch = 0;
+  private lastSpectatedBotId: string | null = null;
+  private spectatedRecoilKick = 0;
+  private spectatedMuzzleTimer = 0;
+  private spectatedBoltTimer = 0;
+  private shopOpen = false;
+  private lastShopRenderTime = 0;
   private damageFlash = 0;
   private flashBlind = 0;
   private kills = 0;
@@ -680,6 +692,17 @@ export class FpsEngine {
 
     this.resetMatchState();
     this.bindEvents();
+
+    // Pre-create common weapon viewmodels and pre-compile all shaders during startup
+    const prewarmIds = ['glock18', 'usps', 'ak47', 'm4a1s', 'awp', 'deagle', 'knife_tactical'];
+    for (const wId of prewarmIds) {
+      try {
+        const rig = this.getOrCreateViewModel(wId);
+        rig.root.visible = false;
+      } catch {
+        // ignore
+      }
+    }
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -1141,6 +1164,20 @@ export class FpsEngine {
     this.muzzleTimer = 0;
     this.dualLeftMuzzleTimer = 0;
     this.dualLeftRecoil = 0;
+    this.spectating = false;
+    this.spectateDelayTimer = 0;
+    this.lastSpectatedBotId = null;
+    this.spectatedRecoilKick = 0;
+    this.spectatedMuzzleTimer = 0;
+    this.spectatedBoltTimer = 0;
+    this.keys.clear();
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.fireHeldMouse = false;
+    this.fireHeldTouch = false;
+    this.fireJustPressed = false;
+    this.jumpBufferTimer = 0;
+    this.defuseHeld = false;
 
     // Reset player to Blue spawn, keeping surviving guns & armor (unless role swapped)!
     const sp = this.map.blueSpawns[0];
@@ -1399,11 +1436,27 @@ export class FpsEngine {
     return { ok: true };
   }
 
+  private clearBuyFreezeInputs(): void {
+    this.keys.clear();
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.fireHeldMouse = false;
+    this.fireHeldTouch = false;
+    this.fireJustPressed = false;
+    this.jumpBufferTimer = 0;
+    this.defuseHeld = false;
+    this.crouching = false;
+    this.sliding = false;
+    this.sprinting = false;
+  }
+
   public skipBuyPhase(): void {
     if (this.mode === 'playing' && this.roundPhase === 'buy') {
       this.roundPhase = 'live';
       this.phaseTimer = FPS_CONSTANTS.LIVE_ROUND_TIME;
       this.roundBannerText = null;
+      this.clearBuyFreezeInputs();
+      this.audio.playRoundStart();
       this.emitHud(true);
     }
   }
@@ -1563,11 +1616,13 @@ export class FpsEngine {
       this.renderer.domElement.requestPointerLock?.();
     }
     if (e.button === 0) {
-      this.fireHeldMouse = true;
-      this.fireJustPressed = true;
+      if (this.roundPhase === 'live') {
+        this.fireHeldMouse = true;
+        this.fireJustPressed = true;
+      }
     } else if (e.button === 2) {
       if (this.activeSlot === 3) {
-        if (this.alive && this.fireCooldown <= 0) this.firePlayerKnife(true);
+        if (this.alive && this.roundPhase === 'live' && this.fireCooldown <= 0) this.firePlayerKnife(true);
       } else {
         this.toggleScope();
       }
@@ -1602,9 +1657,15 @@ export class FpsEngine {
     const wasHeld = this.keys.has(code);
     this.keys.add(code);
     if (!wasHeld) {
-      if (code === 'Space') this.jumpBufferTimer = FPS_CONSTANTS.JUMP_BUFFER;
-      if (code === 'KeyC') this.tryCrouchOrSlide();
-      if (code === 'ControlLeft' || code === 'ControlRight') this.crouching = true;
+      if (code === 'Space') {
+        if (this.roundPhase === 'live') this.jumpBufferTimer = FPS_CONSTANTS.JUMP_BUFFER;
+      }
+      if (code === 'KeyC') {
+        if (this.roundPhase === 'live') this.tryCrouchOrSlide();
+      }
+      if (code === 'ControlLeft' || code === 'ControlRight') {
+        if (this.roundPhase === 'live') this.crouching = true;
+      }
       if (code === 'KeyR') this.triggerReload();
       if (code === 'KeyI') this.triggerInspect();
       if (code === 'Digit1') this.selectSlot(1);
@@ -1615,12 +1676,14 @@ export class FpsEngine {
       if (code === 'KeyQ') this.quickSwitchSlot();
       if (code === 'KeyF') {
         if (this.activeSlot === 3) {
-          if (this.alive && this.fireCooldown <= 0) this.firePlayerKnife(true);
+          if (this.alive && this.roundPhase === 'live' && this.fireCooldown <= 0) this.firePlayerKnife(true);
         } else {
           this.toggleScope();
         }
       }
-      if (code === 'KeyE') this.defuseHeld = true;
+      if (code === 'KeyE') {
+        if (this.roundPhase === 'live') this.defuseHeld = true;
+      }
     }
   };
 
@@ -1701,6 +1764,36 @@ export class FpsEngine {
     if (this.mode === 'playing') this.renderer.domElement.requestPointerLock?.();
   }
 
+  public nextSpectatorTeammate(): void {
+    const living = this.getLivingTeammates();
+    if (living.length === 0) return;
+    this.spectateTargetIdx = (this.spectateTargetIdx + 1) % living.length;
+  }
+
+  public prevSpectatorTeammate(): void {
+    const living = this.getLivingTeammates();
+    if (living.length === 0) return;
+    this.spectateTargetIdx = (this.spectateTargetIdx - 1 + living.length) % living.length;
+  }
+
+  public setShopOpen(open: boolean): void {
+    this.shopOpen = open;
+  }
+
+  private getLivingTeammates(): BotEntity[] {
+    return this.bots.filter((b) => b.team === 'blue' && b.alive);
+  }
+
+  private handlePlayerDeath(): void {
+    if (!this.alive) return;
+    this.alive = false;
+    this.deaths += 1;
+    this.profile.deaths += 1;
+    this.scopeZoomLevel = 0;
+    this.spectateDelayTimer = 2.0;
+    this.spectating = false;
+  }
+
   public setTouchMove(x: number, y: number): void {
     this.touchMoveX = THREE.MathUtils.clamp(x, -1, 1);
     this.touchMoveY = THREE.MathUtils.clamp(y, -1, 1);
@@ -1718,16 +1811,22 @@ export class FpsEngine {
 
   public setTouchFire(held: boolean): void {
     this.audio.unlock();
+    if (this.roundPhase !== 'live') {
+      this.fireHeldTouch = false;
+      return;
+    }
     if (held && !this.fireHeldTouch) this.fireJustPressed = true;
     this.fireHeldTouch = held;
   }
 
   public triggerTouchJump(): void {
     this.audio.unlock();
+    if (this.roundPhase !== 'live') return;
     this.jumpBufferTimer = FPS_CONSTANTS.JUMP_BUFFER;
   }
 
   public setTouchCrouch(held: boolean): void {
+    if (this.roundPhase !== 'live') return;
     this.crouching = held;
     if (held && Math.hypot(this.pvx, this.pvz) > 6.5 && this.grounded && !this.sliding && this.slideCooldown <= 0) {
       this.tryStartSlide();
@@ -1735,10 +1834,12 @@ export class FpsEngine {
   }
 
   public setTouchDefuse(held: boolean): void {
+    if (this.roundPhase !== 'live') return;
     this.defuseHeld = held;
   }
 
   public tryCrouchOrSlide(): void {
+    if (this.roundPhase !== 'live') return;
     if (Math.hypot(this.pvx, this.pvz) > 6.0 && this.grounded && !this.sliding && this.slideCooldown <= 0) {
       this.tryStartSlide();
     } else {
@@ -1747,7 +1848,7 @@ export class FpsEngine {
   }
 
   public tryStartSlide(): void {
-    if (this.mode !== 'playing' || !this.alive || this.sliding || this.slideCooldown > 0 || !this.grounded) return;
+    if (this.mode !== 'playing' || !this.alive || this.roundPhase !== 'live' || this.sliding || this.slideCooldown > 0 || !this.grounded) return;
     const speed = Math.hypot(this.pvx, this.pvz);
     this.slideDirX = speed < 2.5 ? -Math.sin(this.yaw) : this.pvx / speed;
     this.slideDirZ = speed < 2.5 ? -Math.cos(this.yaw) : this.pvz / speed;
@@ -1837,7 +1938,7 @@ export class FpsEngine {
   }
 
   public triggerReload(): void {
-    if (this.mode !== 'playing' || !this.alive || this.reloading || this.activeSlot === 3) return;
+    if (this.mode !== 'playing' || !this.alive || this.roundPhase !== 'live' || this.reloading || this.activeSlot === 3) return;
     const id = this.getActiveItemId();
     const spec = getItem(id);
     if (spec.subType === 'grenade' || spec.subType === 'taser') return;
@@ -1899,6 +2000,15 @@ export class FpsEngine {
   private tick = (): void => {
     if (this.disposed) return;
     const now = performance.now();
+
+    if (this.shopOpen) {
+      if (now - this.lastShopRenderTime < 80) {
+        this.scheduleNextFrame();
+        return;
+      }
+      this.lastShopRenderTime = now;
+    }
+
     const dt = Math.min(Math.max((now - this.lastTs) / 1000, 0.001), 0.05);
     this.lastTs = now;
 
@@ -1975,6 +2085,9 @@ export class FpsEngine {
         this.roundPhase = 'live';
         this.phaseTimer = FPS_CONSTANTS.LIVE_ROUND_TIME;
         this.roundBannerText = null;
+        this.clearBuyFreezeInputs();
+        this.audio.playRoundStart();
+        this.emitHud(true);
       }
     } else if (this.roundPhase === 'live') {
       // Dropped bomb pickup check (only bomberTeam members can pick up dropped bomb)
@@ -2159,6 +2272,30 @@ export class FpsEngine {
     this.updatePlayer(dt);
     if (this.roundPhase !== 'buy') {
       this.updateBots(dt);
+    } else {
+      for (const b of this.bots) {
+        if (!b.alive) continue;
+        b.vx = 0;
+        b.vz = 0;
+        b.rig.applyAnim({
+          horizSpeed: 0,
+          strafeRatio: 0,
+          forwardRatio: 0,
+          walkDist: 0,
+          time: this.titleTime,
+          crouching: false,
+          airborne: false,
+          aiming: false,
+          aimPitch: 0,
+          reloadProgress: 0,
+          hitReact: 0,
+          dead: false,
+          deathProgress: 0,
+          deathVariant: b.deathVariant,
+        });
+        b.rig.root.position.set(b.x, b.y, b.z);
+        b.rig.bodyPivot.rotation.y = b.yaw;
+      }
     }
     this.updateGrenades(dt);
     this.updateHazards(dt);
@@ -2218,9 +2355,7 @@ export class FpsEngine {
         this.hp = Math.max(0, this.hp - pDmg);
         this.damageFlash = 1.0;
         if (this.hp <= 0) {
-          this.alive = false;
-          this.deaths += 1;
-          this.profile.deaths += 1;
+          this.handlePlayerDeath();
         }
       }
     }
@@ -2243,9 +2378,150 @@ export class FpsEngine {
 
   private updatePlayer(dt: number): void {
     if (!this.alive) {
-      this.viewModelAnchor.visible = false;
-      this.camera.position.set(this.px, Math.max(0.55, this.py + 0.65), this.pz);
-      this.camera.rotation.set(-0.32, this.yaw, 0.22);
+      if (this.roundPhase === 'live') {
+        if (this.spectateDelayTimer > 0) {
+          this.spectateDelayTimer -= dt;
+          this.viewModelAnchor.visible = false;
+          this.camera.position.set(this.px, Math.max(0.55, this.py + 0.65), this.pz);
+          this.camera.rotation.set(-0.32, this.yaw, 0.22);
+        } else {
+          this.spectating = true;
+          const living = this.getLivingTeammates();
+          if (living.length > 0) {
+            this.spectateTargetIdx = ((this.spectateTargetIdx % living.length) + living.length) % living.length;
+            const target = living[this.spectateTargetIdx];
+            if (!target.alive) {
+              this.spectateTargetIdx = (this.spectateTargetIdx + 1) % living.length;
+              return;
+            }
+            // Smoothly interpolate camera to teammate's eye position and aim angles
+            const eyeH = target.crouching ? 1.05 : FPS_CONSTANTS.EYE_HEIGHT;
+            const targetEyePos = new THREE.Vector3(target.x, target.y + eyeH, target.z);
+
+            if (this.lastSpectatedBotId !== target.id) {
+              this.spectateCamPos.copy(targetEyePos);
+              this.spectateCamYaw = target.yaw;
+              this.spectateCamPitch = target.aimPitch;
+              this.lastSpectatedBotId = target.id;
+            } else {
+              this.spectateCamPos.lerp(targetEyePos, 1 - Math.exp(-32 * dt));
+              let dY = target.yaw - this.spectateCamYaw;
+              while (dY > Math.PI) dY -= Math.PI * 2;
+              while (dY < -Math.PI) dY += Math.PI * 2;
+              this.spectateCamYaw += dY * (1 - Math.exp(-28 * dt));
+              this.spectateCamPitch += (target.aimPitch - this.spectateCamPitch) * (1 - Math.exp(-28 * dt));
+            }
+            this.camera.position.copy(this.spectateCamPos);
+            this.camera.rotation.set(this.spectateCamPitch, this.spectateCamYaw, 0, 'YXZ');
+
+            // Hide the teammate's own body model so it never clips with the first-person camera!
+            target.rig.root.visible = false;
+            for (const b of this.bots) {
+              if (b.id !== target.id) b.rig.root.visible = b.alive;
+            }
+
+            // Teammate's weapon & hands viewmodel
+            const targetSpec = getItem(target.weaponId);
+            const isSniperScoped = targetSpec.hasScopeOverlay && (target.hadTarget || target.aiState === 'defuse');
+
+            if (isSniperScoped) {
+              this.viewModelAnchor.visible = false;
+            } else {
+              this.viewModelAnchor.visible = true;
+              const rig = this.getOrCreateViewModel(target.weaponId);
+              this.viewModelCache.forEach((r, id) => {
+                r.root.visible = id === target.weaponId;
+              });
+              this.spectatedRecoilKick = THREE.MathUtils.damp(this.spectatedRecoilKick, 0, 16, dt);
+              this.spectatedMuzzleTimer = Math.max(0, this.spectatedMuzzleTimer - dt);
+              this.spectatedBoltTimer = Math.max(0, this.spectatedBoltTimer - dt);
+              rig.muzzleFlash.visible = !targetSpec.model.boltAction && this.spectatedMuzzleTimer > 0;
+              updateWeaponRigEffects(rig, this.titleTime, dt);
+
+              const botSpd = Math.hypot(target.vx, target.vz);
+              const bobAmt = botSpd > 0.6 ? Math.min(1, botSpd / 6.5) : 0;
+              const bobX = Math.sin(target.walkDist * 2.1) * 0.008 * bobAmt;
+              const bobY = Math.abs(Math.cos(target.walkDist * 2.1)) * 0.011 * bobAmt;
+              const reloadDip =
+                target.reloadTimer > 0
+                  ? Math.sin((1 - target.reloadTimer / Math.max(0.01, target.reloadDuration)) * Math.PI) * 0.19
+                  : 0;
+
+              this.viewModelAnchor.position.set(
+                rig.hipLocalPos.x + bobX,
+                rig.hipLocalPos.y - bobY - reloadDip - this.spectatedRecoilKick * 0.025,
+                rig.hipLocalPos.z + this.spectatedRecoilKick * 0.095,
+              );
+              this.viewModelAnchor.rotation.set(
+                this.spectatedRecoilKick * 0.11 - reloadDip * 1.1,
+                0,
+                target.reloadTimer > 0 ? -0.28 : 0,
+              );
+
+              if (target.reloadTimer > 0) {
+                const rp = 1 - target.reloadTimer / Math.max(0.01, target.reloadDuration);
+                const drop = rp < 0.5 ? rp * 2 : (1 - rp) * 2;
+                rig.magMesh.position.y = rig.magRestY - drop * 0.16;
+              } else {
+                rig.magMesh.position.y = rig.magRestY;
+              }
+
+              if (rig.boltMesh) {
+                if (targetSpec.model.boltAction) {
+                  const activeBolt = this.spectatedBoltTimer > 0;
+                  const bp = activeBolt ? 1 - this.spectatedBoltTimer / 0.45 : 0;
+                  const slideBack = activeBolt ? Math.sin(bp * Math.PI) * 0.075 : 0;
+                  const liftSpin = activeBolt ? Math.sin(Math.min(1, bp * 1.25) * Math.PI) * 0.62 : 0;
+                  rig.boltMesh.position.z = rig.boltRestZ + slideBack;
+                  rig.boltMesh.rotation.z = liftSpin;
+                } else {
+                  rig.boltMesh.position.z = rig.boltRestZ + this.spectatedRecoilKick * 0.045;
+                  rig.boltMesh.rotation.z = 0;
+                }
+              }
+              if (rig.pumpMesh) {
+                rig.pumpMesh.position.z =
+                  rig.pumpRestZ + Math.sin(this.spectatedBoltTimer * Math.PI * 2.2) * 0.075 * (this.spectatedBoltTimer > 0 ? 1 : 0);
+              }
+            }
+          } else {
+            // Nobody alive -> overview camera
+            this.viewModelAnchor.visible = false;
+            this.lastSpectatedBotId = null;
+            this.camera.position.set(0, 24, 0);
+            this.camera.lookAt(0, 0, 0);
+            for (const b of this.bots) b.rig.root.visible = b.alive;
+          }
+        }
+      } else {
+        this.viewModelAnchor.visible = false;
+        this.camera.position.set(this.px, Math.max(0.55, this.py + 0.65), this.pz);
+        this.camera.rotation.set(-0.32, this.yaw, 0.22);
+      }
+      return;
+    }
+
+    // Freeze Time: player cannot move, jump, crouch, slide, shoot, reload, or plant; looking around and buying is allowed
+    if (this.roundPhase === 'buy') {
+      this.pvx = 0;
+      this.pvz = 0;
+      this.pvy = 0;
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      this.fireHeldMouse = false;
+      this.fireHeldTouch = false;
+      this.fireJustPressed = false;
+      this.jumpBufferTimer = 0;
+      this.defuseHeld = false;
+      this.crouching = false;
+      this.sprinting = false;
+      this.sliding = false;
+      const floorY = sampleFloorHeight(this.px, this.py, this.pz, FPS_CONSTANTS.PLAYER_RADIUS, this.map);
+      this.py = floorY;
+      this.camera.position.set(this.px, this.py + this.eyeY, this.pz);
+      this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      this.camera.updateMatrixWorld();
+      this.viewModelAnchor.visible = true;
       return;
     }
 
@@ -2383,7 +2659,7 @@ export class FpsEngine {
       : spec.auto
         ? held
         : this.fireJustPressed || (this.fireHeldTouch && this.fireCooldown <= 0);
-    if (wantsFire && this.fireCooldown <= 0 && !this.reloading) {
+    if (wantsFire && this.fireCooldown <= 0 && !this.reloading && this.roundPhase === 'live') {
       if (isKnife) {
         this.firePlayerKnife(false);
       } else if (spec.subType === 'grenade' && spec.grenadeKind) {
@@ -2904,10 +3180,7 @@ export class FpsEngine {
     this.audio.playHurt();
 
     if (this.hp <= 0) {
-      this.alive = false;
-      this.deaths += 1;
-      this.profile.deaths += 1;
-      this.scopeZoomLevel = 0;
+      this.handlePlayerDeath();
       this.handleBombCarrierDeath('player', this.px, this.py, this.pz);
       attacker.kills += 1;
       if (headshot) attacker.headshots += 1;
@@ -3260,6 +3533,9 @@ export class FpsEngine {
           if (b.ammoInMag <= 0) {
             b.reloadTimer = spec.reloadTime;
             b.reloadDuration = spec.reloadTime;
+            if (this.spectating && this.lastSpectatedBotId === b.id) {
+              this.audio.playMagOut(0);
+            }
           } else {
             b.ammoInMag -= 1;
             b.spottedTimer = 2.6;
@@ -3272,10 +3548,20 @@ export class FpsEngine {
               b.burstPauseTimer = cfg.burstPauseSec;
               b.burstRemaining = cfg.burstMin + Math.floor(Math.random() * (cfg.burstMax - cfg.burstMin + 1));
             }
-            const distS = Math.hypot(b.x - this.px, b.z - this.pz);
-            if (distS < 42) {
-              const pan = computeStereoPan(this.px, this.pz, this.yaw, b.x, b.z);
-              this.audio.playShoot(spec, Math.max(0.06, 0.36 * (1 - distS / 44)), pan);
+            const isSpectatedShot = this.spectating && this.lastSpectatedBotId === b.id;
+            if (isSpectatedShot) {
+              this.spectatedRecoilKick = 1.0;
+              this.spectatedMuzzleTimer = 0.06;
+              if (spec.model.boltAction || spec.model.pumpAction) {
+                this.spectatedBoltTimer = 0.45;
+              }
+              this.audio.playShoot(spec, 1.0, 0);
+            } else {
+              const distS = Math.hypot(b.x - this.px, b.z - this.pz);
+              if (distS < 42) {
+                const pan = computeStereoPan(this.px, this.pz, this.yaw, b.x, b.z);
+                this.audio.playShoot(spec, Math.max(0.06, 0.36 * (1 - distS / 44)), pan);
+              }
             }
             this.reportSound(b.x, b.y + 1.4, b.z, 32, b.team);
             const mp = b.rig.gunFlash.getWorldPosition(_vB);
@@ -3433,6 +3719,7 @@ export class FpsEngine {
   }
 
   private updateViewModel(dt: number): void {
+    if (!this.alive || this.spectating) return;
     const activeId = this.getActiveItemId();
     const isKnife = this.activeSlot === 3;
     const spec = isKnife ? getItem('glock18') : getItem(activeId);
@@ -3823,6 +4110,9 @@ export class FpsEngine {
       ownedSlots.push({ slot: 5, itemId: s.id, nameFa: s.nameFa, shortFa: s.shortFa, mag: ss.mag, reserve: ss.reserve });
     }
 
+    const livingTeammates = this.getLivingTeammates();
+    const currentSpectated = this.spectating && livingTeammates.length > 0 ? livingTeammates[this.spectateTargetIdx % livingTeammates.length] : null;
+
     const minimapBlips: MinimapBlip[] = [
       {
         x: this.px, z: this.pz, yaw: this.yaw, isPlayer: true, team: 'blue', alive: this.alive,
@@ -3877,6 +4167,9 @@ export class FpsEngine {
       }
     }
 
+    const targetSpec = currentSpectated ? getItem(currentSpectated.weaponId) : null;
+    const isBotSniperScoped = Boolean(targetSpec?.hasScopeOverlay && (currentSpectated?.hadTarget || currentSpectated?.aiState === 'defuse'));
+
     this.onHudUpdate({
       mode: this.mode,
       mapId: this.map.id,
@@ -3890,31 +4183,37 @@ export class FpsEngine {
       roundBannerText: this.roundBannerText,
       roundBannerWin: this.roundBannerWin,
       money: this.money,
-      armor: Math.round(this.armor),
-      hasHelmet: this.hasHelmet,
-      hasDefuseKit: this.hasDefuseKit,
-      hp: Math.round(this.hp),
+      armor: currentSpectated ? Math.round(currentSpectated.armor) : Math.round(this.armor),
+      hasHelmet: currentSpectated ? currentSpectated.hasHelmet : this.hasHelmet,
+      hasDefuseKit: currentSpectated ? currentSpectated.hasDefuseKit : this.hasDefuseKit,
+      hp: currentSpectated ? Math.round(currentSpectated.hp) : Math.round(this.hp),
       maxHp: FPS_CONSTANTS.MAX_HP,
       alive: this.alive,
-      crouching: this.crouching,
+      crouching: currentSpectated ? currentSpectated.crouching : this.crouching,
       sliding: this.sliding,
-      sprinting: this.sprinting,
+      sprinting: currentSpectated ? Math.hypot(currentSpectated.vx, currentSpectated.vz) > 5.5 : this.sprinting,
       pointerLocked: this.pointerLocked,
-      activeSlot: this.activeSlot,
-      activeWeaponId: isKnife ? knife.id : spec.id,
-      activeWeaponNameFa: isKnife ? knife.shortFa : spec.shortFa,
-      activeWeaponHasScope: isKnife ? false : spec.hasScopeOverlay,
-      activeWeaponScopeLevels: isKnife ? 0 : spec.scopeLevels,
-      scopeZoomLevel: isKnife ? 0 : this.scopeZoomLevel,
-      mag: isKnife ? 0 : spec.subType === 'grenade' ? this.grenades.length : st.mag,
-      magSize: isKnife ? 0 : spec.magSize,
-      reserve: isKnife ? 0 : st.reserve,
-      reloading: !isKnife && this.reloading,
-      reloadProgress: !isKnife && this.reloading ? THREE.MathUtils.clamp(1 - this.reloadTimer / Math.max(0.01, this.reloadDuration), 0, 1) : 0,
+      activeSlot: currentSpectated ? (currentSpectated.weaponId.startsWith('knife') ? 3 : 1) : this.activeSlot,
+      activeWeaponId: currentSpectated ? currentSpectated.weaponId : isKnife ? knife.id : spec.id,
+      activeWeaponNameFa: currentSpectated ? targetSpec!.nameFa : isKnife ? knife.shortFa : spec.shortFa,
+      activeWeaponHasScope: currentSpectated ? targetSpec!.hasScopeOverlay : isKnife ? false : spec.hasScopeOverlay,
+      activeWeaponScopeLevels: currentSpectated ? targetSpec!.scopeLevels : isKnife ? 0 : spec.scopeLevels,
+      scopeZoomLevel: currentSpectated ? (isBotSniperScoped ? 1 : 0) : isKnife ? 0 : this.scopeZoomLevel,
+      mag: currentSpectated ? currentSpectated.ammoInMag : isKnife ? 0 : spec.subType === 'grenade' ? this.grenades.length : st.mag,
+      magSize: currentSpectated ? targetSpec!.magSize : isKnife ? 0 : spec.magSize,
+      reserve: currentSpectated ? 120 : isKnife ? 0 : st.reserve,
+      reloading: currentSpectated ? currentSpectated.reloadTimer > 0 : !isKnife && this.reloading,
+      reloadProgress: currentSpectated
+        ? (currentSpectated.reloadTimer > 0 ? (1 - currentSpectated.reloadTimer / currentSpectated.reloadDuration) : 0)
+        : !isKnife && this.reloading
+          ? THREE.MathUtils.clamp(1 - this.reloadTimer / Math.max(0.01, this.reloadDuration), 0, 1)
+          : 0,
       inspecting: this.inspectTimer > 0,
-      scoped: !isKnife && this.scopeZoomLevel > 0,
-      adsBlend: isKnife ? 0 : this.adsBlend,
-      crosshairSpread: isKnife ? 8 : spreadPx,
+      scoped: currentSpectated ? isBotSniperScoped : !isKnife && this.scopeZoomLevel > 0,
+      adsBlend: currentSpectated ? (isBotSniperScoped ? 1 : 0) : isKnife ? 0 : this.adsBlend,
+      crosshairSpread: currentSpectated
+        ? (8 + (Math.hypot(currentSpectated.vx, currentSpectated.vz) > 1 ? 6 : 0) + Math.round(this.spectatedRecoilKick * 16))
+        : isKnife ? 8 : spreadPx,
       hitMarker: { active: this.hitMarkerTimer > 0, headshot: this.hitMarkerHeadshot, kill: this.hitMarkerKill, seq: this.hitMarkerSeq },
       damageFlash: this.damageFlash,
       flashBlind: this.flashBlind,
@@ -3964,6 +4263,14 @@ export class FpsEngine {
       damageNumberSeq: this.damageNumberSeq,
       lastKill: this.lastKillBanner,
       streakBanner: this.streakBanner,
+      spectating: this.spectating,
+      spectatedNameFa: currentSpectated?.nameFa ?? null,
+      spectatedTeam: currentSpectated?.team ?? null,
+      spectatedHp: currentSpectated ? Math.round(currentSpectated.hp) : 0,
+      spectatedMaxHp: 100,
+      spectatedWeaponNameFa: currentSpectated ? getItem(currentSpectated.weaponId).shortFa : null,
+      spectatedHasBomb: currentSpectated ? this.bombCarrierId === currentSpectated.id : false,
+      spectatedDefusing: currentSpectated ? this.plantedSiteId !== null && Math.hypot(currentSpectated.x - this.getPlantedSite().x, currentSpectated.z - this.getPlantedSite().z) < 2.5 : false,
       fpsModeQuality: this.settings.quality,
     });
   }

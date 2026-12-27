@@ -281,6 +281,14 @@ export interface HudSnapshot {
   damageNumberSeq: number;
   lastKill: LastKillBanner | null;
   streakBanner: StreakBanner | null;
+  spectating: boolean;
+  spectatedNameFa: string | null;
+  spectatedTeam: TeamId | null;
+  spectatedHp: number;
+  spectatedMaxHp: number;
+  spectatedWeaponNameFa: string | null;
+  spectatedHasBomb: boolean;
+  spectatedDefusing: boolean;
   fpsModeQuality: QualityLevel;
 }
 

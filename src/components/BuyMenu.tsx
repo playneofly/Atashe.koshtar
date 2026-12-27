@@ -4,10 +4,11 @@ import { ArsenalItem, CATEGORY_META, getByCategory, WeaponCategory } from '../ga
 import { CosmeticSaveState, getEquippedSkinForTarget, TIER_META } from '../game/cosmetics';
 import { formatMoneyFa, toFaDigits } from '../game/rules';
 import { BuyFeedback, FPS_CONSTANTS, HudSnapshot } from '../game/types';
+import { getCachedWeaponPreview } from '../game/weaponPreviewCache';
 import { WeaponSilhouette } from './Icons';
-import { WeaponPreview3D } from './WeaponPreview3D';
 
 interface BuyMenuProps {
+  visible?: boolean;
   hud: HudSnapshot;
   cosmetics?: CosmeticSaveState;
   onBuy: (itemId: string) => BuyFeedback;
@@ -50,7 +51,7 @@ function useIsPortraitSheetMode(): boolean {
   return isSheet;
 }
 
-export function BuyMenu({ hud, cosmetics, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
+export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onClose }: BuyMenuProps) {
   const [category, setCategory] = useState<WeaponCategory>('rifle');
   // Start with null so the FIRST tap on ANY card always selects (never buys immediately)
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -317,11 +318,27 @@ export function BuyMenu({ hud, cosmetics, onBuy, onSkipBuy, onClose }: BuyMenuPr
         </div>
       </div>
 
-      <WeaponPreview3D
-        item={item}
-        skin={cosmetics ? getEquippedSkinForTarget(item.id, cosmetics) : null}
-        className={`w-full shrink-0 ${compactSheet ? 'h-24' : 'h-[78px] lg:h-36'}`}
-      />
+      {(() => {
+        const cachedImg = getCachedWeaponPreview(item.id);
+        return (
+          <div
+            className={`w-full shrink-0 flex items-center justify-center bg-gradient-to-b from-[#2D3436]/5 to-[#1A1820]/15 rounded-xl border border-[#1A1820]/20 p-1 overflow-hidden relative ${
+              compactSheet ? 'h-24' : 'h-[78px] lg:h-36'
+            }`}
+          >
+            {cachedImg ? (
+              <img
+                src={cachedImg}
+                alt={item.shortFa}
+                className="w-full h-full object-contain pointer-events-none drop-shadow-md select-none"
+                loading="eager"
+              />
+            ) : (
+              <WeaponSilhouette subType={item.subType} className="w-24 h-12 text-[#1A1820] opacity-80" />
+            )}
+          </div>
+        );
+      })()}
 
       {statRows.length > 0 ? (
         <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[10px] font-black text-[#1A1820]">
@@ -416,11 +433,12 @@ export function BuyMenu({ hud, cosmetics, onBuy, onSkipBuy, onClose }: BuyMenuPr
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex ${
+      className={`fixed inset-0 z-50 ${visible ? 'flex' : 'hidden'} ${
         isPortraitSheet
           ? 'items-start justify-center p-1.5 pt-[max(8px,env(safe-area-inset-top))]'
           : 'items-center justify-center p-1.5 lg:p-4'
       } bg-[#1A1820]/72`}
+      style={{ display: visible ? 'flex' : 'none' }}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div

@@ -7,6 +7,7 @@ interface TouchControlsProps {
   scoped: boolean;
   crouching: boolean;
   canBuy: boolean;
+  freezeTime?: boolean;
   nearBombDefuse: boolean;
   nearBombPlant?: boolean;
   activeSlot?: ActiveSlot;
@@ -49,6 +50,7 @@ export function TouchControls({
   scoped,
   crouching,
   canBuy,
+  freezeTime = false,
   nearBombDefuse,
   nearBombPlant = false,
   activeSlot = 2,
@@ -81,6 +83,40 @@ export function TouchControls({
 
   const callbacksRef = useRef({ onMove, onFire, onCrouch, onDefuse });
   callbacksRef.current = { onMove, onFire, onCrouch, onDefuse };
+  const showTouchDebugRef = useRef(showTouchDebug);
+  showTouchDebugRef.current = showTouchDebug;
+
+  const syncDebugState = useCallback(() => {
+    if (showTouchDebugRef.current) {
+      setDebugPoints(Array.from(pointersRef.current.values()));
+    } else {
+      setDebugPoints((prev) => (prev.length > 0 ? [] : prev));
+    }
+  }, []);
+
+  const evaluatePointerStates = useCallback(() => {
+    let hasMove = false;
+    let hasFire = false;
+    let hasCrouch = false;
+    let hasDefuse = false;
+
+    pointersRef.current.forEach((ptr) => {
+      if (ptr.role === 'move') hasMove = true;
+      if (ptr.role === 'fire') hasFire = true;
+      if (ptr.role === 'crouch') hasCrouch = true;
+      if (ptr.role === 'defuse') hasDefuse = true;
+    });
+
+    setStickActive(hasMove);
+    setFireActive(hasFire);
+    if (!hasMove) {
+      setKnob({ x: 0, y: 0 });
+      callbacksRef.current.onMove(0, 0);
+    }
+    callbacksRef.current.onFire(hasFire);
+    callbacksRef.current.onCrouch(hasCrouch);
+    callbacksRef.current.onDefuse(hasDefuse);
+  }, []);
 
   const resetAllTouches = useCallback(() => {
     pointersRef.current.clear();
@@ -93,6 +129,15 @@ export function TouchControls({
     callbacksRef.current.onCrouch(false);
     callbacksRef.current.onDefuse(false);
   }, []);
+
+  // When freezeTime ends, reset all touches so nothing is queued!
+  const prevFreezeRef = useRef(freezeTime);
+  useEffect(() => {
+    if (prevFreezeRef.current && !freezeTime) {
+      resetAllTouches();
+    }
+    prevFreezeRef.current = freezeTime;
+  }, [freezeTime, resetAllTouches]);
 
   // Sync viewport & bind global safety reset listeners
   useEffect(() => {
@@ -138,45 +183,13 @@ export function TouchControls({
       window.removeEventListener('pointercancel', onGlobalEnd);
       window.removeEventListener('lostpointercapture', onGlobalEnd);
     };
-  }, [resetAllTouches]);
+  }, [resetAllTouches, syncDebugState, evaluatePointerStates]);
 
   useEffect(() => {
     if (!visible) resetAllTouches();
   }, [visible, resetAllTouches]);
 
   if (!visible) return null;
-
-  const syncDebugState = () => {
-    if (showTouchDebug) {
-      setDebugPoints(Array.from(pointersRef.current.values()));
-    } else if (debugPoints.length > 0) {
-      setDebugPoints([]);
-    }
-  };
-
-  const evaluatePointerStates = () => {
-    let hasMove = false;
-    let hasFire = false;
-    let hasCrouch = false;
-    let hasDefuse = false;
-
-    pointersRef.current.forEach((ptr) => {
-      if (ptr.role === 'move') hasMove = true;
-      if (ptr.role === 'fire') hasFire = true;
-      if (ptr.role === 'crouch') hasCrouch = true;
-      if (ptr.role === 'defuse') hasDefuse = true;
-    });
-
-    setStickActive(hasMove);
-    setFireActive(hasFire);
-    if (!hasMove) {
-      setKnob({ x: 0, y: 0 });
-      callbacksRef.current.onMove(0, 0);
-    }
-    callbacksRef.current.onFire(hasFire);
-    callbacksRef.current.onCrouch(hasCrouch);
-    callbacksRef.current.onDefuse(hasDefuse);
-  };
 
   const updateJoystickFromPointer = (clientX: number, clientY: number) => {
     const el = stickRef.current;
@@ -194,35 +207,48 @@ export function TouchControls({
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
-    e.preventDefault();
-    safeCapture(e.currentTarget, e.pointerId);
-
-    // Determine role based on target element data attributes or position
     const target = e.target as HTMLElement | null;
     const roleAttr = target?.closest('[data-touch-role]')?.getAttribute('data-touch-role');
+    // Never intercept taps on HUD/modal buttons or non-touch-role interactive controls
+    if (!roleAttr && target?.closest('button, a, input, select, textarea, [data-hud-interactive="true"]')) {
+      return;
+    }
+
+    e.preventDefault();
+    safeCapture(e.currentTarget, e.pointerId);
 
     let role: ActivePointer['role'] = 'look';
     let targetName = 'ناحیه نگاه (Look)';
 
     if (roleAttr === 'move') {
-      role = 'move';
-      targetName = 'جوی‌استیک';
-      setStickActive(true);
-      updateJoystickFromPointer(e.clientX, e.clientY);
+      if (freezeTime) {
+        role = 'look';
+        targetName = 'نگاه (زمان فریز)';
+      } else {
+        role = 'move';
+        targetName = 'جوی‌استیک';
+        setStickActive(true);
+        updateJoystickFromPointer(e.clientX, e.clientY);
+      }
     } else if (roleAttr) {
       role = roleAttr as ActivePointer['role'];
       targetName = roleAttr;
       if (role === 'fire') {
-        setFireActive(true);
-        onFire(true);
+        if (freezeTime) {
+          role = 'look';
+          targetName = 'نگاه (زمان فریز)';
+        } else {
+          setFireActive(true);
+          onFire(true);
+        }
       } else if (role === 'jump') {
-        onJump();
+        if (!freezeTime) onJump();
       } else if (role === 'crouch') {
-        onCrouch(true);
+        if (!freezeTime) onCrouch(true);
       } else if (role === 'slide') {
-        onSlide();
+        if (!freezeTime) onSlide();
       } else if (role === 'reload') {
-        onReload();
+        if (!freezeTime) onReload();
       } else if (role === 'scope') {
         onScope();
       } else if (role === 'inspect') {
@@ -232,7 +258,7 @@ export function TouchControls({
       } else if (role === 'buy') {
         onOpenBuy();
       } else if (role === 'defuse') {
-        onDefuse(true);
+        if (!freezeTime) onDefuse(true);
       }
     }
 
@@ -321,7 +347,7 @@ export function TouchControls({
         aria-label="ناحیه چرخش دوربین سراسری"
         data-testid="touch-look-zone"
         data-touch-role="look"
-        className="pointer-events-auto absolute inset-0"
+        className="pointer-events-auto absolute inset-0 z-0"
         style={{ touchAction: 'none' }}
       />
 
@@ -332,7 +358,9 @@ export function TouchControls({
         aria-label="جوی‌استیک حرکت"
         data-testid="touch-joystick"
         data-touch-role="move"
-        className="pointer-events-auto fixed rounded-full border-[3px] border-[#1A1820] bg-[#FFFDF2]/40 shadow-[0_3px_0_rgba(26,24,32,0.7)] flex items-center justify-center z-30"
+        className={`pointer-events-auto fixed rounded-full border-[3px] border-[#1A1820] bg-[#FFFDF2]/40 shadow-[0_3px_0_rgba(26,24,32,0.7)] flex items-center justify-center z-10 transition-opacity ${
+          freezeTime ? 'opacity-35 pointer-events-none' : ''
+        }`}
         style={{
           touchAction: 'none',
           left: `calc(max(6px, env(safe-area-inset-left)) + ${clampedStickX}px)`,
@@ -355,7 +383,7 @@ export function TouchControls({
 
       {/* Right Action Cluster (Pointer Events Auto) */}
       <div
-        className="pointer-events-auto fixed flex items-end gap-2 origin-bottom-right z-30"
+        className="pointer-events-auto fixed flex items-end gap-2 origin-bottom-right z-10"
         style={{
           touchAction: 'none',
           right: `calc(max(6px, env(safe-area-inset-right)) + ${clampedFireX}px)`,
@@ -438,7 +466,9 @@ export function TouchControls({
             tabIndex={-1}
             aria-label="خشاب‌گذاری"
             data-touch-role="reload"
-            className="pointer-events-auto comic-btn w-11 h-11 rounded-xl bg-[#FFD54F]/92 flex flex-col items-center justify-center text-[#1A1820] cursor-pointer"
+            className={`pointer-events-auto comic-btn w-11 h-11 rounded-xl bg-[#FFD54F]/92 flex flex-col items-center justify-center text-[#1A1820] cursor-pointer transition-opacity ${
+              freezeTime ? 'opacity-35 pointer-events-none' : ''
+            }`}
           >
             <RotateCw className="w-4 h-4 pointer-events-none" />
             <span className="text-[9px] font-black leading-none mt-0.5 pointer-events-none">خشاب</span>
@@ -451,7 +481,9 @@ export function TouchControls({
             tabIndex={-1}
             aria-label="اسلاید"
             data-touch-role="slide"
-            className="pointer-events-auto comic-btn w-11 h-11 rounded-2xl bg-[#4FC3F7]/92 flex flex-col items-center justify-center text-[#1A1820] cursor-pointer"
+            className={`pointer-events-auto comic-btn w-11 h-11 rounded-2xl bg-[#4FC3F7]/92 flex flex-col items-center justify-center text-[#1A1820] cursor-pointer transition-opacity ${
+              freezeTime ? 'opacity-35 pointer-events-none' : ''
+            }`}
           >
             <Wind className="w-4 h-4 pointer-events-none" />
             <span className="text-[8px] font-black leading-none mt-0.5 pointer-events-none">اسلاید</span>
@@ -462,9 +494,9 @@ export function TouchControls({
             tabIndex={-1}
             aria-label="نشستن"
             data-touch-role="crouch"
-            className={`pointer-events-auto comic-btn w-11 h-11 rounded-2xl flex flex-col items-center justify-center text-[#1A1820] cursor-pointer ${
+            className={`pointer-events-auto comic-btn w-11 h-11 rounded-2xl flex flex-col items-center justify-center text-[#1A1820] cursor-pointer transition-opacity ${
               crouching ? 'bg-[#FFD54F]' : 'bg-[#FFFDF2]/85'
-            }`}
+            } ${freezeTime ? 'opacity-35 pointer-events-none' : ''}`}
           >
             <ArrowDownToLine className="w-4 h-4 pointer-events-none" />
             <span className="text-[8px] font-black leading-none mt-0.5 pointer-events-none">نشستن</span>
@@ -475,7 +507,9 @@ export function TouchControls({
             tabIndex={-1}
             aria-label="پرش"
             data-touch-role="jump"
-            className="pointer-events-auto comic-btn w-12 h-12 rounded-full bg-[#2ED573]/95 flex flex-col items-center justify-center text-white cursor-pointer"
+            className={`pointer-events-auto comic-btn w-12 h-12 rounded-full bg-[#2ED573]/95 flex flex-col items-center justify-center text-white cursor-pointer transition-opacity ${
+              freezeTime ? 'opacity-35 pointer-events-none' : ''
+            }`}
           >
             <ArrowUp className="w-5 h-5 pointer-events-none" />
             <span className="text-[8px] font-black leading-none comic-outline-sm pointer-events-none">پرش</span>
@@ -489,9 +523,9 @@ export function TouchControls({
           aria-label="شلیک"
           data-testid="touch-fire"
           data-touch-role="fire"
-          className={`pointer-events-auto comic-btn w-[74px] h-[74px] rounded-full flex flex-col items-center justify-center text-white cursor-pointer ${
+          className={`pointer-events-auto comic-btn w-[74px] h-[74px] rounded-full flex flex-col items-center justify-center text-white cursor-pointer transition-opacity ${
             fireActive ? 'bg-[#D63031] scale-95' : 'bg-[#FF5252]/95'
-          }`}
+          } ${freezeTime ? 'opacity-35 pointer-events-none' : ''}`}
         >
           <Crosshair className="w-7 h-7 pointer-events-none" />
           <span className="text-[10px] font-black leading-none mt-0.5 comic-outline-sm pointer-events-none">شلیک</span>

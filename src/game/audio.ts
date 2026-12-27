@@ -376,6 +376,14 @@ export class FpsAudio {
     this.noiseOut(ctx, ctx.destination, t, 0.09, 650, 0.9, 0.15);
   }
 
+  public playRoundStart(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.toneOut(ctx, ctx.destination, t, 'triangle', 440, 460, 0.14, 0.14);
+    this.toneOut(ctx, ctx.destination, t + 0.08, 'triangle', 659, 680, 0.22, 0.16);
+  }
+
   public playRoundEnd(won: boolean): void {
     const ctx = this.ready();
     if (!ctx) return;
