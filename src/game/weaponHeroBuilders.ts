@@ -181,7 +181,7 @@ export function buildAK47Hero(
   parent.add(boltGroup);
   const boltMesh = markAnimated(boltGroup, animatedSet);
 
-  // Angled laminated AK walnut buttstock + steel buttplate + sling swivel
+  // Angled laminated AK walnut buttstock + stitched leather cheek wrap + steel buttplate + sling swivel
   const stockPts: [number, number][] = [
     [-0.255, -0.084],
     [-0.01, -0.024],
@@ -189,10 +189,11 @@ export function buildAK47Hero(
     [-0.255, -0.008],
   ];
   addPart(parent, extrudeSideProfile(stockPts, 0.034, { bevelThickness: 0.0045, bevelSize: 0.0035, bevelSegments: 2 }), mats.woodMat, 0, 0, 0);
+  addPart(parent, beveledBoxGeo(0.038, 0.056, 0.048, 0.003), mats.leatherMat, 0, -0.026, 0.145, -0.18);
   addPart(parent, beveledBoxGeo(0.036, 0.084, 0.016, 0.002), mats.darkMetalMat, 0, -0.046, 0.256);
   addPart(parent, new THREE.TorusGeometry(0.009, 0.0024, 6, 12), mats.darkMetalMat, -0.02, -0.06, 0.21, 0, Math.PI / 2);
 
-  // Checkered Bakelite/Polymer AK pistol grip
+  // Checkered Bakelite/Polymer AK pistol grip with stitched leather collar
   const gripPts: [number, number][] = [
     [-0.014, -0.02],
     [0.024, -0.02],
@@ -200,12 +201,13 @@ export function buildAK47Hero(
     [-0.038, -0.112],
   ];
   addPart(parent, extrudeSideProfile(gripPts, 0.03, { bevelThickness: 0.0035, bevelSize: 0.0025 }), mats.polymerMat, 0, 0, -0.042);
+  addPart(parent, beveledBoxGeo(0.032, 0.026, 0.038, 0.0022), mats.leatherMat, 0, -0.068, -0.036, -0.22);
 
   // Trigger guard + paddle mag release + animated trigger
   const triggerMesh = addTrigger(parent, mats.darkMetalMat, mats.chromeMat, -0.022, -0.095, 1.0, animatedSet);
   addPart(parent, beveledBoxGeo(0.01, 0.02, 0.016, 0.0012), mats.darkMetalMat, 0, -0.032, -0.138, 0.25);
 
-  // Curved 30-round AK steel/Bakelite ribbed magazine (animated)
+  // Curved 30-round AK steel/Bakelite ribbed magazine (animated) + visible brass top round
   const magGroup = new THREE.Group();
   const magPts: [number, number][] = [
     [-0.026, 0.055],
@@ -219,6 +221,7 @@ export function buildAK47Hero(
   for (let r = 0; r < 4; r++) {
     addPart(magGroup, beveledBoxGeo(0.0285, 0.0045, 0.044, 0.001), mats.darkMetalMat, 0, 0.018 - r * 0.036, -0.004 - r * 0.01, 0.26);
   }
+  addPart(magGroup, new THREE.CylinderGeometry(0.004, 0.005, 0.04, 8), mats.brassMat, 0, 0.054, -0.002, Math.PI / 2);
   addPart(magGroup, beveledBoxGeo(0.03, 0.009, 0.054, 0.0015), mats.darkMetalMat, 0, -0.15, -0.012, 0.22);
   const magRestY = -0.068;
   magGroup.position.set(0, magRestY, -0.185);
@@ -485,6 +488,187 @@ export function buildM4A1SHero(
       rightArmStart: [0.165, -0.22, 0.22],
       rightPose: 'rifle_right',
       leftWrist: [-0.016, -0.044, -0.375],
+      leftArmStart: [-0.145, -0.245, -0.01],
+      leftPose: 'rifle_left',
+    },
+  };
+}
+
+// ============================================================================
+// 2B. M4A4 (Forged Receiver, Forward Assist, KAC Quad-Rail, A2 FSP, 30-rd Mag)
+// ============================================================================
+export function buildM4A4Hero(
+  parent: THREE.Object3D,
+  mats: WeaponMaterialPalette,
+  animatedSet: Set<THREE.Object3D>,
+  skin?: CosmeticSkinDef | null,
+): HeroBuildResult {
+  const bW = 0.046;
+  const hasSkin = Boolean(skin);
+  const isCrimson = skin?.id === 'm4a4_crimson';
+
+  // Forged AR-15 Lower Receiver + flared magwell fence
+  const lowerPts: [number, number][] = [
+    [-0.022, -0.026],
+    [0.062, -0.026],
+    [0.088, -0.033],
+    [0.248, -0.036],
+    [0.252, 0.015],
+    [-0.022, 0.015],
+  ];
+  addPart(parent, extrudeSideProfile(lowerPts, bW, { bevelThickness: 0.0032, bevelSize: 0.0026, bevelSegments: 2 }), mats.metalMat, 0, 0, 0);
+  addPart(parent, beveledBoxGeo(bW * 1.08, 0.044, 0.074, 0.0022), mats.metalMat, 0, -0.014, -0.195);
+  // Bolt catch paddle + ambidextrous safety selector
+  addPart(parent, beveledBoxGeo(0.0055, 0.022, 0.014, 0.001), mats.darkMetalMat, -bW * 0.57, 0.009, -0.155);
+  addPart(parent, beveledBoxGeo(0.0055, 0.009, 0.026, 0.001), hasSkin ? mats.accentMat : mats.darkMetalMat, -bW * 0.57, -0.004, -0.048, -0.32);
+
+  // Forged Flat-Top Upper Receiver + Brass Deflector + Forward Assist + Dust Cover
+  const upperPts: [number, number][] = [
+    [-0.022, 0.015],
+    [0.254, 0.015],
+    [0.254, 0.054],
+    [-0.018, 0.054],
+  ];
+  addPart(parent, extrudeSideProfile(upperPts, bW * 0.94, { bevelThickness: 0.0036, bevelSize: 0.003, bevelSegments: 2 }), mats.metalMat, 0, 0, 0);
+  // Angled brass deflector & cylindrical forward assist plunger (+X)
+  addPart(parent, beveledBoxGeo(0.013, 0.024, 0.021, 0.0022), mats.metalMat, bW * 0.57, 0.032, -0.078);
+  addPart(parent, new THREE.CylinderGeometry(0.01, 0.011, 0.034, 10), mats.darkMetalMat, bW * 0.56, 0.032, -0.042, 0.32, 0, Math.PI / 2);
+  addPart(parent, new THREE.CylinderGeometry(0.0085, 0.0085, 0.01, 10), mats.chromeMat, bW * 0.72, 0.032, -0.04, 0.32, 0, Math.PI / 2);
+  // Ejection port recess + animated chrome bolt carrier glint
+  addPart(parent, beveledBoxGeo(0.0045, 0.019, 0.088, 0.001), mats.darkMetalMat, bW * 0.48, 0.034, -0.148);
+  const boltRestZ = -0.148;
+  const boltMesh = markAnimated(
+    addPart(parent, beveledBoxGeo(0.0055, 0.015, 0.07, 0.001), mats.chromeMat, bW * 0.495, 0.034, boltRestZ),
+    animatedSet,
+  );
+  // Rear T-charging handle latch
+  addPart(parent, beveledBoxGeo(0.038, 0.01, 0.019, 0.0015), mats.darkMetalMat, 0, 0.05, 0.026);
+  addRivetsAndPins(parent, mats.chromeMat, bW * 0.53, [[-0.048, -0.012], [-0.112, -0.012], [-0.156, 0.006], [-0.23, 0.005]]);
+
+  // Continuous Full-Length Top Picatinny Rail
+  addPart(parent, picatinnyRailGeometry(0.47, 0.022, 0.015, 0.0085), mats.darkMetalMat, 0, 0.054, -0.238);
+
+  // Buffer Tube + Castle Nut + SOPMOD Waffle Carbine Stock
+  addPart(parent, new THREE.CylinderGeometry(0.016, 0.016, 0.225, 12), mats.darkMetalMat, 0, 0.026, 0.132, Math.PI / 2);
+  addPart(parent, new THREE.CylinderGeometry(0.021, 0.021, 0.017, 10), mats.bluedSteelMat, 0, 0.026, 0.028, Math.PI / 2);
+  const stockPts: [number, number][] = [
+    [-0.252, -0.068],
+    [-0.055, -0.01],
+    [-0.055, 0.048],
+    [-0.252, 0.044],
+  ];
+  const stockHole: [number, number][][] = [
+    [
+      [-0.22, -0.038],
+      [-0.095, -0.004],
+      [-0.095, 0.018],
+      [-0.22, 0.012],
+    ],
+  ];
+  addPart(parent, extrudeSideProfile(stockPts, 0.038, { bevelThickness: 0.0045, bevelSize: 0.0038, holes: stockHole }), mats.polymerMat, 0, 0, 0);
+  addPart(parent, beveledBoxGeo(0.044, 0.114, 0.019, 0.003), mats.rubberMat, 0, -0.012, 0.258);
+  addPart(parent, new THREE.TorusGeometry(0.009, 0.0022, 6, 12), mats.darkMetalMat, -0.022, -0.032, 0.22, 0, Math.PI / 2);
+
+  // Ergonomic A2 Grip + stitched leather tactical wrap + Trigger Guard + Animated Trigger
+  const gripPts: [number, number][] = [
+    [-0.014, -0.024],
+    [0.024, -0.024],
+    [0.002, -0.118],
+    [-0.04, -0.112],
+  ];
+  addPart(parent, extrudeSideProfile(gripPts, 0.031, { bevelThickness: 0.004, bevelSize: 0.003 }), mats.polymerMat, 0, 0, -0.046);
+  addPart(parent, beveledBoxGeo(0.0335, 0.032, 0.038, 0.0024), mats.leatherMat, 0, -0.072, -0.042, -0.22);
+  const triggerMesh = addTrigger(parent, mats.darkMetalMat, mats.chromeMat, -0.024, -0.098, 0.98, animatedSet);
+
+  // Curved 30-rd STANAG Magazine (animated) + visible brass 5.56mm rounds
+  const magGroup = new THREE.Group();
+  const magPts: [number, number][] = [
+    [-0.028, 0.06],
+    [0.03, 0.06],
+    [0.044, -0.055],
+    [0.028, -0.135],
+    [-0.022, -0.128],
+    [-0.004, -0.052],
+  ];
+  addPart(magGroup, extrudeSideProfile(magPts, 0.024, { bevelThickness: 0.0026, bevelSize: 0.002 }), mats.secMat, 0, 0, 0);
+  for (let r = 0; r < 3; r++) {
+    addPart(magGroup, beveledBoxGeo(0.0265, 0.005, 0.046, 0.001), mats.darkMetalMat, 0, 0.015 - r * 0.038, -0.006 - r * 0.006, 0.14);
+  }
+  addPart(magGroup, new THREE.CylinderGeometry(0.0038, 0.0048, 0.04, 8), mats.brassMat, 0, 0.058, 0.0, Math.PI / 2);
+  addPart(magGroup, beveledBoxGeo(0.028, 0.011, 0.056, 0.0015), mats.darkMetalMat, 0, -0.132, -0.004, 0.14);
+  const magRestY = -0.072;
+  magGroup.position.set(0, magRestY, -0.195);
+  parent.add(magGroup);
+  const magMesh = markAnimated(magGroup, animatedSet);
+
+  // KAC M4 RAS Quad-Rail Handguard + Delta Ring + Ribbed Panels + Stubby Vertical Grip
+  addPart(parent, new THREE.CylinderGeometry(0.028, 0.03, 0.024, 14), mats.darkMetalMat, 0, 0.026, -0.262, Math.PI / 2);
+  addPart(parent, hollowBarrelGeometry(0.025, 0.016, 0.215, 16, false), mats.bluedSteelMat, 0, 0.026, -0.378);
+  [-0.027, 0.027].forEach((rx) => {
+    addPart(parent, beveledBoxGeo(0.01, 0.024, 0.188, 0.002), mats.polymerMat, rx, 0.026, -0.378);
+    for (let k = 0; k < 5; k++) {
+      addPart(parent, beveledBoxGeo(0.012, 0.026, 0.009, 0.001), isCrimson ? mats.accentMat : mats.darkMetalMat, rx, 0.026, -0.306 - k * 0.034);
+    }
+  });
+  addPart(parent, picatinnyRailGeometry(0.19, 0.019, 0.015, 0.0075), mats.darkMetalMat, 0, -0.001, -0.378, Math.PI, 0, 0);
+  // Tactical vertical foregrip mounted to bottom rail
+  addPart(parent, hollowBarrelGeometry(0.014, 0.006, 0.078, 10, false), mats.polymerMat, 0, -0.044, -0.39, Math.PI / 2);
+  addPart(parent, beveledBoxGeo(0.03, 0.014, 0.032, 0.0018), mats.darkMetalMat, 0, -0.008, -0.39);
+
+  // Exposed Stepped Barrel + Iconic A2 Triangular Front Sight Tower + Hollow A2 Birdcage Flash Hider
+  addPart(parent, steppedBarrelGeometry(0.015, 0.0115, 0.0075, 0.22, 16), mats.bluedSteelMat, 0, 0.026, -0.585);
+  // A2 Front Sight Post (FSP) triangle
+  addPart(
+    parent,
+    extrudeSideProfile(
+      [
+        [0.495, 0.012],
+        [0.542, 0.012],
+        [0.525, 0.088],
+        [0.51, 0.088],
+      ],
+      0.016,
+      { bevelThickness: 0.0018, bevelSize: 0.0014 },
+    ),
+    mats.darkMetalMat,
+    0,
+    0,
+    0,
+  );
+  // Hollow A2 birdcage flash hider with machined rings
+  addPart(parent, hollowBarrelGeometry(0.014, 0.0078, 0.056, 14), hasSkin ? mats.accentMat : mats.darkMetalMat, 0, 0.026, -0.718);
+  for (let s = 0; s < 3; s++) {
+    addPart(parent, new THREE.TorusGeometry(0.0142, 0.0016, 6, 14), mats.bluedSteelMat, 0, 0.026, -0.702 - s * 0.014);
+  }
+
+  // Flip-up Rear BUIS + Crisp Low-Profile Reflex Optic centered cleanly at y = sightHeightY
+  const opticZ = -0.145;
+  const sightHeightY = 0.09;
+  addPart(parent, beveledBoxGeo(0.028, 0.016, 0.022, 0.0016), mats.darkMetalMat, 0, 0.068, -0.042);
+  addPart(parent, beveledBoxGeo(0.042, 0.012, 0.066, 0.0015), mats.darkMetalMat, 0, 0.066, opticZ);
+  addPart(parent, beveledBoxGeo(0.0055, 0.04, 0.036, 0.0012), mats.darkMetalMat, -0.02, sightHeightY, opticZ);
+  addPart(parent, beveledBoxGeo(0.0055, 0.04, 0.036, 0.0012), mats.darkMetalMat, 0.02, sightHeightY, opticZ);
+  addPart(parent, beveledBoxGeo(0.045, 0.0055, 0.036, 0.0012), mats.darkMetalMat, 0, sightHeightY + 0.019, opticZ);
+  addPart(parent, new THREE.PlaneGeometry(0.034, 0.032), mats.glassMat, 0, sightHeightY, opticZ);
+  addPart(parent, new THREE.SphereGeometry(0.0022, 8, 8), mats.redDotMat, 0, sightHeightY, opticZ);
+
+  return {
+    magMesh,
+    magRestY,
+    boltMesh,
+    boltRestZ,
+    hammerMesh: null,
+    hammerRestRotX: 0,
+    triggerMesh,
+    triggerRestRotX: 0,
+    muzzlePos: [0, 0.026, -0.755],
+    ejectPos: [0.042, 0.036, -0.145],
+    sightHeightY,
+    handAnchors: {
+      rightWrist: [0.011, -0.066, -0.046],
+      rightArmStart: [0.165, -0.22, 0.22],
+      rightPose: 'rifle_right',
+      leftWrist: [-0.016, -0.056, -0.39],
       leftArmStart: [-0.145, -0.245, -0.01],
       leftPose: 'rifle_left',
     },
@@ -833,7 +1017,7 @@ export function buildDesertEagleHero(
   parent.add(ham);
   const hammerMesh = markAnimated(ham, animatedSet);
 
-  // Wraparound rubberized grip panels + beveled steel backstrap + cross-pins
+  // Wraparound rubberized grip panels + stitched leather backstrap inlay + cross-pins
   const gripPts: [number, number][] = [
     [-0.026, -0.01],
     [0.026, -0.01],
@@ -841,6 +1025,7 @@ export function buildDesertEagleHero(
     [-0.044, -0.108],
   ];
   addPart(parent, extrudeSideProfile(gripPts, 0.035, { bevelThickness: 0.005, bevelSize: 0.004, bevelSegments: 2 }), mats.rubberMat, 0, 0, -0.012);
+  addPart(parent, beveledBoxGeo(0.038, 0.046, 0.012, 0.0025), mats.leatherMat, 0, -0.062, 0.018, -0.2);
   addRivetsAndPins(parent, mats.chromeMat, bW * 0.48, [[-0.01, -0.045], [-0.072, -0.008], [-0.12, -0.006]]);
 
   // Trigger guard + trigger
@@ -877,6 +1062,162 @@ export function buildDesertEagleHero(
       rightPose: 'pistol_right',
       leftWrist: [-0.013, -0.076, -0.034],
       leftArmStart: [-0.15, -0.23, 0.2],
+      leftPose: 'pistol_left',
+    },
+  };
+}
+
+// ============================================================================
+// 4B. USP-S (HK Tactical Frame, Reciprocating Slide, Suppressor, Starlight 3D Kit)
+// ============================================================================
+export function buildUSPSHero(
+  parent: THREE.Object3D,
+  mats: WeaponMaterialPalette,
+  animatedSet: Set<THREE.Object3D>,
+  skin?: CosmeticSkinDef | null,
+): HeroBuildResult {
+  const bW = 0.036;
+  const isStarlight = skin?.id === 'usps_starlight';
+  const hasSkin = Boolean(skin);
+
+  // Iconic squared HK USP glass-fiber polymer frame + accessory rail + paddle mag release
+  const framePts: [number, number][] = [
+    [-0.03, 0.005],
+    [0.2, 0.005],
+    [0.2, -0.015],
+    [0.105, -0.015],
+    [0.088, -0.012],
+    [-0.026, -0.012],
+  ];
+  addPart(parent, extrudeSideProfile(framePts, bW * 0.94, { bevelThickness: 0.0032, bevelSize: 0.0026, bevelSegments: 2 }), mats.polymerMat, 0, 0, 0);
+  // Molded HK proprietary under-rail + cross slots
+  addPart(parent, beveledBoxGeo(bW * 0.72, 0.0075, 0.068, 0.0012), mats.polymerMat, 0, -0.017, -0.156);
+  for (let i = 0; i < 3; i++) {
+    addPart(parent, beveledBoxGeo(bW * 0.76, 0.004, 0.006, 0.0008), mats.darkMetalMat, 0, -0.021, -0.132 - i * 0.022);
+  }
+  addRivetsAndPins(parent, mats.chromeMat, bW * 0.5, [[-0.024, -0.005], [-0.095, -0.005]]);
+  // Ambidextrous HK paddle magazine release at trigger guard base + takedown lever
+  addPart(parent, beveledBoxGeo(bW * 0.65, 0.009, 0.014, 0.001), mats.darkMetalMat, 0, -0.038, -0.048, -0.2);
+  addPart(parent, beveledBoxGeo(0.005, 0.009, 0.024, 0.001), hasSkin ? mats.accentMat : mats.darkMetalMat, -bW * 0.51, 0.002, -0.096, 0.14);
+
+  // Textured HK grip with scalloped panels & stitched leather wrap band
+  const gripPts: [number, number][] = [
+    [-0.02, -0.01],
+    [0.024, -0.01],
+    [0.006, -0.11],
+    [-0.04, -0.104],
+  ];
+  addPart(parent, extrudeSideProfile(gripPts, bW * 0.84, { bevelThickness: 0.0036, bevelSize: 0.0026, bevelSegments: 2 }), mats.polymerMat, 0, 0, -0.012);
+  addPart(parent, beveledBoxGeo(bW * 0.87, 0.03, 0.036, 0.0022), mats.leatherMat, 0, -0.064, -0.012, -0.24);
+
+  // Trigger guard + animated curved trigger
+  const triggerMesh = addTrigger(parent, mats.polymerMat, mats.chromeMat, -0.012, -0.074, 0.94, animatedSet);
+
+  // 12-round tactical magazine with extended polymer floorplate (animated)
+  const magGroup = new THREE.Group();
+  const magRestY = -0.072;
+  addPart(magGroup, beveledBoxGeo(bW * 0.66, 0.102, 0.038, 0.0018), mats.secMat, 0, 0, 0, -0.3);
+  addPart(magGroup, beveledBoxGeo(bW * 0.88, 0.015, 0.046, 0.002), isStarlight ? mats.accentMat : mats.polymerMat, 0, -0.05, 0.015, -0.3);
+  magGroup.position.set(0, magRestY, -0.018);
+  parent.add(magGroup);
+  const magMesh = markAnimated(magGroup, animatedSet);
+
+  // Animated reciprocating squared-off HK USP steel slide + serrations + suppressor-height tritium sights
+  const slideGroup = new THREE.Group();
+  const slidePts: [number, number][] = [
+    [-0.024, 0.005],
+    [0.204, 0.005],
+    [0.202, 0.038],
+    [-0.02, 0.038],
+  ];
+  addPart(slideGroup, extrudeSideProfile(slidePts, bW * 0.98, { bevelThickness: 0.0044, bevelSize: 0.0032, bevelSegments: 2 }), mats.metalMat, 0, 0, 0);
+  // 6 crisp rear slide serrations
+  for (let s = 0; s < 6; s++) {
+    addPart(slideGroup, beveledBoxGeo(bW * 1.0, 0.022, 0.0026, 0.0005), mats.darkMetalMat, 0, 0.021, 0.012 - s * 0.008);
+  }
+  // Recessed ejection port + polished stainless barrel hood
+  addPart(slideGroup, beveledBoxGeo(0.006, 0.015, 0.046, 0.0008), mats.darkMetalMat, bW * 0.49, 0.026, -0.095);
+  addPart(slideGroup, beveledBoxGeo(0.016, 0.007, 0.036, 0.0008), mats.chromeMat, bW * 0.24, 0.036, -0.095);
+
+  // Suppressor-height tritium 3-dot sights aligned at sightHeightY
+  const sightHeightY = 0.047;
+  addPart(slideGroup, beveledBoxGeo(0.024, 0.005, 0.013, 0.0008), mats.darkMetalMat, 0, 0.04, -0.012);
+  addPart(slideGroup, beveledBoxGeo(0.006, 0.012, 0.013, 0.0008), mats.darkMetalMat, -0.0085, 0.046, -0.012);
+  addPart(slideGroup, beveledBoxGeo(0.006, 0.012, 0.013, 0.0008), mats.darkMetalMat, 0.0085, 0.046, -0.012);
+  addPart(slideGroup, new THREE.BoxGeometry(0.0026, 0.0028, 0.002), mats.tritiumWhiteMat, -0.0085, 0.048, -0.005);
+  addPart(slideGroup, new THREE.BoxGeometry(0.0026, 0.0028, 0.002), mats.tritiumWhiteMat, 0.0085, 0.048, -0.005);
+  addPart(slideGroup, beveledBoxGeo(0.0048, 0.012, 0.012, 0.0008), mats.darkMetalMat, 0, 0.045, -0.188);
+  addPart(slideGroup, new THREE.BoxGeometry(0.003, 0.003, 0.002), mats.tritiumFrontMat, 0, sightHeightY - 0.001, -0.181);
+
+  // Exposed skeletonized hammer (animated)
+  const ham = new THREE.Group();
+  ham.position.set(0, 0.02, 0.022);
+  addPart(ham, beveledBoxGeo(0.0085, 0.021, 0.012, 0.0014), mats.chromeMat, 0, 0.008, 0.004, -0.35);
+  parent.add(ham);
+  const hammerMesh = markAnimated(ham, animatedSet);
+
+  // Hollow threaded steel barrel + cylindrical tactical suppressor
+  addPart(parent, hollowBarrelGeometry(0.009, 0.0058, 0.068, 14), mats.chromeMat, 0, 0.022, -0.195);
+  const supZ = -0.305;
+  addPart(parent, hollowBarrelGeometry(0.0175, 0.0078, 0.19, 18), mats.darkMetalMat, 0, 0.022, supZ);
+  addPart(parent, new THREE.CylinderGeometry(0.019, 0.019, 0.018, 14), hasSkin ? mats.accentMat : mats.bluedSteelMat, 0, 0.022, -0.214, Math.PI / 2);
+
+  // LEGENDARY 3D ATTACHMENTS FOR `usps_starlight`
+  if (isStarlight) {
+    const starGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xf0f9ff,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.25,
+      metalness: 0.3,
+      roughness: 0.12,
+    });
+    const filigreePts: [number, number][] = [
+      [-0.01, -0.005],
+      [0.14, -0.004],
+      [0.16, 0.008],
+      [0.02, 0.012],
+    ];
+    [-bW * 0.53, bW * 0.53].forEach((fx) => {
+      const sign = fx < 0 ? -1 : 1;
+      // Sculpted slide wing filigree plates
+      addPart(slideGroup, extrudeSideProfile(filigreePts, 0.004, { bevelThickness: 0.001, bevelSize: 0.0008 }), mats.accentMat, fx, 0.019, -0.018);
+      // Glowing recessed starlight energy strips along slide & under-rail
+      addPart(slideGroup, new THREE.BoxGeometry(0.0024, 0.004, 0.11), starGlowMat, fx + sign * 0.0018, 0.028, -0.1);
+      addPart(parent, new THREE.BoxGeometry(0.0022, 0.0032, 0.052), starGlowMat, sign * bW * 0.42, -0.017, -0.155);
+      // Floating mini star-crystal emitter medallion on slide sides
+      addPart(slideGroup, new THREE.OctahedronGeometry(0.007, 0), starGlowMat, fx + sign * 0.003, 0.022, -0.152);
+      addPart(slideGroup, new THREE.TorusGeometry(0.009, 0.0014, 6, 14), mats.accentMat, fx + sign * 0.002, 0.022, -0.152, 0, Math.PI / 2);
+    });
+    // Celestial golden/starlight suppressor retention collar bands + front ring
+    [-0.255, -0.315, -0.375].forEach((bz) => {
+      addPart(parent, new THREE.TorusGeometry(0.0188, 0.0022, 8, 18), mats.accentMat, 0, 0.022, bz);
+    });
+    addPart(parent, new THREE.TorusGeometry(0.0178, 0.0016, 6, 18), starGlowMat, 0, 0.022, -0.398);
+    // Starlight core inlay inside extended magazine basepad
+    addPart(magGroup, new THREE.BoxGeometry(bW * 0.92, 0.0045, 0.024), starGlowMat, 0, -0.05, 0.015, -0.3);
+  }
+
+  parent.add(slideGroup);
+  const boltMesh = markAnimated(slideGroup, animatedSet);
+
+  return {
+    magMesh,
+    magRestY,
+    boltMesh,
+    boltRestZ: 0,
+    hammerMesh,
+    hammerRestRotX: -0.35,
+    triggerMesh,
+    triggerRestRotX: 0,
+    muzzlePos: [0, 0.022, -0.415],
+    ejectPos: [0.03, 0.036, -0.095],
+    sightHeightY,
+    handAnchors: {
+      rightWrist: [0.007, -0.07, -0.018],
+      rightArmStart: [0.15, -0.215, 0.21],
+      rightPose: 'pistol_right',
+      leftWrist: [-0.012, -0.072, -0.032],
+      leftArmStart: [-0.145, -0.225, 0.19],
       leftPose: 'pistol_left',
     },
   };
@@ -987,7 +1328,15 @@ export function buildGlock18Hero(
   };
 }
 
-export const HERO_WEAPON_IDS = new Set(['ak47', 'm4a1s', 'awp', 'deagle', 'glock18']);
+export const HERO_WEAPON_IDS = new Set([
+  'ak47',
+  'm4a1s',
+  'm4a4',
+  'awp',
+  'deagle',
+  'usps',
+  'glock18',
+]);
 
 export function buildHeroWeaponById(
   item: ArsenalItem,
@@ -1002,10 +1351,14 @@ export function buildHeroWeaponById(
       return buildAK47Hero(parent, mats, animatedSet);
     case 'm4a1s':
       return buildM4A1SHero(parent, mats, animatedSet, Boolean(skin));
+    case 'm4a4':
+      return buildM4A4Hero(parent, mats, animatedSet, skin);
     case 'awp':
       return buildAWPHero(parent, mats, animatedSet, textures, skin);
     case 'deagle':
       return buildDesertEagleHero(parent, mats, animatedSet);
+    case 'usps':
+      return buildUSPSHero(parent, mats, animatedSet, skin);
     case 'glock18':
       return buildGlock18Hero(parent, mats, animatedSet);
     default:
