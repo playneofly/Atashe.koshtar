@@ -358,7 +358,7 @@ export function buildCatalogWeaponDetail(
     hammerMesh = markAnim(ham, animatedSet);
   }
 
-  // 4. Stippled Textured Grip (with P2000 finger grooves, P250 inlays, Sawed-Off tape, R8/CZ walnut!)
+  // 4. Stippled Textured Grip + Stitched Leather Wrap Collars (with P2000 finger grooves, P250 inlays, Sawed-Off tape, R8/CZ walnut!)
   if (id !== 'p90' && id !== 'nova') {
     const gPts: [number, number][] = isPistol
       ? [[-0.012, -bH * 0.2], [0.028, -bH * 0.2], [0.008, -0.108], [-0.036, -0.102]]
@@ -372,6 +372,18 @@ export function buildCatalogWeaponDetail(
       0,
       isPistol ? -0.02 : -0.055,
     );
+    // Procedural stitched leather grip wrap band on tactical rifles, SMGs, shotguns & pistols
+    if (!ms.woodColor && id !== 'r8_revolver') {
+      addPart(
+        weaponPivot,
+        beveledBoxGeo(bW * 0.72, isPistol ? 0.026 : 0.03, isPistol ? 0.036 : 0.038, 0.0022),
+        mats.leatherMat,
+        0,
+        isPistol ? -0.064 : -0.072,
+        isPistol ? -0.018 : -0.05,
+        isPistol ? -0.24 : -0.22,
+      );
+    }
     if (id === 'p2000') {
       // Flush scalloped front-strap insert & HK ambidextrous paddle release
       for (let f = 0; f < 3; f++) {
@@ -385,7 +397,7 @@ export function buildCatalogWeaponDetail(
       });
     }
     if (id === 'sawed_off') {
-      addPart(weaponPivot, beveledBoxGeo(bW * 0.71, 0.022, 0.038, 0.002), mats.rubberMat, 0, -0.072, -0.062, -0.26);
+      addPart(weaponPivot, beveledBoxGeo(bW * 0.71, 0.022, 0.038, 0.002), mats.leatherMat, 0, -0.072, -0.062, -0.26);
       addPart(weaponPivot, beveledBoxGeo(bW * 0.72, 0.01, 0.042, 0.002), mats.brassMat, 0, -0.118, -0.072, -0.26);
     }
   }
@@ -402,12 +414,15 @@ export function buildCatalogWeaponDetail(
     animatedSet,
   );
 
-  // 6. Handguard / Forend
+  // 6. Handguard / Forend (with Side Accessory Rails & Cooling Vents)
   if (!isPistol && id !== 'p90') {
     const hgLen = id === 'scar20' ? bLen * 0.54 : bLen * 0.44;
     const hgMat = ms.woodColor ? mats.woodMat : mats.secMat;
     if (id === 'negev' || id === 'm249') {
       addShroudRings(weaponPivot, bW * 0.46, barrelStartZ + 0.04, hgLen, 7, id === 'negev' ? mats.secMat : mats.darkMetalMat, bH * 0.14);
+      [-bW * 0.52, bW * 0.52].forEach((sx) => {
+        addPart(weaponPivot, beveledBoxGeo(0.007, 0.018, hgLen * 0.68, 0.0014), mats.darkMetalMat, sx, bH * 0.1, barrelStartZ - hgLen * 0.35);
+      });
       if (id === 'm249') {
         addPart(weaponPivot, beveledBoxGeo(0.016, 0.042, 0.016, 0.0015), mats.darkMetalMat, 0, bH * 0.62, barrelStartZ + 0.02);
         addPart(weaponPivot, beveledBoxGeo(0.022, 0.018, 0.11, 0.002), mats.polymerMat, 0, bH * 0.78, barrelStartZ + 0.06);
@@ -421,6 +436,9 @@ export function buildCatalogWeaponDetail(
       addPart(weaponPivot, picatinnyRailGeometry(hgLen * 0.85, 0.02, 0.016, 0.007), mats.darkMetalMat, 0, bH * 0.14 - bW * 0.44, barrelStartZ - hgLen * 0.32, Math.PI, 0, 0);
     } else if (id === 'mag7') {
       addPart(weaponPivot, beveledBoxGeo(bW * 1.1, bH * 0.76, hgLen, 0.003), mats.secMat, 0, bH * 0.04, barrelStartZ - hgLen * 0.25);
+      for (let v = 0; v < 3; v++) {
+        addPart(weaponPivot, beveledBoxGeo(bW * 1.14, 0.006, 0.024, 0.001), mats.darkMetalMat, 0, bH * 0.14, barrelStartZ - 0.04 - v * 0.04);
+      }
     } else if (id === 'scar20') {
       addPart(
         weaponPivot,
@@ -442,6 +460,15 @@ export function buildCatalogWeaponDetail(
         0,
         barrelStartZ + 0.03,
       );
+      // Cooling vents + side accessory rail strips for modern catalog rifles/SMGs
+      for (let v = 0; v < 2; v++) {
+        addPart(weaponPivot, beveledBoxGeo(bW * 1.03, 0.007, hgLen * 0.22, 0.001), mats.darkMetalMat, 0, bH * 0.06, barrelStartZ - hgLen * (0.28 + v * 0.34));
+      }
+      if (!ms.woodColor && id !== 'mac10' && id !== 'pp_bizon') {
+        [-bW * 0.52, bW * 0.52].forEach((sx) => {
+          addPart(weaponPivot, beveledBoxGeo(0.006, 0.014, hgLen * 0.65, 0.0012), mats.darkMetalMat, sx, bH * 0.02, barrelStartZ - hgLen * 0.36);
+        });
+      }
     }
   }
 
@@ -464,7 +491,7 @@ export function buildCatalogWeaponDetail(
     addPart(weaponPivot, beveledBoxGeo(0.034, 0.048, ms.barrelLen * 0.96, 0.003), mats.metalMat, 0, bH * 0.08, barrelStartZ - ms.barrelLen * 0.48);
   }
 
-  // 8. Hollow Stepped Barrel + Shotguns + Suppressors / Muzzle Brakes
+  // 8. Hollow Stepped Barrel + Shotguns + Suppressors / Machined Muzzle Brakes
   const barrelGeo =
     item.subType === 'sniper' || item.subType === 'rifle' || item.subType === 'mg'
       ? steppedBarrelGeometry(ms.barrelR * 1.24, ms.barrelR, ms.barrelR * 0.62, ms.barrelLen, 16)
@@ -476,6 +503,7 @@ export function buildCatalogWeaponDetail(
   }
   if (item.subType === 'shotgun') {
     addPart(weaponPivot, new THREE.CylinderGeometry(ms.barrelR * 0.82, ms.barrelR * 0.82, ms.barrelLen * 0.88, 10), mats.metalMat, 0, -bH * 0.14, barrelStartZ - ms.barrelLen * 0.42, Math.PI / 2);
+    // Side-saddle shotgun shell carrier with brass rims
     [-0.08, -0.13, -0.18, -0.23].forEach((sz) => {
       addPart(weaponPivot, new THREE.CylinderGeometry(0.01, 0.01, 0.022, 8), mats.brassMat, -bW * 0.56, 0.022, sz);
       addPart(weaponPivot, new THREE.CylinderGeometry(0.0098, 0.0098, 0.03, 8), mats.accentMat, -bW * 0.56, 0.0, sz);
@@ -491,12 +519,16 @@ export function buildCatalogWeaponDetail(
         addPart(weaponPivot, new THREE.TorusGeometry(ms.silencerR * 1.03, 0.003, 6, 14), mats.rubberMat, 0, bH * 0.18, muzzleZ - 0.02 - r * 0.032);
       }
     } else if (id === 'usps') {
-      // Subtle steel thread collar & white tactical ring on USP-S suppressor
+      // Subtle steel thread collar & tactical ring on USP-S suppressor
       addPart(weaponPivot, new THREE.CylinderGeometry(ms.silencerR * 1.04, ms.silencerR * 1.04, 0.014, 14), mats.bluedSteelMat, 0, bH * 0.18, muzzleZ - 0.004, Math.PI / 2);
     }
     muzzleZ -= ms.silencerLen - 0.018;
   } else if (!isPistol || id === 'mac10') {
     addPart(weaponPivot, hollowBarrelGeometry(ms.barrelR * 1.48, ms.barrelR * 0.66, 0.052, 12), hasSkin ? mats.accentMat : mats.darkMetalMat, 0, bH * 0.18, muzzleZ - 0.02);
+    // Machined flash-hider cooling ring bands
+    for (let mr = 0; mr < 2; mr++) {
+      addPart(weaponPivot, new THREE.TorusGeometry(ms.barrelR * 1.5, 0.0018, 6, 12), mats.bluedSteelMat, 0, bH * 0.18, muzzleZ - 0.008 - mr * 0.022);
+    }
     muzzleZ -= 0.048;
   }
 
@@ -506,6 +538,7 @@ export function buildCatalogWeaponDetail(
     if (ms.mag === 'pistol') {
       const mGroup = new THREE.Group();
       addPart(mGroup, beveledBoxGeo(bW * 0.52, 0.105, 0.04, 0.0018), mats.secMat, 0, 0, 0, -0.28);
+      addPart(mGroup, new THREE.CylinderGeometry(0.0036, 0.0044, 0.026, 6), mats.brassMat, 0, 0.052, -0.004, Math.PI / 2);
       addPart(mGroup, beveledBoxGeo(bW * 0.64, 0.014, 0.046, 0.002), mats.polymerMat, 0, -0.052, 0.014, -0.28);
       mGroup.position.set(0, -0.072, -0.02);
       weaponPivot.add(mGroup);
@@ -526,6 +559,8 @@ export function buildCatalogWeaponDetail(
       }
       if (id === 'sg553' || id === 'aug') {
         addBrassCartridges(g, 5, [0, 0.025, 0], [0, -0.026, -0.004], [Math.PI / 2, 0, 0], mats.brassMat, 0.0045, 0.036);
+      } else {
+        addPart(g, new THREE.CylinderGeometry(0.004, 0.0048, 0.036, 6), mats.brassMat, 0, 0.054, -0.002, Math.PI / 2);
       }
       g.position.set(0, -0.088, magZ);
       weaponPivot.add(g);
@@ -534,6 +569,7 @@ export function buildCatalogWeaponDetail(
     } else if (ms.mag === 'straight') {
       const g = new THREE.Group();
       addPart(g, beveledBoxGeo(bW * 0.5, 0.168, 0.056, 0.0022), mats.secMat, 0, 0, 0, 0.05);
+      addPart(g, new THREE.CylinderGeometry(0.0038, 0.0046, 0.034, 6), mats.brassMat, 0, 0.082, 0.0, Math.PI / 2);
       addPart(g, beveledBoxGeo(bW * 0.56, 0.014, 0.062, 0.002), mats.darkMetalMat, 0, -0.084, 0.004, 0.05);
       g.position.set(0, -0.102, magZ);
       weaponPivot.add(g);
@@ -574,11 +610,13 @@ export function buildCatalogWeaponDetail(
     markAnim(magMesh, animatedSet);
   }
 
-  // 10. Distinct Beveled Stocks
+  // 10. Distinct Beveled Stocks (with leather cheek wraps & sling swivels)
   if (ms.stock === 'wood' && id !== 'sawed_off') {
     const stPts: [number, number][] = [[-0.24, -0.09], [-0.01, -0.03], [-0.01, 0.032], [-0.24, 0.012]];
     addPart(weaponPivot, extrudeSideProfile(stPts, bW * 0.7, { bevelThickness: 0.004, bevelSize: 0.003 }), mats.woodMat, 0, 0, 0);
+    addPart(weaponPivot, beveledBoxGeo(bW * 0.74, 0.048, 0.05, 0.0028), mats.leatherMat, 0, -0.016, 0.14, -0.16);
     addPart(weaponPivot, beveledBoxGeo(bW * 0.74, 0.1, 0.018, 0.002), mats.darkMetalMat, 0, -0.038, 0.244);
+    addPart(weaponPivot, new THREE.TorusGeometry(0.008, 0.002, 6, 12), mats.darkMetalMat, -bW * 0.4, -0.055, 0.195, 0, Math.PI / 2);
   } else if (ms.stock === 'solid' && id !== 'nova') {
     const stPts: [number, number][] =
       id === 'scar20'
@@ -593,14 +631,16 @@ export function buildCatalogWeaponDetail(
       0,
     );
     addPart(weaponPivot, beveledBoxGeo(bW * 0.76, 0.092, 0.018, 0.0025), mats.rubberMat, 0, -0.02, 0.238);
-    if (id === 'g3sg1' || id === 'scar20') {
-      addPart(weaponPivot, beveledBoxGeo(bW * 0.68, 0.026, 0.1, 0.003), mats.rubberMat, 0, 0.04, 0.12);
+    addPart(weaponPivot, new THREE.TorusGeometry(0.008, 0.002, 6, 12), mats.darkMetalMat, -bW * 0.4, -0.04, 0.19, 0, Math.PI / 2);
+    if (id === 'g3sg1' || id === 'scar20' || id === 'ssg08') {
+      addPart(weaponPivot, beveledBoxGeo(bW * 0.68, 0.026, 0.1, 0.003), mats.leatherMat, 0, 0.04, 0.12);
     }
   } else if (ms.stock === 'skeleton') {
     const skPts: [number, number][] = [[-0.22, -0.068], [0, -0.02], [0, 0.032], [-0.22, 0.024]];
     const skHole: [number, number][][] = [[[-0.19, -0.042], [-0.03, -0.008], [-0.03, 0.012], [-0.19, 0.006]]];
     addPart(weaponPivot, extrudeSideProfile(skPts, 0.026, { bevelThickness: 0.003, bevelSize: 0.002, holes: skHole }), mats.metalMat, 0, 0, 0);
     addPart(weaponPivot, beveledBoxGeo(0.044, 0.095, 0.02, 0.0025), mats.rubberMat, 0, -0.022, 0.224);
+    addPart(weaponPivot, new THREE.TorusGeometry(0.0075, 0.002, 6, 12), mats.darkMetalMat, -0.016, -0.036, 0.18, 0, Math.PI / 2);
   } else if (ms.stock === 'folding' || ms.stock === 'wire') {
     if (id === 'mp9') {
       // Compact diagonal B&T side-folding skeleton triangle brace
