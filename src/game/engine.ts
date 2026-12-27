@@ -74,8 +74,11 @@ import {
   WeaponSlotSnapshot,
 } from './types';
 import {
+  assignDeterministicSpawns,
   canMigrateFromSnapshot,
   clampInputFrame,
+  getBotSpawnIndex,
+  PoseInterpBuffer,
   PredictionEntry,
   reconcilePrediction,
   stepPlayerPhysics,
@@ -85,6 +88,7 @@ import {
   ClientGrenadeAction,
   ClientInputFrame,
   ClientMeleeAction,
+  INTERP_DELAY_MS,
   LobbyPlayer,
   NetAudioEvent,
   NetBuyResultEvent,
@@ -138,6 +142,7 @@ interface RemotePlayerRig {
   muzzleTimer: number;
   walkDist: number;
   lastUpdateMs: number;
+  interpBuffer: PoseInterpBuffer;
 }
 
 interface BotEntity {
@@ -383,8 +388,12 @@ export class FpsEngine {
   private onlineSnapshotSeq = 1;
   private localInputSeq = 0;
   private predictionBuffer: PredictionEntry[] = [];
+  private reconOffsetX = 0;
+  private reconOffsetY = 0;
+  private reconOffsetZ = 0;
+  private smoothedFps = 60;
   private lastAuthSnapshot: OnlineAuthoritativeSnapshot | null = null;
-  private botInterpTargets = new Map<string, { x: number; y: number; z: number; yaw: number; pitch: number }>();
+  private botInterpBuffers = new Map<string, PoseInterpBuffer>();
   private readonly remotePlayers = new Map<string, RemotePlayerRig>();
   // Client -> Host outbound callbacks
   private onOnlineClientInput?: (input: ClientInputFrame) => void;
@@ -1386,8 +1395,32 @@ export class FpsEngine {
     this.jumpBufferTimer = 0;
     this.defuseHeld = false;
 
-    // Reset player to Blue spawn, keeping surviving guns & armor (unless role swapped)!
-    const sp = this.map.blueSpawns[0];
+    const myTeam: TeamId = this.onlineActive ? this.onlineMyTeam : 'blue';
+    const isClientOnly = this.onlineActive && !this.onlineIsHost;
+    this.reconOffsetX = 0;
+    this.reconOffsetY = 0;
+    this.reconOffsetZ = 0;
+
+    let spawnMap: Map<string, { x: number; y: number; z: number; yaw: number; spawnIndex: number }> | null = null;
+    let blueHumanCount = 0;
+    let redHumanCount = 0;
+    if (this.onlineActive) {
+      const roster = [
+        { uid: this.onlineMyUid, team: this.onlineMyTeam },
+        ...Array.from(this.remotePlayers.values()).map((rp) => ({ uid: rp.uid, team: rp.team })),
+      ];
+      spawnMap = assignDeterministicSpawns(roster, this.map);
+      blueHumanCount = roster.filter((r) => r.team === 'blue').length;
+      redHumanCount = roster.filter((r) => r.team === 'red').length;
+    }
+
+    // Reset player to their deterministic team spawn, keeping surviving guns, armor, and money
+    const mySpawn = spawnMap?.get(this.onlineMyUid);
+    const sp = mySpawn
+      ? mySpawn
+      : myTeam === 'blue'
+        ? this.map.blueSpawns[0]
+        : this.map.redSpawns[0];
     this.px = sp.x;
     this.py = sp.y;
     this.pz = sp.z;
@@ -1412,78 +1445,90 @@ export class FpsEngine {
     this.ensureStock(this.pistolId);
     this.applyActiveViewModelVisibility();
 
-    // Assign one site priority per round for coordinated bomber bots & split defusers across A and B
-    const roundBomberSite: 'A' | 'B' = Math.random() < 0.5 ? 'A' : 'B';
+    // Non-host online clients NEVER run bot AI, auto-buy, or random bomb carrier selection
+    if (!isClientOnly) {
+      const roundBomberSite: 'A' | 'B' = Math.random() < 0.5 ? 'A' : 'B';
+      let blueBotIdx = 0;
+      let redBotIdx = 0;
+      for (const b of this.bots) {
+        const spIdx = this.onlineActive
+          ? getBotSpawnIndex(b.team, b.team === 'blue' ? blueHumanCount : redHumanCount, b.team === 'blue' ? blueBotIdx++ : redBotIdx++)
+          : b.team === 'blue'
+            ? 1 + blueBotIdx++
+            : redBotIdx++;
+        const spBot = b.team === 'blue' ? this.map.blueSpawns[spIdx % this.map.blueSpawns.length] : this.map.redSpawns[spIdx % this.map.redSpawns.length];
+        b.x = spBot.x;
+        b.y = spBot.y;
+        b.z = spBot.z;
+        b.vx = 0;
+        b.vz = 0;
+        b.yaw = spBot.yaw;
+        b.hp = 100;
+        b.alive = !this.onlineActive || this.onlineFillBots;
+        b.blindTimer = 0;
+        b.flashTimer = 0;
+        b.muzzleTimer = 0;
+        b.koTimer = 0;
+        b.hitReact = 0;
+        b.crouching = false;
+        b.airborne = false;
+        b.aimPitch = 0;
+        b.reloadTimer = 0;
+        b.aiState = 'patrol';
+        b.lastSeenTimer = 0;
+        b.coverTimer = 0;
+        b.hadTarget = false;
+        b.burstPauseTimer = 0;
+        b.recoilBloom = 0;
+        b.grenadeCooldown = 3.5 + Math.random() * 2.5;
+        b.stuckCheckX = b.x;
+        b.stuckCheckZ = b.z;
+        b.stuckTimer = 0;
+        b.escapeTimer = 0;
+        const teamIdx = b.team === 'blue' ? blueBotIdx - 1 : redBotIdx - 1;
+        const totalTeam = b.team === 'blue' ? BLUE_BOT_ROSTER.length : RED_BOT_ROSTER.length;
+        b.targetBombSiteId = b.team === this.bomberTeam ? roundBomberSite : teamIdx % 2 === 0 ? 'A' : 'B';
+        const startWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
+        const laneWp = assignTeamLaneWaypoint(this.map.waypoints, b.team, Math.max(0, teamIdx), totalTeam);
+        b.waypointId = startWp;
+        b.goalWaypointId = laneWp;
+        b.path = findWaypointPath(this.map.waypoints, startWp, laneWp);
+        b.rig.root.visible = b.alive;
+        b.rig.root.position.set(b.x, b.y, b.z);
+        b.rig.bodyPivot.position.set(0, 0, 0);
+        b.rig.bodyPivot.rotation.set(0, b.yaw, 0);
+        b.rig.hpBarBg.visible = false;
+        b.fireCooldown = 0.5 + Math.random() * 0.4;
+        if (b.alive) this.botAutoBuy(b);
+        const wSpec = getItem(b.weaponId);
+        if (b.ammoInMag <= 0) b.ammoInMag = wSpec.magSize;
+        b.reloadDuration = wSpec.reloadTime;
+        b.rig.setWeaponKind(this.weaponVisualKind(b.weaponId));
+        b.rig.applyAnim({
+          horizSpeed: 0, strafeRatio: 0, forwardRatio: 0, walkDist: 0,
+          time: this.titleTime, crouching: false, airborne: false,
+          aiming: false, aimPitch: 0, reloadProgress: 0, hitReact: 0,
+          dead: !b.alive, deathProgress: b.alive ? 0 : 1, deathVariant: b.deathVariant,
+        });
+      }
 
-    // Bots buy equipment based on economy, role & difficulty!
-    let blueIdx = 1;
-    let redIdx = 0;
-    for (const b of this.bots) {
-      const spBot = b.team === 'blue' ? this.map.blueSpawns[blueIdx++ % this.map.blueSpawns.length] : this.map.redSpawns[redIdx++ % this.map.redSpawns.length];
-      b.x = spBot.x;
-      b.y = spBot.y;
-      b.z = spBot.z;
-      b.vx = 0;
-      b.vz = 0;
-      b.yaw = spBot.yaw;
-      b.hp = 100;
-      b.alive = true;
-      b.blindTimer = 0;
-      b.flashTimer = 0;
-      b.muzzleTimer = 0;
-      b.koTimer = 0;
-      b.hitReact = 0;
-      b.crouching = false;
-      b.airborne = false;
-      b.aimPitch = 0;
-      b.reloadTimer = 0;
-      b.aiState = 'patrol';
-      b.lastSeenTimer = 0;
-      b.coverTimer = 0;
-      b.hadTarget = false;
-      b.burstPauseTimer = 0;
-      b.recoilBloom = 0;
-      b.grenadeCooldown = 3.5 + Math.random() * 2.5;
-      b.stuckCheckX = b.x;
-      b.stuckCheckZ = b.z;
-      b.stuckTimer = 0;
-      b.escapeTimer = 0;
-      const teamIdx = b.team === 'blue' ? blueIdx - 2 : redIdx - 1;
-      const totalTeam = b.team === 'blue' ? BLUE_BOT_ROSTER.length : RED_BOT_ROSTER.length;
-      b.targetBombSiteId = b.team === this.bomberTeam ? roundBomberSite : teamIdx % 2 === 0 ? 'A' : 'B';
-      const startWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
-      const laneWp = assignTeamLaneWaypoint(this.map.waypoints, b.team, Math.max(0, teamIdx), totalTeam);
-      b.waypointId = startWp;
-      b.goalWaypointId = laneWp;
-      b.path = findWaypointPath(this.map.waypoints, startWp, laneWp);
-      b.rig.root.visible = true;
-      b.rig.root.position.set(b.x, b.y, b.z);
-      b.rig.bodyPivot.position.set(0, 0, 0);
-      b.rig.bodyPivot.rotation.set(0, b.yaw, 0);
-      b.rig.hpBarBg.visible = false;
-      b.fireCooldown = 0.5 + Math.random() * 0.4;
-      this.botAutoBuy(b);
-      const wSpec = getItem(b.weaponId);
-      if (b.ammoInMag <= 0) b.ammoInMag = wSpec.magSize;
-      b.reloadDuration = wSpec.reloadTime;
-      b.rig.setWeaponKind(this.weaponVisualKind(b.weaponId));
-      b.rig.applyAnim({
-        horizSpeed: 0, strafeRatio: 0, forwardRatio: 0, walkDist: 0,
-        time: this.titleTime, crouching: false, airborne: false,
-        aiming: false, aimPitch: 0, reloadProgress: 0, hitReact: 0,
-        dead: false, deathProgress: 0, deathVariant: b.deathVariant,
-      });
-    }
-
-    // Assign bomb to ONE random member of bomberTeam
-    const carrierPool: string[] = [];
-    if (this.bomberTeam === 'blue') carrierPool.push('player');
-    for (const b of this.bots) {
-      if (b.team === this.bomberTeam) carrierPool.push(b.id);
-    }
-    this.bombCarrierId = carrierPool[Math.floor(Math.random() * carrierPool.length)] ?? null;
-    for (const b of this.bots) {
-      b.rig.setCarryingBomb(b.id === this.bombCarrierId);
+      // Assign bomb to ONE member of bomberTeam (including remote human players when online!)
+      const carrierPool: string[] = [];
+      if (this.bomberTeam === myTeam) {
+        carrierPool.push(this.onlineActive ? this.onlineMyUid : 'player');
+      }
+      if (this.onlineActive) {
+        for (const rp of this.remotePlayers.values()) {
+          if (rp.team === this.bomberTeam) carrierPool.push(rp.uid);
+        }
+      }
+      for (const b of this.bots) {
+        if (b.alive && b.team === this.bomberTeam) carrierPool.push(b.id);
+      }
+      this.bombCarrierId = carrierPool[Math.floor(Math.random() * carrierPool.length)] ?? null;
+      for (const b of this.bots) {
+        b.rig.setCarryingBomb(b.id === this.bombCarrierId);
+      }
     }
 
     this.teamLastSeen.blue.timer = 0;
@@ -2054,13 +2099,13 @@ export class FpsEngine {
   }
 
   public nextSpectatorTeammate(): void {
-    const living = this.getLivingTeammates();
+    const living = this.getLivingSpectateTargets();
     if (living.length === 0) return;
     this.spectateTargetIdx = (this.spectateTargetIdx + 1) % living.length;
   }
 
   public prevSpectatorTeammate(): void {
-    const living = this.getLivingTeammates();
+    const living = this.getLivingSpectateTargets();
     if (living.length === 0) return;
     this.spectateTargetIdx = (this.spectateTargetIdx - 1 + living.length) % living.length;
   }
@@ -2122,8 +2167,11 @@ export class FpsEngine {
     this.onlineSnapshotSeq = 1;
     this.localInputSeq = 0;
     this.predictionBuffer = [];
+    this.reconOffsetX = 0;
+    this.reconOffsetY = 0;
+    this.reconOffsetZ = 0;
     this.lastAuthSnapshot = null;
-    this.botInterpTargets.clear();
+    this.botInterpBuffers.clear();
     this.settings.difficulty = opts.difficulty;
     this.clearRemotePlayers();
 
@@ -2142,19 +2190,22 @@ export class FpsEngine {
         b.rig.root.visible = false;
       }
     }
+    // Re-sync deterministic host spawns & bomb carrier AFTER remote players are seeded
+    if (this.onlineIsHost) {
+      this.startNewRound(true);
+    }
     this.handleBlur();
     this.setMode('playing');
   }
 
-  private seedOnlinePlayers(lobbyPlayers: LobbyPlayer[]): void {
-    let blueIdx = this.onlineMyTeam === 'blue' ? 1 : 0;
-    let redIdx = this.onlineMyTeam === 'red' ? 1 : 0;
+  public getOnlineFps(): number {
+    return this.smoothedFps;
+  }
 
-    // Place local player at their team spawn
-    const mySp =
-      this.onlineMyTeam === 'blue'
-        ? this.map.blueSpawns[0]
-        : this.map.redSpawns[0];
+  private seedOnlinePlayers(lobbyPlayers: LobbyPlayer[]): void {
+    const spawnMap = assignDeterministicSpawns(lobbyPlayers, this.map);
+    const mySp = spawnMap.get(this.onlineMyUid)
+      ?? (this.onlineMyTeam === 'blue' ? this.map.blueSpawns[0] : this.map.redSpawns[0]);
     this.px = mySp.x;
     this.py = mySp.y;
     this.pz = mySp.z;
@@ -2162,10 +2213,8 @@ export class FpsEngine {
 
     for (const lp of lobbyPlayers) {
       if (lp.uid === this.onlineMyUid) continue;
-      const sp =
-        lp.team === 'blue'
-          ? this.map.blueSpawns[blueIdx++ % this.map.blueSpawns.length]
-          : this.map.redSpawns[redIdx++ % this.map.redSpawns.length];
+      const sp = spawnMap.get(lp.uid)
+        ?? (lp.team === 'blue' ? this.map.blueSpawns[0] : this.map.redSpawns[0]);
       const pistolId = lp.team === this.bomberTeam ? 'glock18' : 'usps';
       this.createRemotePlayerRig({
         uid: lp.uid,
@@ -2255,7 +2304,16 @@ export class FpsEngine {
       muzzleTimer: 0,
       walkDist: 0,
       lastUpdateMs: performance.now(),
+      interpBuffer: new PoseInterpBuffer(),
     };
+    rp.interpBuffer.resetTo({
+      ts: performance.now(),
+      x: opts.x,
+      y: opts.y,
+      z: opts.z,
+      yaw: opts.yaw,
+      pitch: 0,
+    });
     this.remotePlayers.set(opts.uid, rp);
     return rp;
   }
@@ -2306,6 +2364,9 @@ export class FpsEngine {
     const migrated = canMigrateFromSnapshot(this.lastAuthSnapshot, this.onlineMyUid);
     this.onlineIsHost = true;
     this.predictionBuffer = [];
+    this.reconOffsetX = 0;
+    this.reconOffsetY = 0;
+    this.reconOffsetZ = 0;
 
     if (migrated) {
       this.onlineSnapshotSeq = migrated.seq + 1;
@@ -2396,8 +2457,11 @@ export class FpsEngine {
     this.onlineFriendlyFire = false;
     this.onlineRoundsToWin = FPS_CONSTANTS.ROUNDS_TO_WIN;
     this.predictionBuffer = [];
+    this.reconOffsetX = 0;
+    this.reconOffsetY = 0;
+    this.reconOffsetZ = 0;
     this.lastAuthSnapshot = null;
-    this.botInterpTargets.clear();
+    this.botInterpBuffers.clear();
     this.clearRemotePlayers();
     this.goToTitle();
   }
@@ -2456,13 +2520,15 @@ export class FpsEngine {
   }
 
   private respawnRemotePlayersForNewRound(): void {
-    let blueIdx = this.onlineMyTeam === 'blue' ? 1 : 0;
-    let redIdx = this.onlineMyTeam === 'red' ? 1 : 0;
+    const roster = [
+      { uid: this.onlineMyUid, team: this.onlineMyTeam },
+      ...Array.from(this.remotePlayers.values()).map((rp) => ({ uid: rp.uid, team: rp.team })),
+    ];
+    const spawnMap = assignDeterministicSpawns(roster, this.map);
+    const nowPerf = performance.now();
     for (const rp of this.remotePlayers.values()) {
-      const sp =
-        rp.team === 'blue'
-          ? this.map.blueSpawns[blueIdx++ % this.map.blueSpawns.length]
-          : this.map.redSpawns[redIdx++ % this.map.redSpawns.length];
+      const sp = spawnMap.get(rp.uid)
+        ?? (rp.team === 'blue' ? this.map.blueSpawns[0] : this.map.redSpawns[0]);
       rp.x = sp.x;
       rp.y = sp.y;
       rp.z = sp.z;
@@ -2480,6 +2546,7 @@ export class FpsEngine {
       rp.crouching = false;
       rp.fireCooldown = 0;
       rp.muzzleTimer = 0;
+      rp.interpBuffer.resetTo({ ts: nowPerf, x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw, pitch: 0 });
       rp.rig.root.visible = true;
       rp.rig.root.position.set(rp.x, rp.y, rp.z);
     }
@@ -2986,6 +3053,9 @@ export class FpsEngine {
         this.handlePlayerDeath();
       } else if ((!wasAlive && myAuth.alive) || roundChanged) {
         this.predictionBuffer = [];
+        this.reconOffsetX = 0;
+        this.reconOffsetY = 0;
+        this.reconOffsetZ = 0;
         this.px = myAuth.x;
         this.py = myAuth.y;
         this.pz = myAuth.z;
@@ -3002,9 +3072,12 @@ export class FpsEngine {
         const rec = reconcilePrediction(
           this.predictionBuffer,
           myAuth,
+          this.px,
+          this.py,
+          this.pz,
           this.map,
           spec.moveSpeedMult,
-          2.6,
+          4.5,
         );
         this.predictionBuffer = rec.remainingBuffer;
         if (rec.snapped) {
@@ -3015,16 +3088,36 @@ export class FpsEngine {
           this.pvy = rec.state.vy;
           this.pvz = rec.state.vz;
           this.grounded = rec.state.grounded;
-        } else if (rec.errorDist > 0.14) {
-          const blend = 0.25;
-          this.px += (rec.state.x - this.px) * blend;
-          this.py += (rec.state.y - this.py) * blend;
-          this.pz += (rec.state.z - this.pz) * blend;
+          this.reconOffsetX = 0;
+          this.reconOffsetY = 0;
+          this.reconOffsetZ = 0;
+        } else {
+          this.px = rec.state.x;
+          this.py = rec.state.y;
+          this.pz = rec.state.z;
+          this.pvx = rec.state.vx;
+          this.pvy = rec.state.vy;
+          this.pvz = rec.state.vz;
+          this.grounded = rec.state.grounded;
+          // Smooth visual offset so camera NEVER snaps under latency
+          this.reconOffsetX = THREE.MathUtils.clamp(rec.offsetX, -2.5, 2.5);
+          this.reconOffsetY = THREE.MathUtils.clamp(rec.offsetY, -1.5, 1.5);
+          this.reconOffsetZ = THREE.MathUtils.clamp(rec.offsetZ, -2.5, 2.5);
         }
+      } else if (myAuth.alive && this.roundPhase === 'buy') {
+        // Keep frozen spawn coords strictly aligned with host during buy time
+        this.predictionBuffer = [];
+        this.reconOffsetX = 0;
+        this.reconOffsetY = 0;
+        this.reconOffsetZ = 0;
+        this.px = myAuth.x;
+        this.py = myAuth.y;
+        this.pz = myAuth.z;
       }
     }
 
-    // 2. Update other human players' interpolation targets
+    // 2. Push remote players' poses into 100ms interpolation buffers
+    const nowPerf = performance.now();
     const seenUids = new Set<string>();
     for (const p of snapshot.players) {
       if (p.uid === this.onlineMyUid) continue;
@@ -3050,6 +3143,7 @@ export class FpsEngine {
           money: p.money,
         });
       }
+      const wasRpAlive = rp.alive;
       rp.name = p.name;
       rp.targetX = p.x;
       rp.targetY = p.y;
@@ -3058,9 +3152,12 @@ export class FpsEngine {
       rp.pitch = p.pitch;
       rp.hp = p.hp;
       rp.armor = p.armor;
+      rp.hasHelmet = p.hasHelmet;
+      rp.hasDefuseKit = p.hasDefuseKit;
       rp.money = p.money;
       rp.kills = p.kills;
       rp.deaths = p.deaths;
+      rp.headshots = p.headshots;
       rp.alive = p.alive;
       rp.crouching = p.crouching;
       rp.grounded = p.grounded;
@@ -3069,16 +3166,23 @@ export class FpsEngine {
         rp.rig.setWeaponKind(this.weaponVisualKind(p.weaponId));
       }
       if (p.shooting) rp.muzzleTimer = 0.085;
-      rp.lastUpdateMs = performance.now();
+      if (roundChanged || (!wasRpAlive && p.alive)) {
+        rp.interpBuffer.resetTo({ ts: nowPerf, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch });
+        rp.x = p.x; rp.y = p.y; rp.z = p.z; rp.yaw = p.yaw;
+      } else {
+        rp.interpBuffer.push({ ts: nowPerf, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch });
+      }
+      rp.lastUpdateMs = nowPerf;
     }
     for (const uid of Array.from(this.remotePlayers.keys())) {
       if (!seenUids.has(uid)) this.removeRemotePlayer(uid);
     }
 
-    // 3. Update bots interpolation targets from authoritative host
+    // 3. Push bots' poses into 100ms interpolation buffers (driven solely by host snapshots)
     for (const sb of snapshot.bots) {
       const b = this.bots.find((x) => x.id === sb.id);
       if (!b) continue;
+      const wasBotAlive = b.alive;
       b.hp = sb.hp;
       b.armor = sb.armor;
       b.hasHelmet = sb.hasHelmet;
@@ -3096,13 +3200,17 @@ export class FpsEngine {
       if (sb.shooting) b.muzzleTimer = 0.085;
       b.rig.setCarryingBomb(sb.carryingBomb);
       b.rig.root.visible = b.alive;
-      this.botInterpTargets.set(b.id, {
-        x: sb.x,
-        y: sb.y,
-        z: sb.z,
-        yaw: sb.yaw,
-        pitch: sb.pitch,
-      });
+      let buf = this.botInterpBuffers.get(b.id);
+      if (!buf) {
+        buf = new PoseInterpBuffer();
+        this.botInterpBuffers.set(b.id, buf);
+      }
+      if (roundChanged || (!wasBotAlive && sb.alive)) {
+        buf.resetTo({ ts: nowPerf, x: sb.x, y: sb.y, z: sb.z, yaw: sb.yaw, pitch: sb.pitch });
+        b.x = sb.x; b.y = sb.y; b.z = sb.z; b.yaw = sb.yaw; b.aimPitch = sb.pitch;
+      } else {
+        buf.push({ ts: nowPerf, x: sb.x, y: sb.y, z: sb.z, yaw: sb.yaw, pitch: sb.pitch });
+      }
     }
   }
 
@@ -3319,60 +3427,66 @@ export class FpsEngine {
   }
 
   private updateRemotePlayers(dt: number): void {
-    const lerpK = 1 - Math.exp(-16 * dt);
     if (this.onlineIsHost) {
       this.updateHostSimulatedRemotePlayers(dt);
       return;
     }
 
-    // Client interpolation for other human players
+    // Sample remote players & bots with a 100ms interpolation buffer
+    const renderTs = performance.now() - INTERP_DELAY_MS;
+    const safeDt = Math.max(0.016, dt);
+
     for (const rp of this.remotePlayers.values()) {
-      const dx = rp.targetX - rp.x;
-      const dz = rp.targetZ - rp.z;
-      const speed = Math.hypot(dx, dz) / Math.max(0.016, dt);
-      rp.x += dx * lerpK;
-      rp.y += (rp.targetY - rp.y) * lerpK;
-      rp.z += dz * lerpK;
-      const dYaw = normalizeAngle(rp.targetYaw - rp.yaw);
-      rp.yaw += dYaw * lerpK;
-      if (rp.alive && speed > 0.25) rp.walkDist += Math.hypot(dx * lerpK, dz * lerpK);
+      const sampled = rp.interpBuffer.sampleAt(renderTs);
+      if (sampled) {
+        const dx = sampled.x - rp.x;
+        const dz = sampled.z - rp.z;
+        const speed = Math.hypot(dx, dz) / safeDt;
+        rp.x = sampled.x;
+        rp.y = sampled.y;
+        rp.z = sampled.z;
+        rp.yaw = sampled.yaw;
+        rp.pitch = sampled.pitch;
+        if (rp.alive && speed > 0.25) rp.walkDist += Math.hypot(dx, dz);
+        rp.rig.applyAnim({
+          horizSpeed: Math.min(speed, 10),
+          strafeRatio: 0,
+          forwardRatio: speed > 0.3 ? 1 : 0,
+          walkDist: rp.walkDist,
+          time: this.titleTime,
+          crouching: rp.crouching,
+          airborne: !rp.grounded,
+          aiming: true,
+          aimPitch: rp.pitch,
+          reloadProgress: 0,
+          hitReact: 0,
+          dead: !rp.alive,
+          deathProgress: rp.alive ? 0 : 1,
+          deathVariant: 0,
+        });
+      }
       rp.muzzleTimer = Math.max(0, rp.muzzleTimer - dt);
       rp.rig.root.visible = rp.alive;
       rp.rig.gunFlash.visible = rp.muzzleTimer > 0 && rp.alive;
       rp.rig.root.position.set(rp.x, rp.y, rp.z);
       rp.rig.bodyPivot.rotation.y = rp.yaw;
-      rp.rig.applyAnim({
-        horizSpeed: Math.min(speed, 10),
-        strafeRatio: 0,
-        forwardRatio: speed > 0.3 ? 1 : 0,
-        walkDist: rp.walkDist,
-        time: this.titleTime,
-        crouching: rp.crouching,
-        airborne: !rp.grounded,
-        aiming: true,
-        aimPitch: rp.pitch,
-        reloadProgress: 0,
-        hitReact: 0,
-        dead: !rp.alive,
-        deathProgress: rp.alive ? 0 : 1,
-        deathVariant: 0,
-      });
     }
 
-    // Client interpolation for bots (driven solely by host snapshots!)
+    // Client interpolation for bots (driven solely by host snapshots with 100ms buffer)
     for (const b of this.bots) {
-      const tgt = this.botInterpTargets.get(b.id);
-      if (!tgt) continue;
-      const dx = tgt.x - b.x;
-      const dz = tgt.z - b.z;
-      const speed = Math.hypot(dx, dz) / Math.max(0.016, dt);
-      b.x += dx * lerpK;
-      b.y += (tgt.y - b.y) * lerpK;
-      b.z += dz * lerpK;
-      b.yaw += normalizeAngle(tgt.yaw - b.yaw) * lerpK;
-      b.aimPitch += (tgt.pitch - b.aimPitch) * lerpK;
+      const buf = this.botInterpBuffers.get(b.id);
+      const sampled = buf?.sampleAt(renderTs);
+      if (!sampled) continue;
+      const dx = sampled.x - b.x;
+      const dz = sampled.z - b.z;
+      const speed = Math.hypot(dx, dz) / safeDt;
+      b.x = sampled.x;
+      b.y = sampled.y;
+      b.z = sampled.z;
+      b.yaw = sampled.yaw;
+      b.aimPitch = sampled.pitch;
       b.muzzleTimer = Math.max(0, b.muzzleTimer - dt);
-      if (b.alive && speed > 0.25) b.walkDist += Math.hypot(dx * lerpK, dz * lerpK);
+      if (b.alive && speed > 0.25) b.walkDist += Math.hypot(dx, dz);
       b.rig.root.visible = b.alive;
       b.rig.gunFlash.visible = b.muzzleTimer > 0 && b.alive;
       b.rig.root.position.set(b.x, b.y, b.z);
@@ -3397,11 +3511,37 @@ export class FpsEngine {
   }
 
   private getLivingTeammates(): BotEntity[] {
-    return this.bots.filter((b) => b.team === 'blue' && b.alive);
+    const myTeam: TeamId = this.onlineActive ? this.onlineMyTeam : 'blue';
+    return this.bots.filter((b) => b.team === myTeam && b.alive);
+  }
+
+  private getLivingSpectateTargets(): Array<
+    | { kind: 'bot'; id: string; bot: BotEntity }
+    | { kind: 'remote'; id: string; rp: RemotePlayerRig }
+  > {
+    const myTeam: TeamId = this.onlineActive ? this.onlineMyTeam : 'blue';
+    const out: Array<
+      | { kind: 'bot'; id: string; bot: BotEntity }
+      | { kind: 'remote'; id: string; rp: RemotePlayerRig }
+    > = [];
+    if (this.onlineActive) {
+      for (const rp of this.remotePlayers.values()) {
+        if (rp.team === myTeam && rp.alive) {
+          out.push({ kind: 'remote', id: rp.uid, rp });
+        }
+      }
+    }
+    for (const b of this.bots) {
+      if (b.team === myTeam && b.alive) {
+        out.push({ kind: 'bot', id: b.id, bot: b });
+      }
+    }
+    return out;
   }
 
   private handlePlayerDeath(): void {
     if (!this.alive) return;
+    const myTeam: TeamId = this.onlineActive ? this.onlineMyTeam : 'blue';
     this.alive = false;
     this.deaths += 1;
     this.profile.deaths += 1;
@@ -3415,7 +3555,7 @@ export class FpsEngine {
     this.armor = 0;
     this.hasHelmet = false;
     this.hasDefuseKit = false;
-    this.pistolId = this.bomberTeam === 'blue' ? 'glock18' : 'usps';
+    this.pistolId = this.bomberTeam === myTeam ? 'glock18' : 'usps';
     this.stocks.clear();
     this.ensureStock(this.pistolId);
   }
@@ -3641,6 +3781,9 @@ export class FpsEngine {
 
     const dt = Math.min(Math.max((now - this.lastTs) / 1000, 0.001), 0.05);
     this.lastTs = now;
+    if (!this.shopOpen) {
+      this.smoothedFps = this.smoothedFps * 0.9 + (1 / Math.max(0.004, dt)) * 0.1;
+    }
 
     this.titleTime += dt;
     for (const c of this.clouds) {
@@ -3706,7 +3849,10 @@ export class FpsEngine {
     this.flashBlind = Math.max(0, this.flashBlind - dt * 0.55);
     this.screenShake = Math.max(0, this.screenShake - dt * 3.2);
 
-    this.phaseTimer = Math.max(0, this.phaseTimer - dt);
+    const isSimAuthority = !this.onlineActive || this.onlineIsHost;
+    if (isSimAuthority) {
+      this.phaseTimer = Math.max(0, this.phaseTimer - dt);
+    }
 
     if (this.explosionShockTimer > 0) {
       this.explosionShockTimer -= dt;
@@ -3716,7 +3862,6 @@ export class FpsEngine {
       if (this.explosionShockTimer <= 0) this.explosionShockwave.visible = false;
     }
 
-    const isSimAuthority = !this.onlineActive || this.onlineIsHost;
     if (isSimAuthority) {
       if (this.roundPhase === 'buy') {
         if (this.phaseTimer <= 0) {
@@ -4114,65 +4259,78 @@ export class FpsEngine {
           this.camera.rotation.set(-0.32, this.yaw, 0.22);
         } else {
           this.spectating = true;
-          const living = this.getLivingTeammates();
+          const living = this.getLivingSpectateTargets();
           if (living.length > 0) {
             this.spectateTargetIdx = ((this.spectateTargetIdx % living.length) + living.length) % living.length;
-            const target = living[this.spectateTargetIdx];
-            if (!target.alive) {
-              this.spectateTargetIdx = (this.spectateTargetIdx + 1) % living.length;
-              return;
-            }
-            // Smoothly interpolate camera to teammate's eye position and aim angles
-            const eyeH = target.crouching ? 1.05 : FPS_CONSTANTS.EYE_HEIGHT;
-            const targetEyePos = new THREE.Vector3(target.x, target.y + eyeH, target.z);
+            const entry = living[this.spectateTargetIdx];
+            const tId = entry.id;
+            const tX = entry.kind === 'bot' ? entry.bot.x : entry.rp.x;
+            const tY = entry.kind === 'bot' ? entry.bot.y : entry.rp.y;
+            const tZ = entry.kind === 'bot' ? entry.bot.z : entry.rp.z;
+            const tYaw = entry.kind === 'bot' ? entry.bot.yaw : entry.rp.yaw;
+            const tPitch = entry.kind === 'bot' ? entry.bot.aimPitch : entry.rp.pitch;
+            const tCrouch = entry.kind === 'bot' ? entry.bot.crouching : entry.rp.crouching;
+            const tWeaponId = entry.kind === 'bot' ? entry.bot.weaponId : entry.rp.weaponId;
+            const tSpd = entry.kind === 'bot' ? Math.hypot(entry.bot.vx, entry.bot.vz) : 0;
+            const tWalkDist = entry.kind === 'bot' ? entry.bot.walkDist : entry.rp.walkDist;
+            const tReloadTimer = entry.kind === 'bot' ? entry.bot.reloadTimer : 0;
+            const tReloadDur = entry.kind === 'bot' ? entry.bot.reloadDuration : 1;
+            const tRigRoot = entry.kind === 'bot' ? entry.bot.rig.root : entry.rp.rig.root;
+            const tIsSniperScoped =
+              entry.kind === 'bot' &&
+              getItem(tWeaponId).hasScopeOverlay &&
+              (entry.bot.hadTarget || entry.bot.aiState === 'defuse');
 
-            if (this.lastSpectatedBotId !== target.id) {
+            const eyeH = tCrouch ? 1.05 : FPS_CONSTANTS.EYE_HEIGHT;
+            const targetEyePos = new THREE.Vector3(tX, tY + eyeH, tZ);
+
+            if (this.lastSpectatedBotId !== tId) {
               this.spectateCamPos.copy(targetEyePos);
-              this.spectateCamYaw = target.yaw;
-              this.spectateCamPitch = target.aimPitch;
-              this.lastSpectatedBotId = target.id;
+              this.spectateCamYaw = tYaw;
+              this.spectateCamPitch = tPitch;
+              this.lastSpectatedBotId = tId;
             } else {
               this.spectateCamPos.lerp(targetEyePos, 1 - Math.exp(-32 * dt));
-              let dY = target.yaw - this.spectateCamYaw;
+              let dY = tYaw - this.spectateCamYaw;
               while (dY > Math.PI) dY -= Math.PI * 2;
               while (dY < -Math.PI) dY += Math.PI * 2;
               this.spectateCamYaw += dY * (1 - Math.exp(-28 * dt));
-              this.spectateCamPitch += (target.aimPitch - this.spectateCamPitch) * (1 - Math.exp(-28 * dt));
+              this.spectateCamPitch += (tPitch - this.spectateCamPitch) * (1 - Math.exp(-28 * dt));
             }
             this.camera.position.copy(this.spectateCamPos);
             this.camera.rotation.set(this.spectateCamPitch, this.spectateCamYaw, 0, 'YXZ');
 
-            // Hide the teammate's own body model so it never clips with the first-person camera!
-            target.rig.root.visible = false;
+            // Hide ONLY the spectated teammate's own body model so it never clips!
             for (const b of this.bots) {
-              if (b.id !== target.id) b.rig.root.visible = b.alive;
+              b.rig.root.visible = b.alive && b.id !== tId;
             }
+            for (const rp of this.remotePlayers.values()) {
+              rp.rig.root.visible = rp.alive && rp.uid !== tId;
+            }
+            tRigRoot.visible = false;
 
-            // Teammate's weapon & hands viewmodel
-            const targetSpec = getItem(target.weaponId);
-            const isSniperScoped = targetSpec.hasScopeOverlay && (target.hadTarget || target.aiState === 'defuse');
-
-            if (isSniperScoped) {
+            const targetSpec = getItem(tWeaponId);
+            if (tIsSniperScoped) {
               this.viewModelAnchor.visible = false;
             } else {
               this.viewModelAnchor.visible = true;
-              const rig = this.getOrCreateViewModel(target.weaponId);
+              const rig = this.getOrCreateViewModel(tWeaponId);
               this.viewModelCache.forEach((r, id) => {
-                r.root.visible = id === target.weaponId;
+                r.root.visible = id === tWeaponId;
               });
               this.spectatedRecoilKick = THREE.MathUtils.damp(this.spectatedRecoilKick, 0, 16, dt);
               this.spectatedMuzzleTimer = Math.max(0, this.spectatedMuzzleTimer - dt);
               this.spectatedBoltTimer = Math.max(0, this.spectatedBoltTimer - dt);
-              rig.muzzleFlash.visible = !targetSpec.model.boltAction && this.spectatedMuzzleTimer > 0;
+              const muzzleOn = entry.kind === 'remote' ? entry.rp.muzzleTimer > 0 : this.spectatedMuzzleTimer > 0;
+              rig.muzzleFlash.visible = !targetSpec.model.boltAction && muzzleOn;
               updateWeaponRigEffects(rig, this.titleTime, dt);
 
-              const botSpd = Math.hypot(target.vx, target.vz);
-              const bobAmt = botSpd > 0.6 ? Math.min(1, botSpd / 6.5) : 0;
-              const bobX = Math.sin(target.walkDist * 2.1) * 0.008 * bobAmt;
-              const bobY = Math.abs(Math.cos(target.walkDist * 2.1)) * 0.011 * bobAmt;
+              const bobAmt = tSpd > 0.6 ? Math.min(1, tSpd / 6.5) : 0;
+              const bobX = Math.sin(tWalkDist * 2.1) * 0.008 * bobAmt;
+              const bobY = Math.abs(Math.cos(tWalkDist * 2.1)) * 0.011 * bobAmt;
               const reloadDip =
-                target.reloadTimer > 0
-                  ? Math.sin((1 - target.reloadTimer / Math.max(0.01, target.reloadDuration)) * Math.PI) * 0.19
+                tReloadTimer > 0
+                  ? Math.sin((1 - tReloadTimer / Math.max(0.01, tReloadDur)) * Math.PI) * 0.19
                   : 0;
 
               this.viewModelAnchor.position.set(
@@ -4183,12 +4341,12 @@ export class FpsEngine {
               this.viewModelAnchor.rotation.set(
                 this.spectatedRecoilKick * 0.11 - reloadDip * 1.1,
                 0,
-                target.reloadTimer > 0 ? -0.28 : 0,
+                tReloadTimer > 0 ? -0.28 : 0,
               );
 
-              if (target.reloadTimer > 0) {
-                const rp = 1 - target.reloadTimer / Math.max(0.01, target.reloadDuration);
-                const drop = rp < 0.5 ? rp * 2 : (1 - rp) * 2;
+              if (tReloadTimer > 0) {
+                const rpProg = 1 - tReloadTimer / Math.max(0.01, tReloadDur);
+                const drop = rpProg < 0.5 ? rpProg * 2 : (1 - rpProg) * 2;
                 rig.magMesh.position.y = rig.magRestY - drop * 0.16;
               } else {
                 rig.magMesh.position.y = rig.magRestY;
@@ -4219,6 +4377,7 @@ export class FpsEngine {
             this.camera.position.set(0, 24, 0);
             this.camera.lookAt(0, 0, 0);
             for (const b of this.bots) b.rig.root.visible = b.alive;
+            for (const rp of this.remotePlayers.values()) rp.rig.root.visible = rp.alive;
           }
         }
       } else {
@@ -4415,8 +4574,21 @@ export class FpsEngine {
       this.camera.updateProjectionMatrix();
     }
 
+    // Exponentially decay reconciliation offset so local player correction is silky smooth (zero snapping)
+    const reconDecay = Math.exp(-12 * dt);
+    this.reconOffsetX *= reconDecay;
+    this.reconOffsetY *= reconDecay;
+    this.reconOffsetZ *= reconDecay;
+    if (Math.abs(this.reconOffsetX) < 0.002) this.reconOffsetX = 0;
+    if (Math.abs(this.reconOffsetY) < 0.002) this.reconOffsetY = 0;
+    if (Math.abs(this.reconOffsetZ) < 0.002) this.reconOffsetZ = 0;
+
     const shakeAmt = this.screenShake * 0.022;
-    this.camera.position.set(this.px, this.py + this.eyeY, this.pz);
+    this.camera.position.set(
+      this.px + this.reconOffsetX,
+      this.py + this.eyeY + this.reconOffsetY,
+      this.pz + this.reconOffsetZ,
+    );
     this.camera.rotation.set(
       THREE.MathUtils.clamp(this.pitch + this.recoilPitchRecover + (Math.random() - 0.5) * shakeAmt, -1.45, 1.45),
       this.yaw + (Math.random() - 0.5) * shakeAmt,
@@ -5942,17 +6114,28 @@ export class FpsEngine {
   }
 
   private buildScoreboard(): ScoreboardEntry[] {
+    const myTeam: TeamId = this.onlineActive ? this.onlineMyTeam : 'blue';
+    const myName = this.onlineActive ? this.onlineMyName : 'شما';
+    const myId = this.onlineActive ? this.onlineMyUid : 'player';
     const list: ScoreboardEntry[] = [
       {
-        id: 'player', nameFa: 'شما', team: 'blue', isPlayer: true, alive: this.alive,
+        id: myId, nameFa: myName, team: myTeam, isPlayer: true, alive: this.alive,
         kills: this.kills, deaths: this.deaths, headshots: this.headshots, money: this.money,
         score: this.kills * 100 + this.headshots * 25, colorHex: '#2ED573',
       },
-      ...this.bots.map((b) => ({
-        id: b.id, nameFa: b.nameFa, team: b.team, isPlayer: false, alive: b.alive,
-        kills: b.kills, deaths: b.deaths, headshots: b.headshots, money: b.money,
-        score: b.kills * 100 + b.headshots * 25, colorHex: b.colorHex,
+      ...Array.from(this.remotePlayers.values()).map((rp) => ({
+        id: rp.uid, nameFa: rp.name, team: rp.team, isPlayer: false, alive: rp.alive,
+        kills: rp.kills, deaths: rp.deaths, headshots: rp.headshots, money: rp.money,
+        score: rp.kills * 100 + rp.headshots * 25,
+        colorHex: rp.team === 'blue' ? '#4FC3F7' : '#FF7043',
       })),
+      ...this.bots
+        .filter((b) => !this.onlineActive || this.onlineFillBots)
+        .map((b) => ({
+          id: b.id, nameFa: b.nameFa, team: b.team, isPlayer: false, alive: b.alive,
+          kills: b.kills, deaths: b.deaths, headshots: b.headshots, money: b.money,
+          score: b.kills * 100 + b.headshots * 25, colorHex: b.colorHex,
+        })),
     ];
     list.sort((a, b) => (a.team === b.team ? b.kills - a.kills || a.deaths - b.deaths : a.team === 'blue' ? -1 : 1));
     return list;
@@ -5960,6 +6143,8 @@ export class FpsEngine {
 
   private emitHud(force: boolean): void {
     if (this.disposed && !force) return;
+    const myTeam: TeamId = this.onlineActive ? this.onlineMyTeam : 'blue';
+    const myId = this.onlineActive ? this.onlineMyUid : 'player';
     const activeId = this.getActiveItemId();
     const isKnife = this.activeSlot === 3;
     const knife = getKnifeDef(this.cosmetics.equippedKnifeId);
@@ -5993,24 +6178,31 @@ export class FpsEngine {
       ownedSlots.push({ slot: 5, itemId: s.id, nameFa: s.nameFa, shortFa: s.shortFa, mag: ss.mag, reserve: ss.reserve });
     }
 
-    const livingTeammates = this.getLivingTeammates();
-    const currentSpectated = this.spectating && livingTeammates.length > 0 ? livingTeammates[this.spectateTargetIdx % livingTeammates.length] : null;
+    const livingTargets = this.getLivingSpectateTargets();
+    const specEntry = this.spectating && livingTargets.length > 0
+      ? livingTargets[((this.spectateTargetIdx % livingTargets.length) + livingTargets.length) % livingTargets.length]
+      : null;
+    const currentSpectated = specEntry?.kind === 'bot' ? specEntry.bot : null;
+    const currentSpecRemote = specEntry?.kind === 'remote' ? specEntry.rp : null;
 
     const minimapBlips: MinimapBlip[] = [
       {
-        x: this.px, z: this.pz, yaw: this.yaw, isPlayer: true, team: 'blue', alive: this.alive,
-        color: '#2ED573', spotted: true, isCarrier: this.bombCarrierId === 'player',
+        x: this.px, z: this.pz, yaw: this.yaw, isPlayer: true, team: myTeam, alive: this.alive,
+        color: '#2ED573', spotted: true, isCarrier: this.bombCarrierId === myId || this.bombCarrierId === 'player',
       },
-      ...this.bots.map((b) => ({
-        x: b.x, z: b.z, yaw: b.yaw, isPlayer: false, team: b.team, alive: b.alive,
-        color: b.team === 'blue' ? '#4FC3F7' : '#FF3838',
-        spotted: b.team === 'blue' || b.spottedTimer > 0 || Math.hypot(b.x - this.px, b.z - this.pz) < 18,
-        isCarrier: this.bombCarrierId === b.id && (b.team === 'blue' || b.spottedTimer > 0),
-      })),
+      ...this.bots
+        .filter((b) => !this.onlineActive || this.onlineFillBots)
+        .map((b) => ({
+          x: b.x, z: b.z, yaw: b.yaw, isPlayer: false, team: b.team, alive: b.alive,
+          color: b.team === 'blue' ? '#4FC3F7' : '#FF3838',
+          spotted: b.team === myTeam || b.spottedTimer > 0 || Math.hypot(b.x - this.px, b.z - this.pz) < 18,
+          isCarrier: this.bombCarrierId === b.id && (b.team === myTeam || b.spottedTimer > 0),
+        })),
       ...Array.from(this.remotePlayers.values()).map((rp) => ({
         x: rp.x, z: rp.z, yaw: rp.yaw, isPlayer: false, team: rp.team, alive: rp.alive,
         color: rp.team === 'blue' ? '#4FC3F7' : '#FF3838',
-        spotted: rp.team === this.onlineMyTeam || Math.hypot(rp.x - this.px, rp.z - this.pz) < 18,
+        spotted: rp.team === myTeam || Math.hypot(rp.x - this.px, rp.z - this.pz) < 18,
+        isCarrier: this.bombCarrierId === rp.uid && rp.team === myTeam,
       })),
       ...this.activeHazards.filter((h) => h.kind === 'decoy').map((h) => ({
         x: h.x, z: h.z, yaw: 0, isPlayer: false, team: 'red' as TeamId, alive: true, color: '#FF3838', spotted: true, isDecoy: true,
@@ -6021,14 +6213,15 @@ export class FpsEngine {
     const plantedSite = this.getPlantedSite();
     const nearBombDefuse =
       this.bombPlanted &&
-      this.bomberTeam !== 'blue' &&
+      this.bomberTeam !== myTeam &&
       this.alive &&
       Math.hypot(this.px - plantedSite.x, this.pz - plantedSite.z) <= plantedSite.radius + 0.6;
 
+    const playerCarriesBomb = (this.bombCarrierId === myId || this.bombCarrierId === 'player') && !this.bombPlanted;
     const nearPlantSite =
       !this.bombPlanted &&
-      this.bomberTeam === 'blue' &&
-      this.bombCarrierId === 'player' &&
+      this.bomberTeam === myTeam &&
+      playerCarriesBomb &&
       this.alive &&
       this.roundPhase === 'live'
         ? this.map.bombSites.find(
@@ -6042,21 +6235,41 @@ export class FpsEngine {
       bombPos = { x: plantedSite.x, z: plantedSite.z };
     } else if (this.bombDropped) {
       bombPos = { x: this.bombDropX, z: this.bombDropZ };
-    } else if (this.bombCarrierId === 'player') {
+    } else if (playerCarriesBomb) {
       bombCarrierNameFa = 'شما';
       bombPos = { x: this.px, z: this.pz };
     } else if (this.bombCarrierId) {
-      const carrierBot = this.bots.find((b) => b.id === this.bombCarrierId);
-      if (carrierBot) {
-        bombCarrierNameFa = carrierBot.nameFa;
-        if (carrierBot.team === 'blue' || carrierBot.spottedTimer > 0) {
-          bombPos = { x: carrierBot.x, z: carrierBot.z };
+      const carrierRemote = this.remotePlayers.get(this.bombCarrierId);
+      if (carrierRemote) {
+        bombCarrierNameFa = carrierRemote.name;
+        if (carrierRemote.team === myTeam) {
+          bombPos = { x: carrierRemote.x, z: carrierRemote.z };
+        }
+      } else {
+        const carrierBot = this.bots.find((b) => b.id === this.bombCarrierId);
+        if (carrierBot) {
+          bombCarrierNameFa = carrierBot.nameFa;
+          if (carrierBot.team === myTeam || carrierBot.spottedTimer > 0) {
+            bombPos = { x: carrierBot.x, z: carrierBot.z };
+          }
         }
       }
     }
 
-    const targetSpec = currentSpectated ? getItem(currentSpectated.weaponId) : null;
+    const specWeaponId = currentSpectated?.weaponId ?? currentSpecRemote?.weaponId ?? null;
+    const targetSpec = specWeaponId ? getItem(specWeaponId) : null;
     const isBotSniperScoped = Boolean(targetSpec?.hasScopeOverlay && (currentSpectated?.hadTarget || currentSpectated?.aiState === 'defuse'));
+    const blueAlive =
+      (this.alive && myTeam === 'blue' ? 1 : 0) +
+      this.bots.filter((b) => (!this.onlineActive || this.onlineFillBots) && b.team === 'blue' && b.alive).length +
+      Array.from(this.remotePlayers.values()).filter((rp) => rp.team === 'blue' && rp.alive).length;
+    const redAlive =
+      (this.alive && myTeam === 'red' ? 1 : 0) +
+      this.bots.filter((b) => (!this.onlineActive || this.onlineFillBots) && b.team === 'red' && b.alive).length +
+      Array.from(this.remotePlayers.values()).filter((rp) => rp.team === 'red' && rp.alive).length;
+
+    const specX = currentSpectated?.x ?? currentSpecRemote?.x ?? 0;
+    const specZ = currentSpectated?.z ?? currentSpecRemote?.z ?? 0;
 
     this.onHudUpdate({
       mode: this.mode,
@@ -6071,45 +6284,46 @@ export class FpsEngine {
       roundBannerText: this.roundBannerText,
       roundBannerWin: this.roundBannerWin,
       money: this.money,
-      armor: currentSpectated ? Math.round(currentSpectated.armor) : Math.round(this.armor),
-      hasHelmet: currentSpectated ? currentSpectated.hasHelmet : this.hasHelmet,
-      hasDefuseKit: currentSpectated ? currentSpectated.hasDefuseKit : this.hasDefuseKit,
-      hp: currentSpectated ? Math.round(currentSpectated.hp) : Math.round(this.hp),
+      armor: currentSpectated ? Math.round(currentSpectated.armor) : currentSpecRemote ? Math.round(currentSpecRemote.armor) : Math.round(this.armor),
+      hasHelmet: currentSpectated ? currentSpectated.hasHelmet : currentSpecRemote ? currentSpecRemote.hasHelmet : this.hasHelmet,
+      hasDefuseKit: currentSpectated ? currentSpectated.hasDefuseKit : currentSpecRemote ? currentSpecRemote.hasDefuseKit : this.hasDefuseKit,
+      hp: currentSpectated ? Math.round(currentSpectated.hp) : currentSpecRemote ? Math.round(currentSpecRemote.hp) : Math.round(this.hp),
       maxHp: FPS_CONSTANTS.MAX_HP,
       alive: this.alive,
-      crouching: currentSpectated ? currentSpectated.crouching : this.crouching,
+      crouching: currentSpectated ? currentSpectated.crouching : currentSpecRemote ? currentSpecRemote.crouching : this.crouching,
       sliding: this.sliding,
       sprinting: currentSpectated ? Math.hypot(currentSpectated.vx, currentSpectated.vz) > 5.5 : this.sprinting,
       pointerLocked: this.pointerLocked,
-      activeSlot: currentSpectated ? (currentSpectated.weaponId.startsWith('knife') ? 3 : 1) : this.activeSlot,
-      activeWeaponId: currentSpectated ? currentSpectated.weaponId : isKnife ? knife.id : spec.id,
-      activeWeaponNameFa: currentSpectated ? targetSpec!.nameFa : isKnife ? knife.shortFa : spec.shortFa,
-      activeWeaponHasScope: currentSpectated ? targetSpec!.hasScopeOverlay : isKnife ? false : spec.hasScopeOverlay,
-      activeWeaponScopeLevels: currentSpectated ? targetSpec!.scopeLevels : isKnife ? 0 : spec.scopeLevels,
-      scopeZoomLevel: currentSpectated ? (isBotSniperScoped ? 1 : 0) : isKnife ? 0 : this.scopeZoomLevel,
-      mag: currentSpectated ? currentSpectated.ammoInMag : isKnife ? 0 : spec.subType === 'grenade' ? this.grenades.length : st.mag,
-      magSize: currentSpectated ? targetSpec!.magSize : isKnife ? 0 : spec.magSize,
-      reserve: currentSpectated ? 120 : isKnife ? 0 : st.reserve,
-      reloading: currentSpectated ? currentSpectated.reloadTimer > 0 : !isKnife && this.reloading,
+      activeSlot: specEntry && specWeaponId ? (specWeaponId.startsWith('knife') ? 3 : 1) : this.activeSlot,
+      activeWeaponId: specEntry && specWeaponId ? specWeaponId : isKnife ? knife.id : spec.id,
+      activeWeaponNameFa: specEntry && targetSpec ? targetSpec.nameFa : isKnife ? knife.shortFa : spec.shortFa,
+      activeWeaponHasScope: specEntry && targetSpec ? targetSpec.hasScopeOverlay : isKnife ? false : spec.hasScopeOverlay,
+      activeWeaponScopeLevels: specEntry && targetSpec ? targetSpec.scopeLevels : isKnife ? 0 : spec.scopeLevels,
+      scopeZoomLevel: specEntry ? (isBotSniperScoped ? 1 : 0) : isKnife ? 0 : this.scopeZoomLevel,
+      mag: currentSpectated ? currentSpectated.ammoInMag : currentSpecRemote ? (targetSpec?.magSize ?? 0) : isKnife ? 0 : spec.subType === 'grenade' ? this.grenades.length : st.mag,
+      magSize: specEntry && targetSpec ? targetSpec.magSize : isKnife ? 0 : spec.magSize,
+      reserve: specEntry ? 120 : isKnife ? 0 : st.reserve,
+      reloading: currentSpectated ? currentSpectated.reloadTimer > 0 : currentSpecRemote ? false : !isKnife && this.reloading,
       reloadProgress: currentSpectated
         ? (currentSpectated.reloadTimer > 0 ? (1 - currentSpectated.reloadTimer / currentSpectated.reloadDuration) : 0)
-        : !isKnife && this.reloading
+        : !isKnife && this.reloading && !currentSpecRemote
           ? THREE.MathUtils.clamp(1 - this.reloadTimer / Math.max(0.01, this.reloadDuration), 0, 1)
           : 0,
       inspecting: this.inspectTimer > 0,
-      scoped: currentSpectated ? isBotSniperScoped : !isKnife && this.scopeZoomLevel > 0,
-      adsBlend: currentSpectated ? (isBotSniperScoped ? 1 : 0) : isKnife ? 0 : this.adsBlend,
+      scoped: specEntry ? isBotSniperScoped : !isKnife && this.scopeZoomLevel > 0,
+      adsBlend: specEntry ? (isBotSniperScoped ? 1 : 0) : isKnife ? 0 : this.adsBlend,
       crosshairSpread: currentSpectated
         ? (8 + (Math.hypot(currentSpectated.vx, currentSpectated.vz) > 1 ? 6 : 0) + Math.round(this.spectatedRecoilKick * 16))
+        : currentSpecRemote ? 10
         : isKnife ? 8 : spreadPx,
       hitMarker: { active: this.hitMarkerTimer > 0, headshot: this.hitMarkerHeadshot, kill: this.hitMarkerKill, seq: this.hitMarkerSeq },
       damageFlash: this.damageFlash,
       flashBlind: this.flashBlind,
       inSmoke,
       bomberTeam: this.bomberTeam,
-      playerRole: this.bomberTeam === 'blue' ? 'bomber' : 'defuser',
+      playerRole: this.bomberTeam === myTeam ? 'bomber' : 'defuser',
       isSuddenDeath: isSuddenDeathRound(this.blueRounds, this.redRounds, this.roundNumber),
-      playerHasBomb: this.bombCarrierId === 'player' && !this.bombPlanted,
+      playerHasBomb: playerCarriesBomb,
       bombCarrierId: this.bombCarrierId,
       bombCarrierNameFa,
       bombDropped: this.bombDropped,
@@ -6132,8 +6346,8 @@ export class FpsEngine {
       headshots: this.headshots,
       shotsFired: this.shotsFired,
       shotsHit: this.shotsHit,
-      blueAlive: (this.alive ? 1 : 0) + this.bots.filter((b) => b.team === 'blue' && b.alive).length,
-      redAlive: this.bots.filter((b) => b.team === 'red' && b.alive).length,
+      blueAlive,
+      redAlive,
       killFeed: [...this.killFeed],
       scoreboard: this.buildScoreboard(),
       minimapBlips,
@@ -6152,13 +6366,13 @@ export class FpsEngine {
       lastKill: this.lastKillBanner,
       streakBanner: this.streakBanner,
       spectating: this.spectating,
-      spectatedNameFa: currentSpectated?.nameFa ?? null,
-      spectatedTeam: currentSpectated?.team ?? null,
-      spectatedHp: currentSpectated ? Math.round(currentSpectated.hp) : 0,
+      spectatedNameFa: currentSpectated?.nameFa ?? currentSpecRemote?.name ?? null,
+      spectatedTeam: currentSpectated?.team ?? currentSpecRemote?.team ?? null,
+      spectatedHp: currentSpectated ? Math.round(currentSpectated.hp) : currentSpecRemote ? Math.round(currentSpecRemote.hp) : 0,
       spectatedMaxHp: 100,
-      spectatedWeaponNameFa: currentSpectated ? getItem(currentSpectated.weaponId).shortFa : null,
-      spectatedHasBomb: currentSpectated ? this.bombCarrierId === currentSpectated.id : false,
-      spectatedDefusing: currentSpectated ? this.plantedSiteId !== null && Math.hypot(currentSpectated.x - this.getPlantedSite().x, currentSpectated.z - this.getPlantedSite().z) < 2.5 : false,
+      spectatedWeaponNameFa: targetSpec ? targetSpec.shortFa : null,
+      spectatedHasBomb: specEntry ? this.bombCarrierId === specEntry.id : false,
+      spectatedDefusing: specEntry ? this.plantedSiteId !== null && Math.hypot(specX - plantedSite.x, specZ - plantedSite.z) < 2.5 : false,
       fpsModeQuality: this.settings.quality,
     });
   }

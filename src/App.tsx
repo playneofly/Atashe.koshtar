@@ -16,6 +16,7 @@ import {
   ScoreboardTable,
   SettingsModal,
 } from './components/Modals';
+import { NetDebugOverlay } from './components/NetDebugOverlay';
 import { OnlineLobbyView } from './components/OnlineLobbyView';
 import { OnlineModal } from './components/OnlineModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -24,7 +25,7 @@ import { RotateOverlay } from './components/RotateOverlay';
 import { TouchControls } from './components/TouchControls';
 import { mapRtdbErrorFa, parseLobbyCodeFromUrl } from './game/lobbyLogic';
 import { OnlineNetManager } from './game/netTransport';
-import { LobbyChatMessage, LobbyData, LobbySettings } from './game/onlineTypes';
+import { LobbyChatMessage, LobbyData, LobbySettings, NetDebugStats } from './game/onlineTypes';
 import {
   enterFullscreenAndLandscape,
   isFullscreenActive,
@@ -234,6 +235,7 @@ export default function App() {
   const [lobby, setLobby] = useState<LobbyData | null>(null);
   const [lobbyChat, setLobbyChat] = useState<LobbyChatMessage[]>([]);
   const [onlineNotice, setOnlineNotice] = useState<{ text: string; kind: 'info' | 'warn' | 'error' } | null>(null);
+  const [netDebugStats, setNetDebugStats] = useState<NetDebugStats | null>(null);
   const netRef = useRef<OnlineNetManager | null>(null);
   const onlineNoticeTimerRef = useRef<number | null>(null);
   const onlineMatchStartedCodeRef = useRef<string | null>(null);
@@ -638,22 +640,39 @@ export default function App() {
   }, [lobby, authUser]);
 
   // Host-Authoritative Tick Loops:
-  //  - Clients send input ONLY (~20 Hz) via WebRTC fast channel (RTDB relay fallback)
-  //  - Host broadcasts authoritative snapshot (~18 Hz) via WebRTC fast channel (RTDB relay fallback)
+  //  - Clients send input ONLY (~20 Hz) with real elapsed dt via WebRTC fast channel (RTDB relay fallback at 10 Hz)
+  //  - Host broadcasts compact delta snapshots at 20 Hz via WebRTC (RTDB relay fallback strictly capped at 10 Hz)
   useEffect(() => {
-    if (!lobby || lobby.status !== 'playing' || !authUser) return;
+    if (!lobby || lobby.status !== 'playing' || !authUser) {
+      setNetDebugStats(null);
+      return;
+    }
+    let lastTickMs = performance.now();
     const netTick = window.setInterval(() => {
       const eng = engineRef.current;
       const net = netRef.current;
       if (!eng || !net) return;
+      const now = performance.now();
+      const realDt = Math.min(0.08, Math.max(0.008, (now - lastTickMs) / 1000));
+      lastTickMs = now;
       if (net.isHost()) {
         net.broadcastAuthSnapshot(eng.getAuthoritativeSnapshot());
       } else {
-        net.sendClientInput(eng.getLocalClientInputFrame(0.05));
+        net.sendClientInput(eng.getLocalClientInputFrame(realDt));
       }
-    }, 55);
+    }, 50);
+
+    const statsTick = window.setInterval(() => {
+      const eng = engineRef.current;
+      const net = netRef.current;
+      if (!eng || !net) return;
+      setNetDebugStats(net.getDebugStats(eng.getOnlineFps()));
+    }, 500);
+
     return () => {
       window.clearInterval(netTick);
+      window.clearInterval(statsTick);
+      setNetDebugStats(null);
     };
   }, [lobby?.code, lobby?.status, authUser]);
 
@@ -1196,6 +1215,10 @@ export default function App() {
               hud={hud}
               onClose={scoreboardOpen ? () => setScoreboardOpen(false) : undefined}
             />
+          )}
+
+          {lobby && lobby.status === 'playing' && (
+            <NetDebugOverlay stats={netDebugStats} />
           )}
         </>
       )}

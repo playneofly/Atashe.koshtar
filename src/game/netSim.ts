@@ -1,10 +1,14 @@
 import {
   ClientInputFrame,
+  INTERP_DELAY_MS,
+  LobbyPlayer,
+  NetBotAuthState,
   NetPlayerAuthState,
   OnlineAuthoritativeSnapshot,
+  OnlineDeltaSnapshot,
 } from './onlineTypes';
 import { resolveHorizontalCollisions, sampleFloorHeight } from './rules';
-import { ArenaMapData, FPS_CONSTANTS } from './types';
+import { ArenaMapData, FPS_CONSTANTS, TeamId } from './types';
 
 export interface SimPhysicsState {
   x: number;
@@ -32,8 +36,20 @@ export interface PredictionEntry {
 export interface ReconciliationResult {
   state: SimPhysicsState;
   errorDist: number;
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
   snapped: boolean;
   remainingBuffer: PredictionEntry[];
+}
+
+export interface PoseSample {
+  ts: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
 }
 
 function finiteOr(v: number, fallback = 0): number {
@@ -46,6 +62,47 @@ function clamp(v: number, min: number, max: number): number {
 
 function round2(v: number): number {
   return Math.round(finiteOr(v) * 100) / 100;
+}
+
+function shortestAngleDiff(from: number, to: number): number {
+  let d = to - from;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/**
+ * Deterministic spawn assignment shared by host and EVERY client so player IDs,
+ * teams, map coordinates, and spawn slots match identically across all devices.
+ */
+export function assignDeterministicSpawns(
+  players: Array<Pick<LobbyPlayer, 'uid' | 'team'>>,
+  map: ArenaMapData,
+): Map<string, { x: number; y: number; z: number; yaw: number; spawnIndex: number }> {
+  const result = new Map<string, { x: number; y: number; z: number; yaw: number; spawnIndex: number }>();
+  const bluePlayers = players
+    .filter((p) => p.team === 'blue')
+    .sort((a, b) => (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0));
+  const redPlayers = players
+    .filter((p) => p.team === 'red')
+    .sort((a, b) => (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0));
+
+  bluePlayers.forEach((p, idx) => {
+    const sp = map.blueSpawns[idx % map.blueSpawns.length];
+    result.set(p.uid, { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw, spawnIndex: idx });
+  });
+  redPlayers.forEach((p, idx) => {
+    const sp = map.redSpawns[idx % map.redSpawns.length];
+    result.set(p.uid, { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw, spawnIndex: idx });
+  });
+  return result;
+}
+
+/**
+ * Computes which spawn indices bots occupy on a team after human players take slots 0..N-1.
+ */
+export function getBotSpawnIndex(team: TeamId, humanCountOnTeam: number, botIndexOnTeam: number): number {
+  return humanCountOnTeam + botIndexOnTeam;
 }
 
 /**
@@ -78,9 +135,7 @@ export function clampInputFrame(raw: ClientInputFrame): ClientInputFrame {
 }
 
 /**
- * Deterministic player physics step shared between:
- *  - Authoritative Host (simulating connected clients from their input stream)
- *  - Clients (client-side prediction & reconciliation against host snapshots)
+ * Deterministic player physics step shared between host simulation and client prediction.
  */
 export function stepPlayerPhysics(
   state: SimPhysicsState,
@@ -172,16 +227,19 @@ export function stepPlayerPhysics(
 }
 
 /**
- * Reconciles a client's prediction ring buffer against an authoritative snapshot from the host.
- * Drops acknowledged inputs, replays remaining unacknowledged inputs from the host state,
- * and flags hard snaps when divergence exceeds `snapThreshold`.
+ * Reconciles a client's local prediction ring buffer against an authoritative host pose.
+ * Returns a visual smoothing offset (prevPx - reconciledPx) so small/medium corrections
+ * blend smoothly over time with ZERO harsh snapping. Only hard-snaps on teleports/respawns.
  */
 export function reconcilePrediction(
   buffer: PredictionEntry[],
   auth: Pick<NetPlayerAuthState, 'x' | 'y' | 'z' | 'vx' | 'vy' | 'vz' | 'grounded' | 'crouching' | 'ackSeq'>,
+  currentX: number,
+  currentY: number,
+  currentZ: number,
   map: ArenaMapData,
   moveSpeedMult = 1.0,
-  snapThreshold = 2.6,
+  snapThreshold = 4.5,
 ): ReconciliationResult {
   const ackIdx = buffer.findIndex((e) => e.seq === auth.ackSeq);
   const remaining = buffer.filter((e) => e.seq > auth.ackSeq);
@@ -190,12 +248,30 @@ export function reconcilePrediction(
   if (ackIdx >= 0) {
     const pred = buffer[ackIdx];
     errorDist = Math.hypot(pred.x - auth.x, pred.y - auth.y, pred.z - auth.z);
-  } else if (buffer.length > 0 && auth.ackSeq > 0) {
-    const latest = buffer[buffer.length - 1];
-    errorDist = Math.hypot(latest.x - auth.x, latest.y - auth.y, latest.z - auth.z);
+  } else if (buffer.length === 0 || auth.ackSeq === 0) {
+    errorDist = Math.hypot(currentX - auth.x, currentY - auth.y, currentZ - auth.z);
+  } else {
+    // Acked frame already evicted from buffer -> avoid snapping on stale ack
+    return {
+      state: {
+        x: currentX,
+        y: currentY,
+        z: currentZ,
+        vx: auth.vx,
+        vy: auth.vy,
+        vz: auth.vz,
+        grounded: auth.grounded,
+        crouching: auth.crouching,
+      },
+      errorDist: 0,
+      offsetX: 0,
+      offsetY: 0,
+      offsetZ: 0,
+      snapped: false,
+      remainingBuffer: remaining,
+    };
   }
 
-  // Huge divergence (e.g., round respawn or teleport) -> hard snap & clear buffer
   if (errorDist >= snapThreshold) {
     return {
       state: {
@@ -209,6 +285,9 @@ export function reconcilePrediction(
         crouching: auth.crouching,
       },
       errorDist,
+      offsetX: 0,
+      offsetY: 0,
+      offsetZ: 0,
       snapped: true,
       remainingBuffer: [],
     };
@@ -241,17 +320,99 @@ export function reconcilePrediction(
     });
   }
 
+  // Smooth visual offset so camera slides smoothly instead of snapping
+  const offsetX = currentX - cur.x;
+  const offsetY = currentY - cur.y;
+  const offsetZ = currentZ - cur.z;
+
   return {
     state: cur,
     errorDist,
+    offsetX,
+    offsetY,
+    offsetZ,
     snapped: false,
     remainingBuffer: replayed,
   };
 }
 
 /**
- * Compacts numeric precision on snapshots before sending over WebRTC or RTDB relay.
+ * 100ms-buffered pose interpolator for remote players and bots on clients.
+ * Smoothly absorbs jitter and 200ms network latency without teleporting.
  */
+export class PoseInterpBuffer {
+  private samples: PoseSample[] = [];
+  private readonly maxSamples = 24;
+
+  public clear(): void {
+    this.samples.length = 0;
+  }
+
+  public push(sample: PoseSample): void {
+    const last = this.samples[this.samples.length - 1];
+    if (last && sample.ts <= last.ts) {
+      // Ignore out-of-order samples
+      return;
+    }
+    this.samples.push(sample);
+    if (this.samples.length > this.maxSamples) {
+      this.samples.shift();
+    }
+  }
+
+  public resetTo(sample: PoseSample): void {
+    this.samples = [sample];
+  }
+
+  public sampleAt(renderTs: number): PoseSample | null {
+    const len = this.samples.length;
+    if (len === 0) return null;
+    if (len === 1) return this.samples[0];
+
+    const first = this.samples[0];
+    const last = this.samples[len - 1];
+
+    if (renderTs <= first.ts) return first;
+    if (renderTs >= last.ts) {
+      // Gentle bounded extrapolation (max 60ms) to bridge brief packet jitter
+      const prev = this.samples[len - 2];
+      const span = Math.max(16, last.ts - prev.ts);
+      const extra = Math.min(60, renderTs - last.ts);
+      const ratio = extra / span;
+      return {
+        ts: last.ts + extra,
+        x: last.x + (last.x - prev.x) * ratio,
+        y: last.y + (last.y - prev.y) * ratio,
+        z: last.z + (last.z - prev.z) * ratio,
+        yaw: last.yaw + shortestAngleDiff(prev.yaw, last.yaw) * ratio,
+        pitch: last.pitch + (last.pitch - prev.pitch) * ratio,
+      };
+    }
+
+    for (let i = len - 2; i >= 0; i--) {
+      const a = this.samples[i];
+      const b = this.samples[i + 1];
+      if (renderTs >= a.ts && renderTs <= b.ts) {
+        const span = Math.max(1, b.ts - a.ts);
+        const t = clamp((renderTs - a.ts) / span, 0, 1);
+        return {
+          ts: renderTs,
+          x: a.x + (b.x - a.x) * t,
+          y: a.y + (b.y - a.y) * t,
+          z: a.z + (b.z - a.z) * t,
+          yaw: a.yaw + shortestAngleDiff(a.yaw, b.yaw) * t,
+          pitch: a.pitch + (b.pitch - a.pitch) * t,
+        };
+      }
+    }
+    return last;
+  }
+
+  public getDefaultRenderTs(nowMs: number, delayMs = INTERP_DELAY_MS): number {
+    return nowMs - delayMs;
+  }
+}
+
 export function compactSnapshot(snap: OnlineAuthoritativeSnapshot): OnlineAuthoritativeSnapshot {
   return {
     ...snap,
@@ -290,9 +451,239 @@ export function compactSnapshot(snap: OnlineAuthoritativeSnapshot): OnlineAuthor
   };
 }
 
+function diffObject<T extends object>(
+  prev: T,
+  next: T,
+  floatTolerance = 0.015,
+): Partial<T> | null {
+  const out: Partial<T> = {};
+  let changed = false;
+  const keys = Object.keys(next) as (keyof T)[];
+  for (const k of keys) {
+    const pv = prev[k];
+    const nv = next[k];
+    if (typeof pv === 'number' && typeof nv === 'number') {
+      if (Math.abs(pv - nv) > floatTolerance) {
+        out[k] = nv;
+        changed = true;
+      }
+    } else if (pv !== nv) {
+      out[k] = nv;
+      changed = true;
+    }
+  }
+  return changed ? out : null;
+}
+
 /**
- * Checks whether a cached snapshot can be safely used to hydrate a newly elected host during migration.
+ * Builds a compact delta snapshot comparing `next` against `prev`.
+ * When `forceFull` is true or `prev` is null, sends a full keyframe.
  */
+export function buildDeltaSnapshot(
+  prev: OnlineAuthoritativeSnapshot | null,
+  rawNext: OnlineAuthoritativeSnapshot,
+  forceFull = false,
+): OnlineDeltaSnapshot {
+  const next = compactSnapshot(rawNext);
+  if (forceFull || !prev) {
+    return {
+      seq: next.seq,
+      baseSeq: 0,
+      full: true,
+      hostUid: next.hostUid,
+      ts: next.ts,
+      roundNumber: next.roundNumber,
+      phase: next.phase,
+      phaseTimer: next.phaseTimer,
+      blueRounds: next.blueRounds,
+      redRounds: next.redRounds,
+      blueLossStreak: next.blueLossStreak,
+      redLossStreak: next.redLossStreak,
+      bomberTeam: next.bomberTeam,
+      bombPlanted: next.bombPlanted,
+      plantedSiteId: next.plantedSiteId,
+      bombTimer: next.bombTimer,
+      bombDropped: next.bombDropped,
+      bombX: next.bombX,
+      bombY: next.bombY,
+      bombZ: next.bombZ,
+      bombCarrierId: next.bombCarrierId,
+      plantProgress: next.plantProgress,
+      defuseProgress: next.defuseProgress,
+      bannerText: next.bannerText,
+      bannerWin: next.bannerWin,
+      players: next.players,
+      bots: next.bots,
+    };
+  }
+
+  const delta: OnlineDeltaSnapshot = {
+    seq: next.seq,
+    baseSeq: prev.seq,
+    full: false,
+    hostUid: next.hostUid,
+    ts: next.ts,
+  };
+
+  if (prev.roundNumber !== next.roundNumber) delta.roundNumber = next.roundNumber;
+  if (prev.phase !== next.phase) delta.phase = next.phase;
+  if (Math.abs(prev.phaseTimer - next.phaseTimer) > 0.08) delta.phaseTimer = next.phaseTimer;
+  if (prev.blueRounds !== next.blueRounds) delta.blueRounds = next.blueRounds;
+  if (prev.redRounds !== next.redRounds) delta.redRounds = next.redRounds;
+  if (prev.blueLossStreak !== next.blueLossStreak) delta.blueLossStreak = next.blueLossStreak;
+  if (prev.redLossStreak !== next.redLossStreak) delta.redLossStreak = next.redLossStreak;
+  if (prev.bomberTeam !== next.bomberTeam) delta.bomberTeam = next.bomberTeam;
+  if (prev.bombPlanted !== next.bombPlanted) delta.bombPlanted = next.bombPlanted;
+  if (prev.plantedSiteId !== next.plantedSiteId) delta.plantedSiteId = next.plantedSiteId;
+  if (Math.abs(prev.bombTimer - next.bombTimer) > 0.08) delta.bombTimer = next.bombTimer;
+  if (prev.bombDropped !== next.bombDropped) delta.bombDropped = next.bombDropped;
+  if (Math.abs(prev.bombX - next.bombX) > 0.02) delta.bombX = next.bombX;
+  if (Math.abs(prev.bombY - next.bombY) > 0.02) delta.bombY = next.bombY;
+  if (Math.abs(prev.bombZ - next.bombZ) > 0.02) delta.bombZ = next.bombZ;
+  if (prev.bombCarrierId !== next.bombCarrierId) delta.bombCarrierId = next.bombCarrierId;
+  if (Math.abs(prev.plantProgress - next.plantProgress) > 0.02) delta.plantProgress = next.plantProgress;
+  if (Math.abs(prev.defuseProgress - next.defuseProgress) > 0.02) delta.defuseProgress = next.defuseProgress;
+  if (prev.bannerText !== next.bannerText) delta.bannerText = next.bannerText;
+  if (prev.bannerWin !== next.bannerWin) delta.bannerWin = next.bannerWin;
+
+  const prevPlayersMap = new Map(prev.players.map((p) => [p.uid, p]));
+  const nextPlayerUids = new Set(next.players.map((p) => p.uid));
+  const changedPlayers: (Partial<NetPlayerAuthState> & { uid: string })[] = [];
+  for (const np of next.players) {
+    const pp = prevPlayersMap.get(np.uid);
+    if (!pp) {
+      changedPlayers.push(np);
+    } else {
+      const diff = diffObject(pp, np, 0.015);
+      if (diff) changedPlayers.push({ uid: np.uid, ...diff });
+    }
+  }
+  const removedPlayerUids: string[] = [];
+  for (const pp of prev.players) {
+    if (!nextPlayerUids.has(pp.uid)) removedPlayerUids.push(pp.uid);
+  }
+  if (changedPlayers.length > 0) delta.players = changedPlayers;
+  if (removedPlayerUids.length > 0) delta.removedPlayerUids = removedPlayerUids;
+
+  const prevBotsMap = new Map(prev.bots.map((b) => [b.id, b]));
+  const changedBots: (Partial<NetBotAuthState> & { id: string })[] = [];
+  for (const nb of next.bots) {
+    const pb = prevBotsMap.get(nb.id);
+    if (!pb) {
+      changedBots.push(nb);
+    } else {
+      const diff = diffObject(pb, nb, 0.02);
+      if (diff) changedBots.push({ id: nb.id, ...diff });
+    }
+  }
+  if (changedBots.length > 0) delta.bots = changedBots;
+
+  return delta;
+}
+
+/**
+ * Applies a received compact delta snapshot onto the client's last reconstructed snapshot.
+ * Drops out-of-order packets and returns `{ snapshot: null, needsKeyframe: true }` if a base is missing.
+ */
+export function applyDeltaSnapshot(
+  base: OnlineAuthoritativeSnapshot | null,
+  delta: OnlineDeltaSnapshot,
+): { snapshot: OnlineAuthoritativeSnapshot | null; dropped: boolean; needsKeyframe: boolean } {
+  if (base && delta.seq <= base.seq && delta.hostUid === base.hostUid) {
+    return { snapshot: null, dropped: true, needsKeyframe: false };
+  }
+  if (!delta.full && (!base || delta.hostUid !== base.hostUid)) {
+    return { snapshot: null, dropped: true, needsKeyframe: true };
+  }
+  if (delta.full) {
+    const snap: OnlineAuthoritativeSnapshot = {
+      seq: delta.seq,
+      hostUid: delta.hostUid,
+      roundNumber: delta.roundNumber ?? 1,
+      phase: delta.phase ?? 'buy',
+      phaseTimer: delta.phaseTimer ?? FPS_CONSTANTS.BUY_PHASE_TIME,
+      blueRounds: delta.blueRounds ?? 0,
+      redRounds: delta.redRounds ?? 0,
+      blueLossStreak: delta.blueLossStreak ?? 0,
+      redLossStreak: delta.redLossStreak ?? 0,
+      bomberTeam: delta.bomberTeam ?? 'red',
+      bombPlanted: delta.bombPlanted ?? false,
+      plantedSiteId: delta.plantedSiteId ?? null,
+      bombTimer: delta.bombTimer ?? 0,
+      bombDropped: delta.bombDropped ?? false,
+      bombX: delta.bombX ?? 0,
+      bombY: delta.bombY ?? 0,
+      bombZ: delta.bombZ ?? 0,
+      bombCarrierId: delta.bombCarrierId ?? null,
+      plantProgress: delta.plantProgress ?? 0,
+      defuseProgress: delta.defuseProgress ?? 0,
+      bannerText: delta.bannerText ?? null,
+      bannerWin: delta.bannerWin ?? null,
+      players: (delta.players ?? []) as NetPlayerAuthState[],
+      bots: (delta.bots ?? []) as NetBotAuthState[],
+      ts: delta.ts,
+    };
+    return { snapshot: snap, dropped: false, needsKeyframe: false };
+  }
+
+  const prev = base!;
+  const playersMap = new Map(prev.players.map((p) => [p.uid, { ...p }]));
+  if (delta.removedPlayerUids) {
+    for (const uid of delta.removedPlayerUids) playersMap.delete(uid);
+  }
+  if (delta.players) {
+    for (const patch of delta.players) {
+      const existing = playersMap.get(patch.uid);
+      if (existing) {
+        playersMap.set(patch.uid, { ...existing, ...patch });
+      } else if ('name' in patch && 'team' in patch && 'x' in patch) {
+        playersMap.set(patch.uid, patch as NetPlayerAuthState);
+      }
+    }
+  }
+
+  const botsMap = new Map(prev.bots.map((b) => [b.id, { ...b }]));
+  if (delta.bots) {
+    for (const patch of delta.bots) {
+      const existing = botsMap.get(patch.id);
+      if (existing) {
+        botsMap.set(patch.id, { ...existing, ...patch });
+      } else if ('nameFa' in patch && 'team' in patch && 'x' in patch) {
+        botsMap.set(patch.id, patch as NetBotAuthState);
+      }
+    }
+  }
+
+  const next: OnlineAuthoritativeSnapshot = {
+    seq: delta.seq,
+    hostUid: delta.hostUid,
+    roundNumber: delta.roundNumber ?? prev.roundNumber,
+    phase: delta.phase ?? prev.phase,
+    phaseTimer: delta.phaseTimer ?? prev.phaseTimer,
+    blueRounds: delta.blueRounds ?? prev.blueRounds,
+    redRounds: delta.redRounds ?? prev.redRounds,
+    blueLossStreak: delta.blueLossStreak ?? prev.blueLossStreak,
+    redLossStreak: delta.redLossStreak ?? prev.redLossStreak,
+    bomberTeam: delta.bomberTeam ?? prev.bomberTeam,
+    bombPlanted: delta.bombPlanted ?? prev.bombPlanted,
+    plantedSiteId: delta.plantedSiteId !== undefined ? delta.plantedSiteId : prev.plantedSiteId,
+    bombTimer: delta.bombTimer ?? prev.bombTimer,
+    bombDropped: delta.bombDropped ?? prev.bombDropped,
+    bombX: delta.bombX ?? prev.bombX,
+    bombY: delta.bombY ?? prev.bombY,
+    bombZ: delta.bombZ ?? prev.bombZ,
+    bombCarrierId: delta.bombCarrierId !== undefined ? delta.bombCarrierId : prev.bombCarrierId,
+    plantProgress: delta.plantProgress ?? prev.plantProgress,
+    defuseProgress: delta.defuseProgress ?? prev.defuseProgress,
+    bannerText: delta.bannerText !== undefined ? delta.bannerText : prev.bannerText,
+    bannerWin: delta.bannerWin !== undefined ? delta.bannerWin : prev.bannerWin,
+    players: Array.from(playersMap.values()),
+    bots: Array.from(botsMap.values()),
+    ts: delta.ts,
+  };
+  return { snapshot: next, dropped: false, needsKeyframe: false };
+}
+
 export function canMigrateFromSnapshot(
   snap: OnlineAuthoritativeSnapshot | null,
   newHostUid: string,

@@ -49,10 +49,6 @@ export interface LobbyData {
   chat?: Record<string, Omit<LobbyChatMessage, 'id'>>;
 }
 
-/**
- * Input-only frame sent from a client to the authoritative host.
- * Clients never send position, HP, money, or round state.
- */
 export interface ClientInputFrame {
   seq: number;
   dt: number;
@@ -190,6 +186,41 @@ export interface OnlineAuthoritativeSnapshot {
   ts: number;
 }
 
+/**
+ * Compact delta snapshot sent from the host at 20Hz (WebRTC) / 10Hz (RTDB relay).
+ * Full keyframes carry all players & bots; deltas carry only changed fields.
+ */
+export interface OnlineDeltaSnapshot {
+  seq: number;
+  baseSeq: number;
+  full: boolean;
+  hostUid: string;
+  ts: number;
+  roundNumber?: number;
+  phase?: 'buy' | 'live' | 'round_end';
+  phaseTimer?: number;
+  blueRounds?: number;
+  redRounds?: number;
+  blueLossStreak?: number;
+  redLossStreak?: number;
+  bomberTeam?: TeamId;
+  bombPlanted?: boolean;
+  plantedSiteId?: 'A' | 'B' | null;
+  bombTimer?: number;
+  bombDropped?: boolean;
+  bombX?: number;
+  bombY?: number;
+  bombZ?: number;
+  bombCarrierId?: string | null;
+  plantProgress?: number;
+  defuseProgress?: number;
+  bannerText?: string | null;
+  bannerWin?: boolean | null;
+  players?: (Partial<NetPlayerAuthState> & { uid: string })[];
+  removedPlayerUids?: string[];
+  bots?: (Partial<NetBotAuthState> & { id: string })[];
+}
+
 export interface NetShotEvent {
   fromUid: string;
   ox: number;
@@ -253,12 +284,25 @@ export type NetPacket =
   | { kind: 'grenade'; from: string; action: ClientGrenadeAction }
   | { kind: 'buy_req'; from: string; itemId: string; ts: number }
   | { kind: 'skip_buy_req'; from: string; ts: number }
-  | { kind: 'auth_snapshot'; from: string; snapshot: OnlineAuthoritativeSnapshot }
+  | { kind: 'delta_snapshot'; from: string; delta: OnlineDeltaSnapshot }
+  | { kind: 'req_keyframe'; from: string; ts: number }
   | { kind: 'shot_fx'; from: string; event: NetShotEvent }
   | { kind: 'kill_event'; from: string; event: NetKillFeedEvent }
   | { kind: 'buy_result'; from: string; result: NetBuyResultEvent }
   | { kind: 'audio_event'; from: string; event: NetAudioEvent }
   | { kind: 'loaded'; from: string; ts: number };
+
+export interface NetDebugStats {
+  connectionType: ConnectionType;
+  pingMs: number;
+  snapshotsPerSec: number;
+  lastSnapshotBytes: number;
+  avgSnapshotBytes: number;
+  droppedPackets: number;
+  fps: number;
+  isHost: boolean;
+  lastDeltaFull: boolean;
+}
 
 export interface PeerLinkStatus {
   uid: string;
@@ -270,5 +314,9 @@ export const ONLINE_MAX_PLAYERS = 10;
 export const ONLINE_MAX_PER_TEAM = 5;
 export const ONLINE_COUNTDOWN_SEC = 3;
 export const ONLINE_LOADING_TIMEOUT_MS = 12000;
-export const WEBRTC_FALLBACK_TIMEOUT_MS = 5500;
+export const WEBRTC_FALLBACK_TIMEOUT_MS = 4500;
 export const PLAYER_STALE_MS = 22000;
+export const INTERP_DELAY_MS = 100;
+export const HOST_SNAPSHOT_HZ_P2P_MS = 50; // 20 Hz
+export const HOST_SNAPSHOT_HZ_RELAY_MS = 100; // 10 Hz
+export const KEYFRAME_INTERVAL = 20;

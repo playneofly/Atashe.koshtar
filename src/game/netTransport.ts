@@ -1,9 +1,11 @@
 import {
   get,
+  limitToLast,
   onChildAdded,
   onDisconnect,
   onValue,
   push,
+  query,
   ref,
   remove,
   runTransaction,
@@ -25,25 +27,36 @@ import {
   sanitizeQuickChatText,
   selectNextHostUid,
 } from './lobbyLogic';
-import { clampInputFrame, compactSnapshot } from './netSim';
+import {
+  applyDeltaSnapshot,
+  buildDeltaSnapshot,
+  clampInputFrame,
+  compactSnapshot,
+} from './netSim';
 import {
   ClientFireAction,
   ClientGrenadeAction,
   ClientInputFrame,
   ClientMeleeAction,
   ConnectionType,
+  HOST_SNAPSHOT_HZ_P2P_MS,
+  HOST_SNAPSHOT_HZ_RELAY_MS,
+  KEYFRAME_INTERVAL,
   LobbyChatMessage,
   LobbyData,
   LobbyPlayer,
   LobbySettings,
+  LobbyStatus,
   NetAudioEvent,
   NetBuyResultEvent,
+  NetDebugStats,
   NetKillFeedEvent,
   NetPacket,
   NetShotEvent,
   ONLINE_COUNTDOWN_SEC,
   ONLINE_LOADING_TIMEOUT_MS,
   OnlineAuthoritativeSnapshot,
+  OnlineDeltaSnapshot,
   PLAYER_STALE_MS,
   WEBRTC_FALLBACK_TIMEOUT_MS,
 } from './onlineTypes';
@@ -104,6 +117,8 @@ export class OnlineNetManager {
   private cosmetics: CosmeticSaveState | null = null;
   private lobby: LobbyData | null = null;
   private unsubs: Unsubscribe[] = [];
+  private roleUnsubs: Unsubscribe[] = [];
+  private roleUnsubMode: 'host' | 'client' | null = null;
   private peers = new Map<string, PeerLink>();
   private seenRelayIds = new Set<string>();
   private heartbeatTimer: number | null = null;
@@ -112,12 +127,32 @@ export class OnlineNetManager {
   private loadingTimeoutTimer: number | null = null;
   private lastRelayInputSent = 0;
   private lastRelaySnapshotSent = 0;
+  private lastP2pSnapshotSent = 0;
   private lastPresenceWrite = 0;
   private lastReportedHostUid: string | null = null;
   private lastProcessedSeqByClient = new Map<string, number>();
-  private lastSnapshotSeqSeen = -1;
+  private lastSentAuthSnapshot: OnlineAuthoritativeSnapshot | null = null;
+  private lastRecvAuthSnapshot: OnlineAuthoritativeSnapshot | null = null;
+  private snapsSinceKeyframe = 0;
+  private forceNextKeyframe = true;
+  private lastKeyframeReqSent = 0;
   private joinTimestamp = 0;
   private destroyed = false;
+
+  // Granular lobby state mirrors (prevents root onValue download storm)
+  private lobbyHostUid = '';
+  private lobbyStatus: LobbyStatus = 'lobby';
+  private lobbyCountdownEndsAt: number | null = null;
+  private lobbySettings: LobbySettings = { ...DEFAULT_LOBBY_SETTINGS };
+  private lobbyPlayers: Record<string, LobbyPlayer> = {};
+  private lobbyInitialized = false;
+
+  // Debug telemetry counters
+  private snapTimestamps: number[] = [];
+  private snapByteSamples: number[] = [];
+  private lastSnapshotBytes = 0;
+  private droppedPackets = 0;
+  private lastDeltaFull = false;
 
   constructor(callbacks: NetCallbacks) {
     this.callbacks = callbacks;
@@ -137,6 +172,69 @@ export class OnlineNetManager {
 
   public isHost(): boolean {
     return Boolean(this.lobby && this.user && this.lobby.hostUid === this.user.uid);
+  }
+
+  public hasRelayPeers(): boolean {
+    for (const link of this.peers.values()) {
+      if (link.connectionType !== 'webrtc') return true;
+    }
+    return false;
+  }
+
+  public getPreferredSnapshotIntervalMs(): number {
+    if (!this.isHost()) return HOST_SNAPSHOT_HZ_P2P_MS;
+    if (this.peers.size === 0) return HOST_SNAPSHOT_HZ_P2P_MS;
+    for (const link of this.peers.values()) {
+      if (link.connectionType === 'webrtc') return HOST_SNAPSHOT_HZ_P2P_MS;
+    }
+    return HOST_SNAPSHOT_HZ_RELAY_MS;
+  }
+
+  public getDebugStats(fps: number): NetDebugStats {
+    const now = Date.now();
+    // Keep only snapshots in the last 1000ms
+    while (this.snapTimestamps.length > 0 && now - this.snapTimestamps[0] > 1000) {
+      this.snapTimestamps.shift();
+    }
+    const avgBytes =
+      this.snapByteSamples.length > 0
+        ? Math.round(
+            this.snapByteSamples.reduce((a, b) => a + b, 0) / this.snapByteSamples.length,
+          )
+        : 0;
+    const summary = this.summarizeMyConnection();
+    return {
+      connectionType: summary.connectionType,
+      pingMs: summary.pingMs,
+      snapshotsPerSec: this.snapTimestamps.length,
+      lastSnapshotBytes: this.lastSnapshotBytes,
+      avgSnapshotBytes: avgBytes,
+      droppedPackets: this.droppedPackets,
+      fps: Math.round(fps),
+      isHost: this.isHost(),
+      lastDeltaFull: this.lastDeltaFull,
+    };
+  }
+
+  public resetDeltaState(): void {
+    this.lastSentAuthSnapshot = null;
+    this.lastRecvAuthSnapshot = null;
+    this.snapsSinceKeyframe = 0;
+    this.forceNextKeyframe = true;
+    this.snapTimestamps.length = 0;
+    this.snapByteSamples.length = 0;
+    this.lastSnapshotBytes = 0;
+    this.droppedPackets = 0;
+  }
+
+  private recordSnapshotMetric(bytes: number, isFull: boolean): void {
+    const now = Date.now();
+    this.snapTimestamps.push(now);
+    if (this.snapTimestamps.length > 60) this.snapTimestamps.shift();
+    this.lastSnapshotBytes = bytes;
+    this.lastDeltaFull = isFull;
+    this.snapByteSamples.push(bytes);
+    if (this.snapByteSamples.length > 20) this.snapByteSamples.shift();
   }
 
   public updateCosmetics(cosmetics: CosmeticSaveState, equippedWeaponId = 'awp'): void {
@@ -160,6 +258,7 @@ export class OnlineNetManager {
     this.user = user;
     this.cosmetics = cosmetics;
     this.joinTimestamp = Date.now();
+    this.resetDeltaState();
 
     let chosenCode = generateLobbyCode();
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -187,19 +286,27 @@ export class OnlineNetManager {
       connectionType: 'host',
     };
 
+    const settings: LobbySettings = { ...DEFAULT_LOBBY_SETTINGS, ...initialSettings };
     const lobbyObj: LobbyData = {
       code: chosenCode,
       hostUid: user.uid,
       status: 'lobby',
       createdAt: now,
       countdownEndsAt: null,
-      settings: { ...DEFAULT_LOBBY_SETTINGS, ...initialSettings },
+      settings,
       players: { [user.uid]: hostPlayer },
     };
 
     await set(ref(rtdb, `lobbies/${chosenCode}`), lobbyObj);
     this.code = chosenCode;
+    this.lobbyHostUid = user.uid;
+    this.lobbyStatus = 'lobby';
+    this.lobbyCountdownEndsAt = null;
+    this.lobbySettings = settings;
+    this.lobbyPlayers = { [user.uid]: hostPlayer };
+    this.lobbyInitialized = true;
     this.lastReportedHostUid = user.uid;
+    this.emitLobbySnapshot(chosenCode, user.uid);
     this.attachLobbyListeners(chosenCode, user.uid);
     this.callbacks.onNotice(`لابی ${chosenCode} ساخته شد! شما میزبان و سرور اصلی هستید.`, 'info');
     return chosenCode;
@@ -215,25 +322,33 @@ export class OnlineNetManager {
     this.user = user;
     this.cosmetics = cosmetics;
     this.joinTimestamp = Date.now();
+    this.resetDeltaState();
 
-    const lobbyRef = ref(rtdb, `lobbies/${code}`);
-    const snap = await get(lobbyRef);
-    if (!snap.exists()) {
+    // Read only the metadata fields needed to validate join (not old chat/relay/snapshots)
+    const [hostSnap, statusSnap, settingsSnap, playersSnap, kickedSnap] = await Promise.all([
+      get(ref(rtdb, `lobbies/${code}/hostUid`)),
+      get(ref(rtdb, `lobbies/${code}/status`)),
+      get(ref(rtdb, `lobbies/${code}/settings`)),
+      get(ref(rtdb, `lobbies/${code}/players`)),
+      get(ref(rtdb, `lobbies/${code}/kicked/${user.uid}`)),
+    ]);
+
+    if (!hostSnap.exists()) {
       throw new Error('LOBBY_NOT_FOUND');
     }
-
-    const data = snap.val() as LobbyData;
-    if (data.kicked && data.kicked[user.uid]) {
+    if (kickedSnap.exists() && kickedSnap.val()) {
       throw new Error('LOBBY_KICKED');
     }
-    if (data.status !== 'lobby') {
+    const status = (statusSnap.val() as LobbyStatus | null) ?? 'lobby';
+    if (status !== 'lobby') {
       throw new Error('LOBBY_ALREADY_STARTED');
     }
-    if (!data.players?.[user.uid] && isLobbyFull(data.players)) {
+    const existingPlayers = (playersSnap.val() as Record<string, LobbyPlayer> | null) ?? {};
+    if (!existingPlayers[user.uid] && isLobbyFull(existingPlayers)) {
       throw new Error('LOBBY_FULL');
     }
 
-    const assignedTeam = data.players?.[user.uid]?.team ?? pickBalancedTeam(data.players);
+    const assignedTeam = existingPlayers[user.uid]?.team ?? pickBalancedTeam(existingPlayers);
     if (!assignedTeam) {
       throw new Error('LOBBY_FULL');
     }
@@ -247,7 +362,7 @@ export class OnlineNetManager {
       team: assignedTeam,
       ready: false,
       loaded: false,
-      joinedAt: data.players?.[user.uid]?.joinedAt ?? now,
+      joinedAt: existingPlayers[user.uid]?.joinedAt ?? now,
       lastSeen: now,
       characterId: cosmetics.equippedCharacterId,
       equippedWeaponId: 'awp',
@@ -257,12 +372,169 @@ export class OnlineNetManager {
       connectionType: 'connecting',
     };
 
+    const hostUid = String(hostSnap.val());
     await set(ref(rtdb, `lobbies/${code}/players/${user.uid}`), playerObj);
     this.code = code;
-    this.lastReportedHostUid = data.hostUid;
+    this.lobbyHostUid = hostUid;
+    this.lobbyStatus = status;
+    this.lobbyCountdownEndsAt = null;
+    this.lobbySettings = { ...DEFAULT_LOBBY_SETTINGS, ...((settingsSnap.val() as Partial<LobbySettings>) ?? {}) };
+    this.lobbyPlayers = { ...existingPlayers, [user.uid]: playerObj };
+    this.lobbyInitialized = true;
+    this.lastReportedHostUid = hostUid;
+    this.emitLobbySnapshot(code, user.uid);
     this.attachLobbyListeners(code, user.uid);
     this.callbacks.onNotice(`به لابی ${code} متصل شدید.`, 'info');
     return code;
+  }
+
+  private emitLobbySnapshot(code: string, myUid: string): void {
+    if (!this.lobbyInitialized || this.destroyed || this.code !== code) return;
+    if (!this.lobbyHostUid) return;
+
+    const players = this.lobbyPlayers;
+    const prevHost = this.lastReportedHostUid;
+    const hostChanged = Boolean(prevHost && this.lobbyHostUid && this.lobbyHostUid !== prevHost);
+    this.lastReportedHostUid = this.lobbyHostUid;
+
+    // Trigger atomic host migration if current host vanished
+    if (this.lobbyHostUid && Object.keys(players).length > 0 && !players[this.lobbyHostUid]) {
+      const candidate = selectNextHostUid(players, this.lobbyHostUid);
+      if (candidate === myUid) {
+        void runTransaction(ref(rtdb, `lobbies/${code}/hostUid`), (cur) => {
+          if (!cur || !players[cur as string]) return myUid;
+          return cur;
+        }).catch(() => {});
+      }
+    }
+
+    // Check loading completion (host moves lobby -> playing once everyone has loaded)
+    if (this.lobbyStatus === 'loading' && this.lobbyHostUid === myUid && areAllPlayersLoaded(players)) {
+      this.clearLoadingTimeout();
+      void set(ref(rtdb, `lobbies/${code}/status`), 'playing').catch(() => {});
+    }
+
+    this.lobby = {
+      code,
+      hostUid: this.lobbyHostUid,
+      status: this.lobbyStatus,
+      createdAt: this.joinTimestamp,
+      countdownEndsAt: this.lobbyCountdownEndsAt,
+      settings: { ...DEFAULT_LOBBY_SETTINGS, ...this.lobbySettings },
+      players,
+    };
+
+    // Ensure role-specific RTDB listeners match current host/client role
+    this.syncRoleListeners(code, myUid);
+
+    // Reconcile star-to-host WebRTC connections
+    this.syncStarTopology(players, this.lobbyHostUid, myUid);
+
+    if (hostChanged) {
+      this.resetDeltaState();
+      const isNowHost = this.lobbyHostUid === myUid;
+      const newHostName = players[this.lobbyHostUid]?.name ?? 'بازیکن جدید';
+      this.callbacks.onNotice(
+        isNowHost
+          ? 'میزبان خارج شد — دستگاه شما سرور اصلی (میزبان) جدید شد!'
+          : `میزبان خارج شد — ${newHostName} سرور اصلی جدید شد.`,
+        'warn',
+      );
+      this.callbacks.onHostMigrated(this.lobbyHostUid, isNowHost);
+      if (isNowHost) {
+        void update(ref(rtdb, `lobbies/${code}/players/${myUid}`), {
+          connectionType: 'host',
+          pingMs: 0,
+        }).catch(() => {});
+      }
+    }
+
+    this.callbacks.onLobbyChange(this.lobby);
+  }
+
+  /**
+   * Role-gated RTDB listeners:
+   *  - Host listens ONLY to `inputs` (never `hostSnapshot`)
+   *  - Client listens ONLY to `hostSnapshot` (never `inputs`)
+   * Immediately unsubscribes previous role listeners on migration/leave.
+   */
+  private syncRoleListeners(code: string, myUid: string): void {
+    const desiredMode: 'host' | 'client' = this.lobbyHostUid === myUid ? 'host' : 'client';
+    if (this.roleUnsubMode === desiredMode) return;
+
+    for (const unsub of this.roleUnsubs) {
+      try {
+        unsub();
+      } catch {
+        // ignore
+      }
+    }
+    this.roleUnsubs.length = 0;
+    this.roleUnsubMode = desiredMode;
+
+    if (desiredMode === 'host') {
+      this.roleUnsubs.push(
+        onValue(ref(rtdb, `lobbies/${code}/inputs`), (snap) => {
+          if (this.destroyed || this.code !== code || !this.isHost()) return;
+          const all = snap.val() as Record<string, ClientInputFrame> | null;
+          if (!all) return;
+          for (const [uid, rawInput] of Object.entries(all)) {
+            if (uid === myUid || !rawInput) continue;
+            const peer = this.peers.get(uid);
+            if (peer && peer.connectionType === 'webrtc') continue;
+            const lastSeq = this.lastProcessedSeqByClient.get(uid) ?? -1;
+            if (typeof rawInput.seq === 'number' && rawInput.seq <= lastSeq) {
+              this.droppedPackets += 1;
+              continue;
+            }
+            const clean = clampInputFrame(rawInput);
+            this.lastProcessedSeqByClient.set(uid, clean.seq);
+            this.callbacks.onClientInput(uid, clean);
+          }
+        }),
+      );
+    } else {
+      this.roleUnsubs.push(
+        onValue(ref(rtdb, `lobbies/${code}/hostSnapshot`), (snap) => {
+          if (this.destroyed || this.code !== code || this.isHost()) return;
+          const delta = snap.val() as OnlineDeltaSnapshot | null;
+          if (!delta || !this.lobby || delta.hostUid !== this.lobby.hostUid) return;
+          const hostPeer = this.peers.get(this.lobby.hostUid);
+          if (hostPeer && hostPeer.connectionType === 'webrtc') return;
+          this.handleIncomingDelta(delta);
+        }),
+      );
+    }
+  }
+
+  private handleIncomingDelta(delta: OnlineDeltaSnapshot): void {
+    let bytes = 0;
+    try {
+      bytes = JSON.stringify(delta).length;
+    } catch {
+      bytes = 0;
+    }
+    const res = applyDeltaSnapshot(this.lastRecvAuthSnapshot, delta);
+    if (res.dropped) {
+      this.droppedPackets += 1;
+      if (res.needsKeyframe) {
+        this.requestKeyframeFromHost();
+      }
+      return;
+    }
+    if (res.snapshot) {
+      this.lastRecvAuthSnapshot = res.snapshot;
+      this.recordSnapshotMetric(bytes, delta.full);
+      this.callbacks.onAuthSnapshot(res.snapshot);
+    }
+  }
+
+  private requestKeyframeFromHost(): void {
+    if (!this.user || this.isHost() || !this.lobby) return;
+    const now = Date.now();
+    if (now - this.lastKeyframeReqSent < 400) return;
+    this.lastKeyframeReqSent = now;
+    this.sendToHost({ kind: 'req_keyframe', from: this.user.uid, ts: now }, false, true);
   }
 
   private attachLobbyListeners(code: string, myUid: string): void {
@@ -271,80 +543,71 @@ export class OnlineNetManager {
     void onDisconnect(playerRef).remove().catch(() => {});
     void onDisconnect(inputRef).remove().catch(() => {});
 
-    // 1. Main lobby listener (roster, host migration, settings, countdown, loading)
+    // 1. Granular lobby field listeners (NO root onValue listener — stops download storm!)
     this.unsubs.push(
-      onValue(ref(rtdb, `lobbies/${code}`), (snap) => {
+      onValue(ref(rtdb, `lobbies/${code}/hostUid`), (snap) => {
         if (this.destroyed || this.code !== code) return;
         if (!snap.exists()) {
           this.callbacks.onNotice('لابی بسته شد.', 'warn');
           void this.leaveLobby(true);
           return;
         }
-        const data = snap.val() as LobbyData;
-        if (data.kicked && data.kicked[myUid]) {
-          this.callbacks.onKicked();
-          void this.leaveLobby(true);
-          return;
-        }
-
-        const players = data.players ?? {};
-        const prevHost = this.lastReportedHostUid;
-        const hostChanged = Boolean(prevHost && data.hostUid && data.hostUid !== prevHost);
-        this.lastReportedHostUid = data.hostUid;
-
-        // Trigger atomic host migration if current host vanished
-        if (data.hostUid && !players[data.hostUid]) {
-          const candidate = selectNextHostUid(players, data.hostUid);
-          if (candidate === myUid) {
-            void runTransaction(ref(rtdb, `lobbies/${code}/hostUid`), (cur) => {
-              if (!cur || !players[cur as string]) return myUid;
-              return cur;
-            }).catch(() => {});
-          }
-        }
-
-        // Check loading completion (host moves lobby -> playing once everyone has loaded)
-        if (data.status === 'loading' && data.hostUid === myUid && areAllPlayersLoaded(players)) {
-          this.clearLoadingTimeout();
-          void set(ref(rtdb, `lobbies/${code}/status`), 'playing').catch(() => {});
-        }
-
-        this.lobby = {
-          ...data,
-          code,
-          players,
-          settings: { ...DEFAULT_LOBBY_SETTINGS, ...(data.settings ?? {}) },
-        };
-
-        // Reconcile star-to-host WebRTC connections
-        this.syncStarTopology(players, data.hostUid, myUid);
-
-        if (hostChanged) {
-          this.lastSnapshotSeqSeen = -1;
-          const isNowHost = data.hostUid === myUid;
-          const newHostName = players[data.hostUid]?.name ?? 'بازیکن جدید';
-          this.callbacks.onNotice(
-            isNowHost
-              ? 'میزبان خارج شد — دستگاه شما سرور اصلی (میزبان) جدید شد!'
-              : `میزبان خارج شد — ${newHostName} سرور اصلی جدید شد.`,
-            'warn',
-          );
-          this.callbacks.onHostMigrated(data.hostUid, isNowHost);
-          if (isNowHost) {
-            void update(ref(rtdb, `lobbies/${code}/players/${myUid}`), {
-              connectionType: 'host',
-              pingMs: 0,
-            }).catch(() => {});
-          }
-        }
-
-        this.callbacks.onLobbyChange(this.lobby);
+        this.lobbyHostUid = String(snap.val());
+        this.emitLobbySnapshot(code, myUid);
       }),
     );
 
-    // 2. Chat listener
     this.unsubs.push(
-      onValue(ref(rtdb, `lobbies/${code}/chat`), (snap) => {
+      onValue(ref(rtdb, `lobbies/${code}/status`), (snap) => {
+        if (this.destroyed || this.code !== code || !snap.exists()) return;
+        this.lobbyStatus = snap.val() as LobbyStatus;
+        if (this.lobbyStatus === 'playing') {
+          this.resetDeltaState();
+        }
+        this.emitLobbySnapshot(code, myUid);
+      }),
+    );
+
+    this.unsubs.push(
+      onValue(ref(rtdb, `lobbies/${code}/countdownEndsAt`), (snap) => {
+        if (this.destroyed || this.code !== code) return;
+        this.lobbyCountdownEndsAt = snap.exists() ? (snap.val() as number) : null;
+        this.emitLobbySnapshot(code, myUid);
+      }),
+    );
+
+    this.unsubs.push(
+      onValue(ref(rtdb, `lobbies/${code}/settings`), (snap) => {
+        if (this.destroyed || this.code !== code) return;
+        this.lobbySettings = {
+          ...DEFAULT_LOBBY_SETTINGS,
+          ...((snap.val() as Partial<LobbySettings>) ?? {}),
+        };
+        this.emitLobbySnapshot(code, myUid);
+      }),
+    );
+
+    this.unsubs.push(
+      onValue(ref(rtdb, `lobbies/${code}/players`), (snap) => {
+        if (this.destroyed || this.code !== code) return;
+        this.lobbyPlayers = (snap.val() as Record<string, LobbyPlayer> | null) ?? {};
+        this.emitLobbySnapshot(code, myUid);
+      }),
+    );
+
+    this.unsubs.push(
+      onValue(ref(rtdb, `lobbies/${code}/kicked/${myUid}`), (snap) => {
+        if (this.destroyed || this.code !== code) return;
+        if (snap.exists() && snap.val()) {
+          this.callbacks.onKicked();
+          void this.leaveLobby(true);
+        }
+      }),
+    );
+
+    // 2. Bounded chat listener (only last 25 messages)
+    this.unsubs.push(
+      onValue(query(ref(rtdb, `lobbies/${code}/chat`), limitToLast(25)), (snap) => {
         if (this.destroyed || this.code !== code) return;
         const val = snap.val() as Record<string, Omit<LobbyChatMessage, 'id'>> | null;
         if (!val) {
@@ -354,7 +617,7 @@ export class OnlineNetManager {
         const list = Object.entries(val)
           .map(([id, msg]) => ({ id, ...msg }))
           .sort((a, b) => a.ts - b.ts)
-          .slice(-30);
+          .slice(-25);
         this.callbacks.onChatMessages(list);
       }),
     );
@@ -370,58 +633,28 @@ export class OnlineNetManager {
       }),
     );
 
-    // 4. RTDB relay fallback inbox for reliable discrete packets (shots, kills, buy_req, buy_result, audio)
+    // 4. Bounded RTDB relay inbox for discrete reliable events only (shots, kills, buy, audio, req_keyframe)
     this.unsubs.push(
-      onChildAdded(ref(rtdb, `lobbies/${code}/relay`), (snap) => {
+      onChildAdded(query(ref(rtdb, `lobbies/${code}/relay`), limitToLast(15)), (snap) => {
         if (this.destroyed || this.code !== code) return;
         const id = snap.key;
         if (!id || this.seenRelayIds.has(id)) return;
         this.seenRelayIds.add(id);
-        if (this.seenRelayIds.size > 500) {
+        if (this.seenRelayIds.size > 300) {
           const first = this.seenRelayIds.values().next().value;
           if (first) this.seenRelayIds.delete(first);
         }
         const pkt = snap.val() as (NetPacket & { ts?: number }) | null;
         if (!pkt || pkt.from === myUid) return;
-        if (pkt.ts && pkt.ts < this.joinTimestamp - 2500) return;
+        if (pkt.ts && pkt.ts < this.joinTimestamp - 2000) return;
         this.handleNetPacket(pkt);
       }),
     );
 
-    // 5. RTDB fallback input stream (Host reads inputs/{uid} when a client falls back to relay)
-    this.unsubs.push(
-      onValue(ref(rtdb, `lobbies/${code}/inputs`), (snap) => {
-        if (this.destroyed || this.code !== code || !this.isHost()) return;
-        const all = snap.val() as Record<string, ClientInputFrame> | null;
-        if (!all) return;
-        for (const [uid, rawInput] of Object.entries(all)) {
-          if (uid === myUid || !rawInput) continue;
-          const peer = this.peers.get(uid);
-          if (peer && peer.connectionType === 'webrtc') continue;
-          const lastSeq = this.lastProcessedSeqByClient.get(uid) ?? -1;
-          if (typeof rawInput.seq === 'number' && rawInput.seq <= lastSeq) continue;
-          const clean = clampInputFrame(rawInput);
-          this.lastProcessedSeqByClient.set(uid, clean.seq);
-          this.callbacks.onClientInput(uid, clean);
-        }
-      }),
-    );
+    // 5. Role-specific RTDB listener (inputs for host, hostSnapshot for client)
+    this.syncRoleListeners(code, myUid);
 
-    // 6. RTDB fallback authoritative snapshot (Clients read hostSnapshot when falling back to relay)
-    this.unsubs.push(
-      onValue(ref(rtdb, `lobbies/${code}/hostSnapshot`), (snap) => {
-        if (this.destroyed || this.code !== code || this.isHost()) return;
-        const val = snap.val() as OnlineAuthoritativeSnapshot | null;
-        if (!val || !this.lobby || val.hostUid !== this.lobby.hostUid) return;
-        const hostPeer = this.peers.get(this.lobby.hostUid);
-        if (hostPeer && hostPeer.connectionType === 'webrtc') return;
-        if (val.seq <= this.lastSnapshotSeqSeen) return;
-        this.lastSnapshotSeqSeen = val.seq;
-        this.callbacks.onAuthSnapshot(val);
-      }),
-    );
-
-    // 7. Heartbeat & host stale-player pruning
+    // 6. Heartbeat & host stale-player pruning
     this.heartbeatTimer = window.setInterval(() => {
       if (!this.code || !this.user || !this.lobby) return;
       const now = Date.now();
@@ -441,7 +674,7 @@ export class OnlineNetManager {
       }
     }, 5000);
 
-    // 8. Real RTT ping loop (Client pings Host; Host pings clients)
+    // 7. Real RTT ping loop (works on BOTH WebRTC P2P and RTDB relay fallback)
     this.pingTimer = window.setInterval(() => {
       if (!this.code || !this.user || !this.lobby) return;
       const now = Date.now();
@@ -455,9 +688,15 @@ export class OnlineNetManager {
         const hostLink = this.peers.get(this.lobby.hostUid);
         if (hostLink && hostLink.connectionType === 'webrtc') {
           this.sendToPeer(hostLink, { kind: 'ping', from: this.user.uid, ts: now }, false);
+        } else {
+          void push(ref(rtdb, `lobbies/${this.code}/relay`), {
+            kind: 'ping',
+            from: this.user.uid,
+            ts: now,
+          }).catch(() => {});
         }
       }
-      if (now - this.lastPresenceWrite > 3200) {
+      if (now - this.lastPresenceWrite > 3500) {
         this.lastPresenceWrite = now;
         const myLink = this.summarizeMyConnection();
         void update(ref(rtdb, `lobbies/${this.code}/players/${this.user.uid}`), {
@@ -467,7 +706,7 @@ export class OnlineNetManager {
       }
     }, 2200);
 
-    // 9. Host countdown watcher (3-2-1 -> loading)
+    // 8. Host countdown watcher (3-2-1 -> loading)
     this.countdownCheckTimer = window.setInterval(() => {
       if (!this.code || !this.lobby || !this.isHost()) return;
       if (this.lobby.status === 'countdown' && this.lobby.countdownEndsAt) {
@@ -483,7 +722,13 @@ export class OnlineNetManager {
   }
 
   private summarizeMyConnection(): { connectionType: ConnectionType; pingMs: number } {
-    if (this.isHost()) return { connectionType: 'host', pingMs: 0 };
+    if (this.isHost()) {
+      let maxPing = 0;
+      for (const p of this.peers.values()) {
+        if (p.pingMs > maxPing) maxPing = p.pingMs;
+      }
+      return { connectionType: 'host', pingMs: maxPing };
+    }
     const hostUid = this.lobby?.hostUid;
     if (hostUid) {
       const hostPeer = this.peers.get(hostUid);
@@ -581,6 +826,9 @@ export class OnlineNetManager {
           link.fallbackTimer = null;
         }
         link.connectionType = 'webrtc';
+        if (this.isHost()) {
+          this.forceNextKeyframe = true;
+        }
         this.updateOwnConnectionStatus();
         this.sendToPeer(link, { kind: 'ping', from: myUid, ts: Date.now() }, false);
       };
@@ -643,7 +891,6 @@ export class OnlineNetManager {
     if (!myUid) return;
     let link = this.peers.get(sig.from);
     if (!link) {
-      // Only accept signals from valid star peers (host or clients when I am host)
       if (!this.isHost() && this.lobby?.hostUid !== sig.from) return;
       link = this.createPeerLink(sig.from, myUid);
     }
@@ -734,8 +981,10 @@ export class OnlineNetManager {
 
     if (pkt.kind === 'ping') {
       const link = this.peers.get(pkt.from);
-      if (link) {
-        this.sendToPeer(link, { kind: 'pong', from: myUid, echoTs: pkt.ts, ts: Date.now() }, false);
+      const pong: NetPacket = { kind: 'pong', from: myUid, echoTs: pkt.ts, ts: Date.now() };
+      const sent = link ? this.sendToPeer(link, pong, false) : false;
+      if (!sent && this.code && this.isHost()) {
+        void push(ref(rtdb, `lobbies/${this.code}/relay`), pong).catch(() => {});
       }
       return;
     }
@@ -752,7 +1001,10 @@ export class OnlineNetManager {
       if (pkt.kind === 'input') {
         const clean = clampInputFrame(pkt.input);
         const lastSeq = this.lastProcessedSeqByClient.get(pkt.from) ?? -1;
-        if (clean.seq <= lastSeq) return;
+        if (clean.seq <= lastSeq) {
+          this.droppedPackets += 1;
+          return;
+        }
         this.lastProcessedSeqByClient.set(pkt.from, clean.seq);
         this.callbacks.onClientInput(pkt.from, clean);
       } else if (pkt.kind === 'fire') {
@@ -765,16 +1017,16 @@ export class OnlineNetManager {
         this.callbacks.onClientBuyRequest(pkt.from, pkt.itemId);
       } else if (pkt.kind === 'skip_buy_req') {
         this.callbacks.onClientSkipBuyRequest(pkt.from);
+      } else if (pkt.kind === 'req_keyframe') {
+        this.forceNextKeyframe = true;
       }
       return;
     }
 
     // CLIENT-only authoritative intake (strictly accepts ONLY from current hostUid!)
     if (pkt.from !== this.lobby.hostUid) return;
-    if (pkt.kind === 'auth_snapshot') {
-      if (pkt.snapshot.seq <= this.lastSnapshotSeqSeen) return;
-      this.lastSnapshotSeqSeen = pkt.snapshot.seq;
-      this.callbacks.onAuthSnapshot(pkt.snapshot);
+    if (pkt.kind === 'delta_snapshot') {
+      this.handleIncomingDelta(pkt.delta);
     } else if (pkt.kind === 'shot_fx') {
       this.callbacks.onShotFx(pkt.event);
     } else if (pkt.kind === 'kill_event') {
@@ -923,7 +1175,7 @@ export class OnlineNetManager {
     const sent = hostLink ? this.sendToPeer(hostLink, { kind: 'input', from: this.user.uid, input }, false) : false;
     if (!sent) {
       const now = Date.now();
-      if (now - this.lastRelayInputSent >= 80) {
+      if (now - this.lastRelayInputSent >= HOST_SNAPSHOT_HZ_RELAY_MS) {
         this.lastRelayInputSent = now;
         void set(ref(rtdb, `lobbies/${this.code}/inputs/${this.user.uid}`), input).catch(() => {});
       }
@@ -955,22 +1207,47 @@ export class OnlineNetManager {
     this.sendToHost({ kind: 'skip_buy_req', from: this.user.uid, ts: Date.now() }, true, true);
   }
 
-  // ==================== HOST -> CLIENTS (AUTHORITATIVE STATE & EVENTS) ====================
+  // ==================== HOST -> CLIENTS (COMPACT DELTA SNAPSHOTS & EVENTS) ====================
 
   public broadcastAuthSnapshot(rawSnapshot: OnlineAuthoritativeSnapshot): void {
     if (!this.code || !this.user || !this.isHost()) return;
-    const snapshot = compactSnapshot(rawSnapshot);
+    const now = Date.now();
+    if (now - this.lastP2pSnapshotSent < HOST_SNAPSHOT_HZ_P2P_MS - 4) return;
+    this.lastP2pSnapshotSent = now;
+
+    const compacted = compactSnapshot(rawSnapshot);
+    const shouldFull =
+      this.forceNextKeyframe ||
+      !this.lastSentAuthSnapshot ||
+      this.snapsSinceKeyframe >= KEYFRAME_INTERVAL;
+
+    const delta = buildDeltaSnapshot(this.lastSentAuthSnapshot, compacted, shouldFull);
+    const pkt: NetPacket = { kind: 'delta_snapshot', from: this.user.uid, delta };
+
+    let bytes = 0;
+    try {
+      bytes = JSON.stringify(delta).length;
+    } catch {
+      bytes = 0;
+    }
+
     let anyMissed = false;
     for (const link of this.peers.values()) {
-      const sent = this.sendToPeer(link, { kind: 'auth_snapshot', from: this.user.uid, snapshot }, false);
+      const sent = this.sendToPeer(link, pkt, shouldFull);
       if (!sent) anyMissed = true;
     }
-    if (anyMissed && this.peers.size > 0) {
-      const now = Date.now();
-      if (now - this.lastRelaySnapshotSent >= 115) {
-        this.lastRelaySnapshotSent = now;
-        void set(ref(rtdb, `lobbies/${this.code}/hostSnapshot`), snapshot).catch(() => {});
-      }
+
+    // Update base only after building delta; advance keyframe counter
+    this.lastSentAuthSnapshot = compacted;
+    this.snapsSinceKeyframe = shouldFull ? 0 : this.snapsSinceKeyframe + 1;
+    if (shouldFull) this.forceNextKeyframe = false;
+
+    this.recordSnapshotMetric(bytes, shouldFull);
+
+    // RTDB relay fallback: capped strictly at 10Hz (100ms), sending compact deltas (never huge root writes)
+    if (anyMissed && this.peers.size > 0 && now - this.lastRelaySnapshotSent >= HOST_SNAPSHOT_HZ_RELAY_MS - 4) {
+      this.lastRelaySnapshotSent = now;
+      void set(ref(rtdb, `lobbies/${this.code}/hostSnapshot`), delta).catch(() => {});
     }
   }
 
@@ -1014,14 +1291,23 @@ export class OnlineNetManager {
 
     this.code = null;
     this.lobby = null;
+    this.lobbyInitialized = false;
+    this.lobbyHostUid = '';
+    this.lobbyPlayers = {};
     this.lastReportedHostUid = null;
-    this.lastSnapshotSeqSeen = -1;
     this.lastProcessedSeqByClient.clear();
+    this.resetDeltaState();
 
     if (this.heartbeatTimer !== null) { window.clearInterval(this.heartbeatTimer); this.heartbeatTimer = null; }
     if (this.pingTimer !== null) { window.clearInterval(this.pingTimer); this.pingTimer = null; }
     if (this.countdownCheckTimer !== null) { window.clearInterval(this.countdownCheckTimer); this.countdownCheckTimer = null; }
     this.clearLoadingTimeout();
+
+    for (const unsub of this.roleUnsubs) {
+      try { unsub(); } catch {}
+    }
+    this.roleUnsubs.length = 0;
+    this.roleUnsubMode = null;
 
     for (const unsub of this.unsubs) {
       try { unsub(); } catch {}
