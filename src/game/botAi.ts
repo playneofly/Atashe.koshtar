@@ -346,6 +346,296 @@ export function pickFlankWaypoint(
   return bestId;
 }
 
+// ============================================================================
+// Obstacle Avoidance, Wall Sliding & Stuck Recovery Helpers
+// ============================================================================
+
+export interface ObstacleAvoidanceResult {
+  steerX: number;
+  steerZ: number;
+  blockedForward: boolean;
+  hitNormalX: number;
+  hitNormalZ: number;
+}
+
+export interface BotStuckState {
+  lastX: number;
+  lastZ: number;
+  stuckTimer: number;
+  recoveryTimer: number;
+  recoveryDir: number;
+  recoveryAngle: number;
+}
+
+export function createBotStuckState(x: number, z: number): BotStuckState {
+  return {
+    lastX: x,
+    lastZ: z,
+    stuckTimer: 0,
+    recoveryTimer: 0,
+    recoveryDir: 1,
+    recoveryAngle: 0,
+  };
+}
+
+/**
+ * Checks whether a horizontal bot cylinder at (x, y, z) overlaps any blocking solid.
+ * Returns approximate outward normal so steering can slide smoothly off walls.
+ */
+export function isPointBlockedBySolids(
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  solids: SolidBox[],
+): { blocked: boolean; normalX: number; normalZ: number } {
+  const footY = y + 0.55;
+  const headY = y + 1.65;
+  let normalX = 0;
+  let normalZ = 0;
+  let blocked = false;
+
+  for (const s of solids) {
+    if (s.maxY <= footY || s.minY >= headY) continue;
+    if (
+      x + radius <= s.minX ||
+      x - radius >= s.maxX ||
+      z + radius <= s.minZ ||
+      z - radius >= s.maxZ
+    ) {
+      continue;
+    }
+    blocked = true;
+    const penLeft = Math.abs((x + radius) - s.minX);
+    const penRight = Math.abs(s.maxX - (x - radius));
+    const penFront = Math.abs((z + radius) - s.minZ);
+    const penBack = Math.abs(s.maxZ - (z - radius));
+    const minPen = Math.min(penLeft, penRight, penFront, penBack);
+    if (minPen === penLeft) normalX -= 1;
+    else if (minPen === penRight) normalX += 1;
+    else if (minPen === penFront) normalZ -= 1;
+    else normalZ += 1;
+  }
+
+  const nLen = Math.hypot(normalX, normalZ);
+  if (nLen > 0.001) {
+    normalX /= nLen;
+    normalZ /= nLen;
+  }
+  return { blocked, normalX, normalZ };
+}
+
+/**
+ * Casts 5 forward/angled obstacle feelers to steer bots cleanly around walls
+ * and crates instead of walking straight into them.
+ */
+export function computeObstacleAvoidanceSteer(
+  botX: number,
+  botY: number,
+  botZ: number,
+  desiredDirX: number,
+  desiredDirZ: number,
+  solids: SolidBox[],
+  radius = 0.48,
+  probeDist = 1.65,
+): ObstacleAvoidanceResult {
+  const dLen = Math.hypot(desiredDirX, desiredDirZ);
+  if (dLen < 0.0001) {
+    return { steerX: 0, steerZ: 0, blockedForward: false, hitNormalX: 0, hitNormalZ: 0 };
+  }
+  const fx = desiredDirX / dLen;
+  const fz = desiredDirZ / dLen;
+
+  const probe = (angleOffset: number, dist: number) => {
+    const c = Math.cos(angleOffset);
+    const s = Math.sin(angleOffset);
+    const dx = fx * c - fz * s;
+    const dz = fx * s + fz * c;
+    const hit = isPointBlockedBySolids(botX + dx * dist, botY, botZ + dz * dist, radius, solids);
+    return { dx, dz, ...hit };
+  };
+
+  const center = probe(0, probeDist * 0.72);
+  if (!center.blocked) {
+    return { steerX: fx, steerZ: fz, blockedForward: false, hitNormalX: 0, hitNormalZ: 0 };
+  }
+
+  // Try angled feelers (±28°, ±58°, ±92°) and pick the first open escape direction
+  const candidateAngles = [0.49, -0.49, 1.01, -1.01, 1.6, -1.6];
+  for (const ang of candidateAngles) {
+    const p = probe(ang, probeDist);
+    if (!p.blocked) {
+      return {
+        steerX: p.dx,
+        steerZ: p.dz,
+        blockedForward: true,
+        hitNormalX: center.normalX,
+        hitNormalZ: center.normalZ,
+      };
+    }
+  }
+
+  // Fully boxed in — slide along the outward wall normal tangent
+  if (Math.hypot(center.normalX, center.normalZ) > 0.01) {
+    const tx = -center.normalZ;
+    const tz = center.normalX;
+    const sign = tx * fx + tz * fz >= 0 ? 1 : -1;
+    return {
+      steerX: tx * sign * 0.75 + center.normalX * 0.45,
+      steerZ: tz * sign * 0.75 + center.normalZ * 0.45,
+      blockedForward: true,
+      hitNormalX: center.normalX,
+      hitNormalZ: center.normalZ,
+    };
+  }
+
+  return { steerX: -fx, steerZ: -fz, blockedForward: true, hitNormalX: 0, hitNormalZ: 0 };
+}
+
+/**
+ * Slides a desired velocity vector along blocking walls so bots never stick
+ * head-first against geometry edges.
+ */
+export function slideVelocityAlongWalls(
+  botX: number,
+  botY: number,
+  botZ: number,
+  vx: number,
+  vz: number,
+  dt: number,
+  solids: SolidBox[],
+  radius = 0.48,
+): { vx: number; vz: number; hitWall: boolean } {
+  const nextX = botX + vx * dt;
+  const nextZ = botZ + vz * dt;
+  const full = isPointBlockedBySolids(nextX, botY, nextZ, radius, solids);
+  if (!full.blocked) {
+    return { vx, vz, hitWall: false };
+  }
+
+  const xOnly = isPointBlockedBySolids(nextX, botY, botZ, radius, solids);
+  const zOnly = isPointBlockedBySolids(botX, botY, nextZ, radius, solids);
+  if (!xOnly.blocked && zOnly.blocked) {
+    return { vx, vz: 0, hitWall: true };
+  }
+  if (xOnly.blocked && !zOnly.blocked) {
+    return { vx: 0, vz, hitWall: true };
+  }
+  // Remove normal component to slide tangentially
+  const dot = vx * full.normalX + vz * full.normalZ;
+  if (dot < 0) {
+    return {
+      vx: vx - full.normalX * dot,
+      vz: vz - full.normalZ * dot,
+      hitWall: true,
+    };
+  }
+  return { vx: 0, vz: 0, hitWall: true };
+}
+
+/**
+ * Tracks displacement over time and triggers a turn/repath recovery whenever
+ * a bot gets wedged against a wall or corner while trying to move.
+ */
+export function updateBotStuckState(
+  state: BotStuckState,
+  botX: number,
+  botZ: number,
+  desiredSpeed: number,
+  dt: number,
+  rand = Math.random(),
+): { isStuck: boolean; recoveryYawOffset: number; shouldRepath: boolean } {
+  if (state.recoveryTimer > 0) {
+    state.recoveryTimer = Math.max(0, state.recoveryTimer - dt);
+    state.lastX = botX;
+    state.lastZ = botZ;
+    return {
+      isStuck: true,
+      recoveryYawOffset: state.recoveryAngle,
+      shouldRepath: state.recoveryTimer <= 0,
+    };
+  }
+
+  const moved = Math.hypot(botX - state.lastX, botZ - state.lastZ);
+  if (desiredSpeed > 0.35 && moved < Math.max(0.02, desiredSpeed * dt * 0.25)) {
+    state.stuckTimer += dt;
+  } else {
+    state.stuckTimer = Math.max(0, state.stuckTimer - dt * 1.5);
+  }
+  state.lastX = botX;
+  state.lastZ = botZ;
+
+  if (state.stuckTimer >= 0.45) {
+    state.stuckTimer = 0;
+    state.recoveryDir = -state.recoveryDir;
+    state.recoveryAngle = state.recoveryDir * (1.2 + rand * 0.65);
+    state.recoveryTimer = 0.65;
+    return { isStuck: true, recoveryYawOffset: state.recoveryAngle, shouldRepath: true };
+  }
+
+  return { isStuck: false, recoveryYawOffset: 0, shouldRepath: false };
+}
+
+/**
+ * Picks a nearby waypoint that leads away from the wall direction that blocked the bot.
+ */
+export function pickRecoveryWaypoint(
+  waypoints: WaypointNode[],
+  botX: number,
+  botZ: number,
+  blockedDirX: number,
+  blockedDirZ: number,
+): number {
+  if (waypoints.length === 0) return 0;
+  const bLen = Math.hypot(blockedDirX, blockedDirZ) || 1;
+  const bx = blockedDirX / bLen;
+  const bz = blockedDirZ / bLen;
+
+  let bestId = waypoints[0].id;
+  let bestScore = -Infinity;
+  for (const wp of waypoints) {
+    const wx = wp.x - botX;
+    const wz = wp.z - botZ;
+    const d = Math.hypot(wx, wz);
+    if (d < 2.2 || d > 22) continue;
+    const awayDot = -((wx / d) * bx + (wz / d) * bz);
+    const score = awayDot * 10 - d * 0.28;
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = wp.id;
+    }
+  }
+  return bestId;
+}
+
+/**
+ * Flips combat strafe direction if strafing toward preferredSign would hit a wall.
+ */
+export function pickCombatStrafeDir(
+  botX: number,
+  botY: number,
+  botZ: number,
+  threatX: number,
+  threatZ: number,
+  preferredSign: number,
+  solids: SolidBox[],
+  radius = 0.5,
+): number {
+  const tx = threatX - botX;
+  const tz = threatZ - botZ;
+  const tLen = Math.hypot(tx, tz) || 1;
+  const px = (-tz / tLen) * (preferredSign >= 0 ? 1 : -1);
+  const pz = (tx / tLen) * (preferredSign >= 0 ? 1 : -1);
+
+  const sideBlocked = isPointBlockedBySolids(botX + px * 1.15, botY, botZ + pz * 1.15, radius, solids).blocked;
+  if (!sideBlocked) return preferredSign >= 0 ? 1 : -1;
+
+  const oppBlocked = isPointBlockedBySolids(botX - px * 1.15, botY, botZ - pz * 1.15, radius, solids).blocked;
+  if (!oppBlocked) return preferredSign >= 0 ? -1 : 1;
+
+  return 0;
+}
+
 export interface BotBuyPlan {
   weaponId: string;
   buyArmor: boolean;
