@@ -49,7 +49,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         },
         devOptions: {
           enabled: true,
@@ -78,7 +78,16 @@ export default defineConfig(() => {
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'lucide-react',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
+        'firebase/database',
+      ],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

@@ -26,14 +26,22 @@ import {
   sampleFloorHeight,
   toFaDigits,
 } from './rules';
-import { FPS_CONSTANTS } from './types';
+import { planBotBuy } from './botAi';
+import { BLUE_BOT_ROSTER, FPS_CONSTANTS, RED_BOT_ROSTER } from './types';
 
-test('all 3 maps build cleanly with team spawns, two bomb sites A & B, ramps, and connected waypoints', () => {
+test('all 3 maps build cleanly with 5v5 unobstructed team spawns, two bomb sites A & B, ramps, and connected waypoints', () => {
   assert.equal(MAP_LIST.length, 3);
+  assert.equal(BLUE_BOT_ROSTER.length, 4, 'player + 4 blue bots = 5');
+  assert.equal(RED_BOT_ROSTER.length, 5, '5 red bots = 5');
   for (const m of MAP_LIST) {
     const map = buildArenaMap(m.id);
-    assert.ok(map.blueSpawns.length >= 4, `${m.id} blue spawns`);
-    assert.ok(map.redSpawns.length >= 4, `${m.id} red spawns`);
+    assert.ok(map.blueSpawns.length >= 5, `${m.id} blue spawns`);
+    assert.ok(map.redSpawns.length >= 5, `${m.id} red spawns`);
+    for (const sp of [...map.blueSpawns, ...map.redSpawns]) {
+      const pushed = resolveHorizontalCollisions(sp.x, sp.y, sp.z, FPS_CONSTANTS.PLAYER_RADIUS, FPS_CONSTANTS.PLAYER_HEIGHT, map.solids);
+      assert.equal(pushed.x, sp.x, `${m.id} spawn (${sp.x},${sp.z}) clear on X`);
+      assert.equal(pushed.z, sp.z, `${m.id} spawn (${sp.x},${sp.z}) clear on Z`);
+    }
     assert.ok(map.ramps.length >= 2, `${m.id} ramps`);
     assert.equal(map.bombSites.length, 2, `${m.id} has 2 bomb sites`);
     assert.equal(map.bombSites[0].id, 'A');
@@ -184,17 +192,19 @@ test('Phase 1 match rules: 6 wins, 2-round role swap, 5-5 sudden death, bomb bee
   assert.ok(formatCoinsFa(2000).includes('۲,۰۰۰'));
 });
 
-test('money carries over across all side swaps and is never reset during round transitions or swaps', () => {
+test('money and surviving weapons carry over across side swaps', () => {
   let playerMoney = 800;
   let botMoney = 800;
   for (let r = 1; r <= 10; r++) {
-    const swap = isRoleSwapRound(r);
-    // Even if swap is true, money must remain untouched (not reset)
     const reward = computeRoundReward(true, 1);
-    playerMoney = clampMoney(playerMoney + reward - 2000); // bought something
+    playerMoney = clampMoney(playerMoney + reward - 2000);
     botMoney = clampMoney(botMoney + reward);
     assert.ok(playerMoney > 0);
     assert.ok(botMoney > 0);
   }
+  // On role swap round 3, a surviving bot with an AK-47 keeps its AK-47 and armor
+  const plan = planBotBuy('red', 1200, 3, 'rusher', 'medium', 'ak47', 100, true, true);
+  assert.equal(plan.weaponId, 'ak47');
+  assert.equal(plan.buyArmor, false);
+  assert.equal(plan.buyHelmet, false);
 });
-

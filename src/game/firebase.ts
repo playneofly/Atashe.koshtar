@@ -9,11 +9,13 @@ import {
   signOut,
   User,
 } from 'firebase/auth';
+import { getDatabase } from 'firebase/database';
 import { getFirestore } from 'firebase/firestore';
 
 export const firebaseConfig = {
   apiKey: 'AIzaSyA17dkfnPS2JBMoOO0H8fbzfbxySrhJ2yY',
   authDomain: 'atashekoshtar.firebaseapp.com',
+  databaseURL: 'https://atashekoshtar-default-rtdb.europe-west1.firebasedatabase.app',
   projectId: 'atashekoshtar',
   storageBucket: 'atashekoshtar.firebasestorage.app',
   messagingSenderId: '223558551078',
@@ -24,6 +26,7 @@ const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+export const rtdb = getDatabase(app, firebaseConfig.databaseURL);
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

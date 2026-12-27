@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Coins, Crosshair, LogOut, Map, Plus, Settings, Target } from 'lucide-react';
+import { Award, Coins, Crosshair, LogOut, Map, Plus, Settings, Target, Users } from 'lucide-react';
 import { BuyMenu } from './components/BuyMenu';
 import { EquipmentModal } from './components/EquipmentModal';
 import { GalaxyDrawBanner } from './components/GalaxyDrawBanner';
@@ -16,10 +16,15 @@ import {
   ScoreboardTable,
   SettingsModal,
 } from './components/Modals';
+import { OnlineLobbyView } from './components/OnlineLobbyView';
+import { OnlineModal } from './components/OnlineModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RedeemModal } from './components/RedeemModal';
 import { RotateOverlay } from './components/RotateOverlay';
 import { TouchControls } from './components/TouchControls';
+import { mapRtdbErrorFa, parseLobbyCodeFromUrl } from './game/lobbyLogic';
+import { OnlineNetManager } from './game/netTransport';
+import { LobbyChatMessage, LobbyData, LobbySettings } from './game/onlineTypes';
 import {
   enterFullscreenAndLandscape,
   isFullscreenActive,
@@ -144,8 +149,8 @@ const EMPTY_HUD: HudSnapshot = {
   headshots: 0,
   shotsFired: 0,
   shotsHit: 0,
-  blueAlive: 4,
-  redAlive: 4,
+  blueAlive: 5,
+  redAlive: 5,
   killFeed: [],
   scoreboard: [],
   minimapBlips: [],
@@ -191,11 +196,14 @@ export default function App() {
   const [authErrorFa, setAuthErrorFa] = useState<string | null>(null);
   const [cloudNoticeFa, setCloudNoticeFa] = useState<string | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [webglLost, setWebglLost] = useState(false);
 
   const authUserRef = useRef<User | null>(null);
   const profileRef = useRef<ProfileStats>(profile);
   const cosmeticsRef = useRef<CosmeticSaveState>(cosmetics);
   const settingsRef = useRef<GameSettings>(settings);
+  const modeRef = useRef<HudSnapshot['mode']>(hud.mode);
+  const gameplayDirtyCloudRef = useRef(false);
   const cloudSyncTimerRef = useRef<number | null>(null);
   const cloudHydratedUidRef = useRef<string | null>(null);
 
@@ -203,6 +211,7 @@ export default function App() {
   profileRef.current = profile;
   cosmeticsRef.current = cosmetics;
   settingsRef.current = settings;
+  modeRef.current = hud.mode;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
@@ -214,6 +223,23 @@ export default function App() {
   const [buyMenuOpen, setBuyMenuOpen] = useState(false);
   const [scoreboardOpen, setScoreboardOpen] = useState(false);
   const [tabHeld, setTabHeld] = useState(false);
+
+  // Online P2P Multiplayer state
+  const [onlineModalOpen, setOnlineModalOpen] = useState(false);
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  const [onlineErrorFa, setOnlineErrorFa] = useState<string | null>(null);
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? parseLobbyCodeFromUrl(window.location.href) : null,
+  );
+  const [lobby, setLobby] = useState<LobbyData | null>(null);
+  const [lobbyChat, setLobbyChat] = useState<LobbyChatMessage[]>([]);
+  const [onlineNotice, setOnlineNotice] = useState<{ text: string; kind: 'info' | 'warn' | 'error' } | null>(null);
+  const netRef = useRef<OnlineNetManager | null>(null);
+  const onlineNoticeTimerRef = useRef<number | null>(null);
+  const onlineMatchStartedCodeRef = useRef<string | null>(null);
+  const onlineLoadedSentCodeRef = useRef<string | null>(null);
+  const inviteAutoJoinedRef = useRef(false);
+
   const [isTouchDevice] = useState(() => detectDefaultTouch());
   const [isPortrait, setIsPortrait] = useState(() =>
     typeof window !== 'undefined' ? isPortraitViewport(window.innerWidth, window.innerHeight) : false,
@@ -228,6 +254,7 @@ export default function App() {
     missionsOpen ||
     profileOpen ||
     redeemOpen ||
+    onlineModalOpen ||
     buyMenuOpen;
 
   const flushCloudSave = useCallback(
@@ -309,7 +336,12 @@ export default function App() {
         if (next !== prev) {
           saveCosmeticState(next);
           cosmeticsRef.current = next;
-          scheduleCloudSave();
+          // Save to Firestore only at match end during active gameplay to avoid mid-game lag
+          if (modeRef.current === 'playing') {
+            gameplayDirtyCloudRef.current = true;
+          } else {
+            scheduleCloudSave();
+          }
         }
         return next;
       });
@@ -319,16 +351,23 @@ export default function App() {
       settings,
       (snap) => {
         if (engineRef.current) mapRef.current = engineRef.current.getArenaMap();
+        modeRef.current = snap.mode;
         setHud(snap);
       },
-      (nextProfile) => {
+      (nextProfile, persistCloud) => {
         setProfile(nextProfile);
         profileRef.current = nextProfile;
-        void flushCloudSave({ profile: nextProfile });
+        if (persistCloud) {
+          gameplayDirtyCloudRef.current = false;
+          void flushCloudSave({ profile: nextProfile, cosmetics: cosmeticsRef.current });
+        } else {
+          gameplayDirtyCloudRef.current = true;
+        }
       },
       false,
       cosmetics,
       handleMissionEvt,
+      (lost) => setWebglLost(lost),
     );
     engine.setAuthLocked(true);
     engineRef.current = engine;
@@ -448,9 +487,219 @@ export default function App() {
     }
   };
 
+  const pushOnlineNotice = useCallback((text: string, kind: 'info' | 'warn' | 'error' = 'info') => {
+    setOnlineNotice({ text, kind });
+    if (onlineNoticeTimerRef.current !== null) window.clearTimeout(onlineNoticeTimerRef.current);
+    onlineNoticeTimerRef.current = window.setTimeout(() => {
+      setOnlineNotice((prev) => (prev?.text === text ? null : prev));
+    }, 3600);
+  }, []);
+
+  // Initialize OnlineNetManager once (Star-to-Host Authoritative Topology)
+  useEffect(() => {
+    const net = new OnlineNetManager({
+      onLobbyChange: (next) => {
+        setLobby(next);
+        if (next && next.status === 'playing') {
+          engineRef.current?.syncOnlineRoster(Object.values(next.players));
+        }
+      },
+      onChatMessages: (msgs) => setLobbyChat(msgs),
+      onNotice: (text, kind) => pushOnlineNotice(text, kind),
+      onKicked: () => {
+        pushOnlineNotice('شما توسط میزبان از لابی اخراج شدید.', 'error');
+        setOnlineErrorFa('شما توسط میزبان از این لابی اخراج شده‌اید.');
+        setOnlineModalOpen(true);
+        engineRef.current?.endOnlineMatch();
+      },
+      onHostMigrated: (newHostUid, isNowHost) => {
+        engineRef.current?.promoteToOnlineHost(newHostUid, isNowHost);
+      },
+      // Host-only intake from clients
+      onClientInput: (fromUid, input) => engineRef.current?.applyRemoteClientInput(fromUid, input),
+      onClientFire: (fromUid, action) => engineRef.current?.handleRemoteClientFire(fromUid, action),
+      onClientMelee: (fromUid, action) => engineRef.current?.handleRemoteClientMelee(fromUid, action),
+      onClientGrenade: (fromUid, action) => engineRef.current?.handleRemoteClientGrenade(fromUid, action),
+      onClientBuyRequest: (fromUid, itemId) => engineRef.current?.handleRemoteClientBuy(fromUid, itemId),
+      onClientSkipBuyRequest: () => engineRef.current?.handleRemoteClientSkipBuy(),
+      // Client-only intake from authoritative host
+      onAuthSnapshot: (snap) => engineRef.current?.applyAuthoritativeSnapshot(snap),
+      onShotFx: (ev) => engineRef.current?.applyHostShotFx(ev),
+      onKillEvent: (ev) => engineRef.current?.applyHostKillEvent(ev),
+      onBuyResult: (res) => engineRef.current?.applyHostBuyResult(res),
+      onAudioEvent: (ev) => engineRef.current?.applyHostAudioEvent(ev),
+    });
+    netRef.current = net;
+    engineRef.current?.setOnlineCallbacks({
+      onClientInput: (input) => net.sendClientInput(input),
+      onClientFire: (action) => net.sendClientFire(action),
+      onClientMelee: (action) => net.sendClientMelee(action),
+      onClientGrenade: (action) => net.sendClientGrenade(action),
+      onClientBuyReq: (itemId) => net.sendClientBuyRequest(itemId),
+      onClientSkipBuyReq: () => net.sendClientSkipBuyRequest(),
+      onHostShotFx: (ev) => net.broadcastShotFx(ev),
+      onHostKillEvent: (ev) => net.broadcastKillEvent(ev),
+      onHostBuyResult: (res) => net.broadcastBuyResult(res),
+      onHostAudioEvent: (ev) => net.broadcastAudioEvent(ev),
+    });
+    return () => {
+      if (onlineNoticeTimerRef.current !== null) window.clearTimeout(onlineNoticeTimerRef.current);
+      net.dispose();
+      netRef.current = null;
+    };
+  }, [pushOnlineNotice]);
+
+  // Keep engine online callbacks wired even if engine initializes after mount
+  useEffect(() => {
+    const net = netRef.current;
+    if (!net || !engineRef.current) return;
+    engineRef.current.setOnlineCallbacks({
+      onClientInput: (input) => net.sendClientInput(input),
+      onClientFire: (action) => net.sendClientFire(action),
+      onClientMelee: (action) => net.sendClientMelee(action),
+      onClientGrenade: (action) => net.sendClientGrenade(action),
+      onClientBuyReq: (itemId) => net.sendClientBuyRequest(itemId),
+      onClientSkipBuyReq: () => net.sendClientSkipBuyRequest(),
+      onHostShotFx: (ev) => net.broadcastShotFx(ev),
+      onHostKillEvent: (ev) => net.broadcastKillEvent(ev),
+      onHostBuyResult: (res) => net.broadcastBuyResult(res),
+      onHostAudioEvent: (ev) => net.broadcastAudioEvent(ev),
+    });
+  }, [authStatus]);
+
+  // Keep equipped skins synced into lobby when cosmetics change
+  useEffect(() => {
+    if (lobby && netRef.current) {
+      netRef.current.updateCosmetics(cosmetics);
+    }
+  }, [cosmetics, lobby?.code]);
+
+  // Auto-open lobby from invite link (?lobby=123456) right after Google sign-in
+  useEffect(() => {
+    if (authStatus !== 'signed_in' || !authUser || !pendingInviteCode || inviteAutoJoinedRef.current) return;
+    inviteAutoJoinedRef.current = true;
+    const codeToJoin = pendingInviteCode;
+    // Clean URL param so refresh doesn't unexpectedly re-join
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('lobby');
+      window.history.replaceState({}, '', url.toString());
+    } catch {}
+    setOnlineModalOpen(true);
+    setOnlineBusy(true);
+    setOnlineErrorFa(null);
+    netRef.current
+      ?.joinLobby(codeToJoin, authUser, cosmeticsRef.current)
+      .then(() => {
+        setOnlineModalOpen(false);
+        setPendingInviteCode(null);
+      })
+      .catch((err) => {
+        setOnlineErrorFa(mapRtdbErrorFa(err));
+      })
+      .finally(() => setOnlineBusy(false));
+  }, [authStatus, authUser, pendingInviteCode]);
+
+  // Loading handshake & launching synced online match once every player has loaded
+  useEffect(() => {
+    if (!lobby || !authUser || !netRef.current) {
+      onlineMatchStartedCodeRef.current = null;
+      onlineLoadedSentCodeRef.current = null;
+      return;
+    }
+    if (lobby.status === 'loading' && onlineLoadedSentCodeRef.current !== lobby.code) {
+      onlineLoadedSentCodeRef.current = lobby.code;
+      engineRef.current?.preloadMapForOnline(lobby.settings.mapId);
+      window.setTimeout(() => {
+        void netRef.current?.markLoaded();
+      }, 450);
+    }
+    if (lobby.status === 'playing' && onlineMatchStartedCodeRef.current !== lobby.code) {
+      onlineMatchStartedCodeRef.current = lobby.code;
+      const me = lobby.players[authUser.uid];
+      engineRef.current?.startOnlineMatch({
+        mapId: lobby.settings.mapId,
+        roundsToWin: lobby.settings.roundsToWin,
+        difficulty: lobby.settings.botDifficulty,
+        fillBots: lobby.settings.fillBots,
+        friendlyFire: lobby.settings.friendlyFire,
+        isHost: lobby.hostUid === authUser.uid,
+        hostUid: lobby.hostUid,
+        myUid: authUser.uid,
+        myName: me?.name ?? authUser.displayName ?? 'بازیکن',
+        myTeam: me?.team ?? 'blue',
+        players: Object.values(lobby.players),
+      });
+    }
+    if (lobby.status === 'lobby') {
+      onlineMatchStartedCodeRef.current = null;
+      onlineLoadedSentCodeRef.current = null;
+    }
+  }, [lobby, authUser]);
+
+  // Host-Authoritative Tick Loops:
+  //  - Clients send input ONLY (~20 Hz) via WebRTC fast channel (RTDB relay fallback)
+  //  - Host broadcasts authoritative snapshot (~18 Hz) via WebRTC fast channel (RTDB relay fallback)
+  useEffect(() => {
+    if (!lobby || lobby.status !== 'playing' || !authUser) return;
+    const netTick = window.setInterval(() => {
+      const eng = engineRef.current;
+      const net = netRef.current;
+      if (!eng || !net) return;
+      if (net.isHost()) {
+        net.broadcastAuthSnapshot(eng.getAuthoritativeSnapshot());
+      } else {
+        net.sendClientInput(eng.getLocalClientInputFrame(0.05));
+      }
+    }, 55);
+    return () => {
+      window.clearInterval(netTick);
+    };
+  }, [lobby?.code, lobby?.status, authUser]);
+
+  const handleCreateLobby = async () => {
+    if (!authUser || !netRef.current) return;
+    setOnlineBusy(true);
+    setOnlineErrorFa(null);
+    try {
+      await netRef.current.createLobby(authUser, cosmeticsRef.current, {
+        mapId: settings.mapId,
+        botDifficulty: settings.difficulty,
+      });
+      setOnlineModalOpen(false);
+    } catch (err) {
+      setOnlineErrorFa(mapRtdbErrorFa(err));
+    } finally {
+      setOnlineBusy(false);
+    }
+  };
+
+  const handleJoinLobby = async (code: string) => {
+    if (!authUser || !netRef.current) return;
+    setOnlineBusy(true);
+    setOnlineErrorFa(null);
+    try {
+      await netRef.current.joinLobby(code, authUser, cosmeticsRef.current);
+      setOnlineModalOpen(false);
+      setPendingInviteCode(null);
+    } catch (err) {
+      setOnlineErrorFa(mapRtdbErrorFa(err));
+    } finally {
+      setOnlineBusy(false);
+    }
+  };
+
+  const handleLeaveLobby = async () => {
+    engineRef.current?.endOnlineMatch();
+    await netRef.current?.leaveLobby();
+    setLobby(null);
+    setLobbyChat([]);
+  };
+
   const handleLogout = async () => {
     setLoggingOut(true);
     try {
+      if (lobby) await handleLeaveLobby();
       await flushCloudSave();
       await logoutUser();
     } catch (err) {
@@ -674,6 +923,28 @@ export default function App() {
     >
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
+      {webglLost && (
+        <div
+          dir="rtl"
+          role="alert"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-[#1A1820]/90 p-4 text-center"
+        >
+          <div className="comic-box-lg bg-[#FFFDF2] text-[#1A1820] rounded-3xl max-w-sm w-full p-5 flex flex-col gap-3">
+            <h2 className="text-lg font-black text-[#D63031]">تصویر بازی موقتاً قطع شد</h2>
+            <p className="text-xs font-bold leading-relaxed text-[#2D3436]">
+              گرافیک دستگاه موقتاً از دسترس خارج شد. لطفاً چند لحظه صبر کنید تا تصویر به‌صورت خودکار بازیابی شود یا صفحه را تازه‌سازی کنید.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="comic-btn py-2.5 px-4 rounded-2xl bg-[#2ED573] text-white text-sm font-black cursor-pointer"
+            >
+              تازه‌سازی صفحه
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Auth Loading / Login Screen (first screen for everyone, responsive portrait & landscape) */}
       {authStatus !== 'signed_in' && (
         <LoginScreen
@@ -685,7 +956,7 @@ export default function App() {
       )}
 
       {/* Main Menu Overlay over live animated 3D background */}
-      {authStatus === 'signed_in' && hud.mode === 'title' && !anyModalOpen && (
+      {authStatus === 'signed_in' && hud.mode === 'title' && !anyModalOpen && !lobby && (
         <div className="fixed inset-0 z-20 pointer-events-none flex flex-col items-center justify-between safe-hud-pad py-3 sm:py-8 px-4">
           {/* Top-Left Galaxy Draw Banner with real Mythic AWP Saturn 3D render */}
           <GalaxyDrawBanner onClick={() => setGalaxyDrawOpen(true)} />
@@ -782,6 +1053,19 @@ export default function App() {
                 className="comic-btn px-9 sm:px-11 py-3 sm:py-3.5 rounded-2xl bg-[#2ED573] hover:bg-[#3BE682] text-white text-xl sm:text-2xl font-black comic-outline cursor-pointer"
               >
                 بزن و بازی کن
+              </button>
+
+              <button
+                type="button"
+                data-testid="btn-open-online"
+                onClick={() => {
+                  setOnlineErrorFa(null);
+                  setOnlineModalOpen(true);
+                }}
+                className="comic-btn px-4 sm:px-5 py-2.5 sm:py-3.5 rounded-2xl bg-[#6C5CE7] hover:bg-[#7E70F0] text-white text-sm sm:text-base font-black comic-outline-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                <Users className="w-4 h-4 sm:w-5 sm:h-5" />
+                <span>آنلاین (بتا)</span>
               </button>
 
               <button
@@ -927,7 +1211,11 @@ export default function App() {
           onRestart={() => engineRef.current?.restartMatch()}
           onTitle={() => {
             setBuyMenuOpen(false);
-            engineRef.current?.goToTitle();
+            if (lobby) {
+              void handleLeaveLobby();
+            } else {
+              engineRef.current?.goToTitle();
+            }
           }}
         />
       )}
@@ -936,10 +1224,21 @@ export default function App() {
       {hud.mode === 'match_end' && (
         <MatchEndModal
           hud={hud}
-          onRestart={() => engineRef.current?.restartMatch()}
+          onRestart={() => {
+            if (lobby && netRef.current?.isHost()) {
+              void netRef.current.returnToLobby();
+              engineRef.current?.endOnlineMatch();
+            } else {
+              engineRef.current?.restartMatch();
+            }
+          }}
           onTitle={() => {
             setBuyMenuOpen(false);
-            engineRef.current?.goToTitle();
+            if (lobby) {
+              void handleLeaveLobby();
+            } else {
+              engineRef.current?.goToTitle();
+            }
           }}
         />
       )}
@@ -1027,6 +1326,36 @@ export default function App() {
           }}
           onSuccessSound={() => engineRef.current?.playDrawWin('legendary')}
           onClose={() => setRedeemOpen(false)}
+        />
+      )}
+
+      {onlineModalOpen && authStatus === 'signed_in' && (
+        <OnlineModal
+          initialJoinCode={pendingInviteCode}
+          busy={onlineBusy}
+          errorFa={onlineErrorFa}
+          onCreateLobby={() => void handleCreateLobby()}
+          onJoinLobby={(code) => void handleJoinLobby(code)}
+          onClose={() => {
+            setOnlineModalOpen(false);
+            setOnlineErrorFa(null);
+          }}
+        />
+      )}
+
+      {authStatus === 'signed_in' && authUser && lobby && lobby.status !== 'playing' && (
+        <OnlineLobbyView
+          lobby={lobby}
+          myUid={authUser.uid}
+          chatMessages={lobbyChat}
+          noticeFa={onlineNotice}
+          onSwitchTeam={(team) => void netRef.current?.switchTeam(team)}
+          onToggleReady={() => void netRef.current?.toggleReady()}
+          onStartCountdown={() => void netRef.current?.startCountdown()}
+          onUpdateSettings={(partial: Partial<LobbySettings>) => void netRef.current?.updateSettings(partial)}
+          onKickPlayer={(uid) => void netRef.current?.kickPlayer(uid)}
+          onSendQuickChat={(text) => void netRef.current?.sendQuickChat(text)}
+          onLeaveLobby={() => void handleLeaveLobby()}
         />
       )}
 

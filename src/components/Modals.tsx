@@ -681,7 +681,7 @@ export function ScoreboardTable({ hud, onClose, title = 'جدول امتیازا
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-2xl max-h-[92vh] overflow-y-auto modal-scroll p-4 sm:p-5"
+        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto modal-scroll p-3 sm:p-5"
       >
         <h2 className="text-2xl font-black text-[#FFD54F] comic-outline text-center mb-3">
           {title} — {hud.mapNameFa}

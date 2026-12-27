@@ -226,7 +226,7 @@ export function Hud({
           </div>
         </div>
 
-        {/* Top-center: CS-style 4v4 round scoreboard + phase timer + Buy Phase controls */}
+        {/* Top-center: CS-style 5v5 round scoreboard + phase timer + Buy Phase controls */}
         <div className="flex flex-col items-center gap-1">
           <div className="flex items-center gap-1.5 comic-box bg-[#FFFDF2]/95 rounded-2xl px-2.5 py-1">
             <div className="flex items-center gap-1 text-[#0984E3]">

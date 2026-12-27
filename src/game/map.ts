@@ -106,12 +106,14 @@ function buildHarborMap(): ArenaMapData {
     { x: -6, y: 0, z: 27.5, yaw: 0 },
     { x: 6, y: 0, z: 27.5, yaw: 0 },
     { x: -12.5, y: 0, z: 27.5, yaw: 0 },
+    { x: 12.5, y: 0, z: 27.5, yaw: 0 },
   ];
   const redSpawns: SpawnPoint[] = [
     { x: 0, y: 0, z: -19.5, yaw: Math.PI },
     { x: -6, y: 0, z: -27.5, yaw: Math.PI },
     { x: 6, y: 0, z: -27.5, yaw: Math.PI },
     { x: 12.5, y: 0, z: -27.5, yaw: Math.PI },
+    { x: -12.5, y: 0, z: -27.5, yaw: Math.PI },
   ];
 
   const waypoints: WaypointNode[] = [
@@ -231,12 +233,14 @@ function buildDesertMap(): ArenaMapData {
     { x: -6, y: 0, z: 27, yaw: 0 },
     { x: 6, y: 0, z: 27, yaw: 0 },
     { x: -13, y: 0, z: 24, yaw: 0 },
+    { x: 13, y: 0, z: 24, yaw: 0 },
   ];
   const redSpawns: SpawnPoint[] = [
     { x: 0, y: 0, z: -26, yaw: Math.PI },
     { x: -6, y: 0, z: -27, yaw: Math.PI },
     { x: 6, y: 0, z: -27, yaw: Math.PI },
     { x: 13, y: 0, z: -24, yaw: Math.PI },
+    { x: -13, y: 0, z: -24, yaw: Math.PI },
   ];
 
   const waypoints: WaypointNode[] = [
@@ -331,12 +335,14 @@ function buildIndustrialMap(): ArenaMapData {
     { x: -8, y: 0, z: 26, yaw: 0 },
     { x: 8, y: 0, z: 26, yaw: 0 },
     { x: -16, y: 0, z: 24, yaw: 0 },
+    { x: 16, y: 0, z: 24, yaw: 0 },
   ];
   const redSpawns: SpawnPoint[] = [
     { x: 0, y: 0, z: -25, yaw: Math.PI },
     { x: -8, y: 0, z: -26, yaw: Math.PI },
     { x: 8, y: 0, z: -26, yaw: Math.PI },
     { x: 16, y: 0, z: -24, yaw: Math.PI },
+    { x: -16, y: 0, z: -24, yaw: Math.PI },
   ];
 
   const waypoints: WaypointNode[] = [

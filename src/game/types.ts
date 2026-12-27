@@ -352,6 +352,7 @@ export const BLUE_BOT_ROSTER = [
   { nameFa: 'آرش', bodyColor: 0x2980b9, trimColor: 0x74b9ff, hex: '#2980b9' },
   { nameFa: 'رهام', bodyColor: 0x16a085, trimColor: 0x55efc4, hex: '#16a085' },
   { nameFa: 'فرهاد', bodyColor: 0x0984e3, trimColor: 0xffeaa7, hex: '#0984e3' },
+  { nameFa: 'پویا', bodyColor: 0x00a8cc, trimColor: 0x81ecec, hex: '#00a8cc' },
 ];
 
 export const RED_BOT_ROSTER = [
@@ -359,6 +360,7 @@ export const RED_BOT_ROSTER = [
   { nameFa: 'سهراب', bodyColor: 0xc0392b, trimColor: 0xff9f43, hex: '#c0392b' },
   { nameFa: 'سیاوش', bodyColor: 0x8e44ad, trimColor: 0xff6b81, hex: '#8e44ad' },
   { nameFa: 'بهرام', bodyColor: 0xd35400, trimColor: 0xfdcb6e, hex: '#d35400' },
+  { nameFa: 'فریدون', bodyColor: 0xb33939, trimColor: 0xf8a5c2, hex: '#b33939' },
 ];
 
 export const DIFFICULTY_META: { id: BotDifficulty; labelFa: string; descFa: string }[] = [

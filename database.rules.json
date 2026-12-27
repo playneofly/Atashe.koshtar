@@ -1,0 +1,93 @@
+{
+  "rules": {
+    "lobbies": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && !data.exists() && newData.exists() && newData.child('hostUid').val() === auth.uid",
+        "meta": {
+          ".write": "auth != null && (root.child('lobbies/' + $code + '/hostUid').val() === auth.uid || !root.child('lobbies/' + $code + '/hostUid').exists())"
+        },
+        "hostUid": {
+          ".write": "auth != null && (data.val() === auth.uid || !root.child('lobbies/' + $code + '/players/' + data.val()).exists())",
+          ".validate": "newData.isString() && root.child('lobbies/' + $code + '/players/' + newData.val()).exists()"
+        },
+        "status": {
+          ".write": "auth != null && (root.child('lobbies/' + $code + '/hostUid').val() === auth.uid)",
+          ".validate": "newData.val() === 'lobby' || newData.val() === 'countdown' || newData.val() === 'loading' || newData.val() === 'playing' || newData.val() === 'ended'"
+        },
+        "countdownEndsAt": {
+          ".write": "auth != null && root.child('lobbies/' + $code + '/hostUid').val() === auth.uid",
+          ".validate": "newData.isNumber() || !newData.exists()"
+        },
+        "settings": {
+          ".write": "auth != null && root.child('lobbies/' + $code + '/hostUid').val() === auth.uid",
+          "mapId": {
+            ".validate": "newData.val() === 'harbor' || newData.val() === 'desert' || newData.val() === 'industrial'"
+          },
+          "roundsToWin": {
+            ".validate": "newData.isNumber() && newData.val() >= 3 && newData.val() <= 16"
+          },
+          "fillBots": {
+            ".validate": "newData.isBoolean()"
+          },
+          "botDifficulty": {
+            ".validate": "newData.val() === 'easy' || newData.val() === 'medium' || newData.val() === 'hard' || newData.val() === 'pro'"
+          },
+          "friendlyFire": {
+            ".validate": "newData.isBoolean()"
+          }
+        },
+        "players": {
+          "$uid": {
+            ".write": "auth != null && ($uid === auth.uid || root.child('lobbies/' + $code + '/hostUid').val() === auth.uid)",
+            ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'name', 'team', 'ready', 'joinedAt']) && newData.child('uid').val() === $uid && (newData.child('team').val() === 'blue' || newData.child('team').val() === 'red') && newData.child('name').isString() && newData.child('name').val().length <= 64 && newData.child('ready').isBoolean())"
+          }
+        },
+        "kicked": {
+          "$uid": {
+            ".write": "auth != null && root.child('lobbies/' + $code + '/hostUid').val() === auth.uid",
+            ".validate": "newData.isBoolean() || !newData.exists()"
+          }
+        },
+        "chat": {
+          "$msgId": {
+            ".write": "auth != null && !data.exists() && newData.child('uid').val() === auth.uid",
+            ".validate": "newData.hasChildren(['uid', 'name', 'text', 'ts']) && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 120"
+          }
+        },
+        "signals": {
+          "$toUid": {
+            ".read": "auth != null && $toUid === auth.uid",
+            "$sigId": {
+              ".write": "auth != null && ($toUid === auth.uid || (!data.exists() && newData.child('from').val() === auth.uid))",
+              ".validate": "!newData.exists() || (newData.hasChildren(['from', 'type', 'ts']) && newData.child('from').val() === auth.uid)"
+            }
+          }
+        },
+        "relay": {
+          "$msgId": {
+            ".write": "auth != null && newData.child('from').val() === auth.uid",
+            ".validate": "!newData.exists() || (newData.hasChildren(['from', 'kind', 'ts']) && newData.child('from').isString())"
+          }
+        },
+        "inputs": {
+          "$uid": {
+            ".read": "auth != null && ($uid === auth.uid || root.child('lobbies/' + $code + '/hostUid').val() === auth.uid)",
+            ".write": "auth != null && $uid === auth.uid"
+          }
+        },
+        "hostSnapshot": {
+          ".write": "auth != null && root.child('lobbies/' + $code + '/hostUid').val() === auth.uid"
+        },
+        "playerStates": {
+          "$uid": {
+            ".write": "auth != null && ($uid === auth.uid || root.child('lobbies/' + $code + '/hostUid').val() === auth.uid)"
+          }
+        },
+        "matchState": {
+          ".write": "auth != null && root.child('lobbies/' + $code + '/hostUid').val() === auth.uid"
+        }
+      }
+    }
+  }
+}
