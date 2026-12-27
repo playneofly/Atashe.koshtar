@@ -77,28 +77,101 @@ export const WEAPON_SOUND_PROFILES: Record<string, WeaponSoundProfile> = {
 export class FpsAudio {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private masterGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private muted = false;
+  private autoUnlockBound = false;
 
-  public unlock(): void {
-    if (this.muted) return;
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
-      const len = Math.floor(this.ctx.sampleRate * 1.1);
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+  constructor() {
+    this.bindAutoUnlock();
+  }
+
+  private bindAutoUnlock(): void {
+    if (this.autoUnlockBound || typeof window === 'undefined') return;
+    this.autoUnlockBound = true;
+    const onGesture = () => {
+      this.unlock();
+      if (this.ctx && this.ctx.state === 'running') {
+        window.removeEventListener('pointerdown', onGesture);
+        window.removeEventListener('touchstart', onGesture);
+        window.removeEventListener('keydown', onGesture);
+      }
+    };
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('touchstart', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
+  }
+
+  private ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (!this.noiseBuffer) {
+      const len = Math.floor(ctx.sampleRate * 1.1);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuffer = buf;
     }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+    return this.noiseBuffer;
+  }
+
+  private getOutput(ctx: AudioContext): AudioNode {
+    if (!this.masterGain) {
+      const gain = ctx.createGain();
+      gain.gain.value = this.muted ? 0 : 1.28;
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -14;
+        comp.knee.value = 12;
+        comp.ratio.value = 6;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.12;
+        comp.connect(gain);
+        gain.connect(ctx.destination);
+        this.compressor = comp;
+      } else {
+        gain.connect(ctx.destination);
+      }
+      this.masterGain = gain;
+    }
+    return this.compressor ?? this.masterGain ?? ctx.destination;
+  }
+
+  public unlock(): void {
+    if (typeof window === 'undefined') return;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        return;
+      }
+      this.ensureNoiseBuffer(this.ctx);
+      this.getOutput(this.ctx);
+    }
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {});
+      // Play a 1-sample silent wake-up buffer to unlock iOS/Android hardware audio output
+      try {
+        const silent = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+        const src = this.ctx.createBufferSource();
+        src.buffer = silent;
+        src.connect(this.ctx.destination);
+        src.start(0);
+      } catch {
+        // ignore
+      }
     }
   }
 
   public setMuted(m: boolean): void {
     this.muted = m;
+    if (this.masterGain) {
+      this.masterGain.gain.value = m ? 0 : 1.28;
+    }
+    if (!m) {
+      this.unlock();
+    }
   }
 
   public isMuted(): boolean {
@@ -106,7 +179,14 @@ export class FpsAudio {
   }
 
   private ready(): AudioContext | null {
-    if (this.muted || !this.ctx || this.ctx.state !== 'running') return null;
+    if (this.muted) return null;
+    if (!this.ctx) {
+      this.unlock();
+    }
+    if (!this.ctx) return null;
+    if (this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {});
+    }
     return this.ctx;
   }
 
@@ -116,13 +196,14 @@ export class FpsAudio {
   }
 
   private makeBus(ctx: AudioContext, pan = 0): AudioNode {
+    const dest = this.getOutput(ctx);
     if (typeof ctx.createStereoPanner === 'function') {
       const panner = ctx.createStereoPanner();
       panner.pan.value = Math.max(-1, Math.min(1, pan));
-      panner.connect(ctx.destination);
+      panner.connect(dest);
       return panner;
     }
-    return ctx.destination;
+    return dest;
   }
 
   /**
@@ -236,8 +317,9 @@ export class FpsAudio {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.toneOut(ctx, ctx.destination, t, 'square', this.jit(1950), this.jit(900), 0.018, 0.12);
-    this.noiseOut(ctx, ctx.destination, t, 0.018, 3200, 2.2, 0.06);
+    const out = this.getOutput(ctx);
+    this.toneOut(ctx, out, t, 'square', this.jit(1950), this.jit(900), 0.018, 0.12);
+    this.noiseOut(ctx, out, t, 0.018, 3200, 2.2, 0.06);
   }
 
   public playFootstep(sprinting = false, pan = 0): void {
@@ -277,14 +359,15 @@ export class FpsAudio {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
     if (ok) {
-      this.noiseOut(ctx, ctx.destination, t, 0.032, 2900, 1.4, 0.14);
-      this.toneOut(ctx, ctx.destination, t, 'triangle', 740, 990, 0.07, 0.17);
-      this.toneOut(ctx, ctx.destination, t + 0.055, 'sine', 1175, 1568, 0.13, 0.18);
-      this.toneOut(ctx, ctx.destination, t + 0.095, 'sine', 1568, 1760, 0.11, 0.1);
+      this.noiseOut(ctx, out, t, 0.032, 2900, 1.4, 0.14);
+      this.toneOut(ctx, out, t, 'triangle', 740, 990, 0.07, 0.17);
+      this.toneOut(ctx, out, t + 0.055, 'sine', 1175, 1568, 0.13, 0.18);
+      this.toneOut(ctx, out, t + 0.095, 'sine', 1568, 1760, 0.11, 0.1);
     } else {
-      this.toneOut(ctx, ctx.destination, t, 'sawtooth', 190, 125, 0.1, 0.13);
-      this.toneOut(ctx, ctx.destination, t + 0.07, 'sawtooth', 150, 95, 0.12, 0.11);
+      this.toneOut(ctx, out, t, 'sawtooth', 190, 125, 0.1, 0.13);
+      this.toneOut(ctx, out, t + 0.07, 'sawtooth', 150, 95, 0.12, 0.11);
     }
   }
 
@@ -292,23 +375,25 @@ export class FpsAudio {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.toneOut(ctx, ctx.destination, t, 'triangle', 520, 740, 0.06, 0.08);
-    this.toneOut(ctx, ctx.destination, t + 0.12, 'triangle', 680, 480, 0.06, 0.07);
+    const out = this.getOutput(ctx);
+    this.toneOut(ctx, out, t, 'triangle', 520, 740, 0.06, 0.08);
+    this.toneOut(ctx, out, t + 0.12, 'triangle', 680, 480, 0.06, 0.07);
   }
 
   public playHitMarker(headshot: boolean, kill: boolean): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
     if (headshot) {
       // Iconic crisp metallic headshot ding!
-      this.toneOut(ctx, ctx.destination, t, 'triangle', 1480, 1860, 0.09, 0.24);
-      this.toneOut(ctx, ctx.destination, t + 0.025, 'sine', 2480, 2320, 0.18, 0.22);
+      this.toneOut(ctx, out, t, 'triangle', 1480, 1860, 0.09, 0.24);
+      this.toneOut(ctx, out, t + 0.025, 'sine', 2480, 2320, 0.18, 0.22);
     } else {
-      this.toneOut(ctx, ctx.destination, t, 'triangle', 680, 460, 0.045, 0.14);
+      this.toneOut(ctx, out, t, 'triangle', 680, 460, 0.045, 0.14);
     }
     if (kill) {
-      this.toneOut(ctx, ctx.destination, t + 0.055, 'sine', 880, 1320, 0.16, 0.18);
+      this.toneOut(ctx, out, t + 0.055, 'sine', 880, 1320, 0.16, 0.18);
     }
   }
 
@@ -316,6 +401,7 @@ export class FpsAudio {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
     const notes =
       streak >= 4
         ? [523, 659, 784, 1046, 1318]
@@ -323,7 +409,7 @@ export class FpsAudio {
           ? [523, 659, 784, 1046]
           : [523, 659, 784];
     notes.forEach((hz, i) => {
-      this.toneOut(ctx, ctx.destination, t + i * 0.065, 'triangle', hz, hz * 1.02, 0.22, 0.15);
+      this.toneOut(ctx, out, t + i * 0.065, 'triangle', hz, hz * 1.02, 0.22, 0.15);
     });
   }
 
@@ -341,63 +427,67 @@ export class FpsAudio {
   public playSwitch(): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.toneOut(ctx, ctx.destination, ctx.currentTime, 'sine', 300, 520, 0.06, 0.09);
+    this.toneOut(ctx, this.getOutput(ctx), ctx.currentTime, 'sine', 300, 520, 0.06, 0.09);
   }
 
   public playScope(on: boolean): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.toneOut(ctx, ctx.destination, ctx.currentTime, 'sine', on ? 420 : 620, on ? 720 : 380, 0.075, 0.1);
+    this.toneOut(ctx, this.getOutput(ctx), ctx.currentTime, 'sine', on ? 420 : 620, on ? 720 : 380, 0.075, 0.1);
   }
 
   public playJump(): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.toneOut(ctx, ctx.destination, ctx.currentTime, 'sine', 190, 420, 0.1, 0.12);
+    this.toneOut(ctx, this.getOutput(ctx), ctx.currentTime, 'sine', 190, 420, 0.1, 0.12);
   }
 
   public playSlide(): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.noiseOut(ctx, ctx.destination, ctx.currentTime, 0.34, 680, 0.8, 0.18);
+    this.noiseOut(ctx, this.getOutput(ctx), ctx.currentTime, 0.34, 680, 0.8, 0.18);
   }
 
   public playLand(hard: boolean): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.toneOut(ctx, ctx.destination, ctx.currentTime, 'sine', hard ? 120 : 95, 38, hard ? 0.13 : 0.07, hard ? 0.18 : 0.09);
+    this.toneOut(ctx, this.getOutput(ctx), ctx.currentTime, 'sine', hard ? 120 : 95, 38, hard ? 0.13 : 0.07, hard ? 0.18 : 0.09);
   }
 
   public playHurt(): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.toneOut(ctx, ctx.destination, t, 'sawtooth', 220, 72, 0.16, 0.22);
-    this.noiseOut(ctx, ctx.destination, t, 0.09, 650, 0.9, 0.15);
+    const out = this.getOutput(ctx);
+    this.toneOut(ctx, out, t, 'sawtooth', 220, 72, 0.16, 0.22);
+    this.noiseOut(ctx, out, t, 0.09, 650, 0.9, 0.15);
   }
 
   public playRoundStart(): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.toneOut(ctx, ctx.destination, t, 'triangle', 440, 460, 0.14, 0.14);
-    this.toneOut(ctx, ctx.destination, t + 0.08, 'triangle', 659, 680, 0.22, 0.16);
+    const out = this.getOutput(ctx);
+    this.toneOut(ctx, out, t, 'triangle', 440, 460, 0.14, 0.14);
+    this.toneOut(ctx, out, t + 0.08, 'triangle', 659, 680, 0.22, 0.16);
   }
 
   public playRoundEnd(won: boolean): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
     const seq = won ? [523, 659, 784] : [330, 294, 220];
-    seq.forEach((f, i) => this.toneOut(ctx, ctx.destination, t + i * 0.11, 'triangle', f, f * 1.01, 0.24, 0.16));
+    seq.forEach((f, i) => this.toneOut(ctx, out, t + i * 0.11, 'triangle', f, f * 1.01, 0.24, 0.16));
   }
 
   public playMatchEnd(won: boolean): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
     const seq = won ? [523, 659, 784, 1046] : [330, 294, 247, 196];
-    seq.forEach((f, i) => this.toneOut(ctx, ctx.destination, t + i * 0.12, 'triangle', f, f * 1.01, 0.28, 0.18));
+    seq.forEach((f, i) => this.toneOut(ctx, out, t + i * 0.12, 'triangle', f, f * 1.01, 0.28, 0.18));
   }
 
   public playBombBeep(urgency01: number, vol = 0.22, pan = 0): void {
@@ -414,8 +504,9 @@ export class FpsAudio {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
     [660, 880, 1320].forEach((f, i) => {
-      this.toneOut(ctx, ctx.destination, t + i * 0.08, 'triangle', f, f * 1.02, 0.14, 0.2);
+      this.toneOut(ctx, out, t + i * 0.08, 'triangle', f, f * 1.02, 0.14, 0.2);
     });
   }
 
@@ -434,22 +525,24 @@ export class FpsAudio {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.noiseOut(ctx, ctx.destination, t, heavy ? 0.16 : 0.1, heavy ? 1750 : 2500, 1.1, heavy ? 0.24 : 0.18);
-    this.toneOut(ctx, ctx.destination, t, 'triangle', heavy ? 420 : 620, heavy ? 140 : 240, heavy ? 0.14 : 0.08, 0.14);
+    const out = this.getOutput(ctx);
+    this.noiseOut(ctx, out, t, heavy ? 0.16 : 0.1, heavy ? 1750 : 2500, 1.1, heavy ? 0.24 : 0.18);
+    this.toneOut(ctx, out, t, 'triangle', heavy ? 420 : 620, heavy ? 140 : 240, heavy ? 0.14 : 0.08, 0.14);
   }
 
   public playKnifeHit(flesh: boolean): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
     if (flesh) {
-      this.toneOut(ctx, ctx.destination, t, 'sawtooth', 190, 58, 0.12, 0.24);
-      this.noiseOut(ctx, ctx.destination, t, 0.09, 980, 0.8, 0.2);
+      this.toneOut(ctx, out, t, 'sawtooth', 190, 58, 0.12, 0.24);
+      this.noiseOut(ctx, out, t, 0.09, 980, 0.8, 0.2);
     } else {
       // Metallic spark clang on wall/crate
-      this.toneOut(ctx, ctx.destination, t, 'sine', 2400, 1950, 0.18, 0.16);
-      this.toneOut(ctx, ctx.destination, t + 0.01, 'triangle', 3250, 2800, 0.12, 0.11);
-      this.noiseOut(ctx, ctx.destination, t, 0.045, 3600, 1.8, 0.12);
+      this.toneOut(ctx, out, t, 'sine', 2400, 1950, 0.18, 0.16);
+      this.toneOut(ctx, out, t + 0.01, 'triangle', 3250, 2800, 0.12, 0.11);
+      this.noiseOut(ctx, out, t, 0.045, 3600, 1.8, 0.12);
     }
   }
 
@@ -458,13 +551,14 @@ export class FpsAudio {
     if (!ctx) return;
     const t = ctx.currentTime;
     const hz = 520 + (step % 10) * 48;
-    this.toneOut(ctx, ctx.destination, t, 'sine', hz, hz * 1.12, 0.055, 0.12);
+    this.toneOut(ctx, this.getOutput(ctx), t, 'sine', hz, hz * 1.12, 0.055, 0.12);
   }
 
   public playDrawWin(tier: SkinTier): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
     const notes =
       tier === 'mythic'
         ? [523, 659, 784, 1046, 1318, 1568]
@@ -474,7 +568,7 @@ export class FpsAudio {
             ? [440, 554, 659, 880]
             : [440, 554, 659];
     notes.forEach((hz, i) => {
-      this.toneOut(ctx, ctx.destination, t + i * 0.08, 'triangle', hz, hz * 1.015, 0.26, 0.18);
+      this.toneOut(ctx, out, t + i * 0.08, 'triangle', hz, hz * 1.015, 0.26, 0.18);
     });
   }
 
@@ -511,9 +605,9 @@ export class FpsAudio {
     q: number,
     vol: number,
   ): void {
-    if (!this.noiseBuffer) return;
+    const buf = this.ensureNoiseBuffer(ctx);
     const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
+    src.buffer = buf;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(Math.max(120, filterHz), startTime);
