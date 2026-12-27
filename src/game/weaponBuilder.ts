@@ -636,7 +636,7 @@ export function buildKnifeRig(
     normalScale: new THREE.Vector2(0.32, 0.32),
   });
 
-  const knifeMesh = buildDetailedKnifeModel(knife, bladeMat, handleMat, accentMat, darkSteelMat);
+  const knifeMesh = buildDetailedKnifeModel(knife, bladeMat, handleMat, accentMat, darkSteelMat, skin);
   weaponPivot.add(knifeMesh);
 
   const muzzlePoint = new THREE.Object3D();
