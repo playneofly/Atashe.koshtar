@@ -33,7 +33,57 @@ export interface HeroBuildResult {
   };
   /** Optional AWP Saturn dynamic parts populated only when awp_saturn is built */
   galaxyCoreGroup?: THREE.Group | null;
+  saturnRingGroup?: THREE.Group | null;
+  saturnPlanetsGroup?: THREE.Group | null;
   animatedNebulaTex?: THREE.Texture | null;
+}
+
+export const SATURN_KILL_FX_CONFIG = {
+  durationSec: 1.45,
+  ringColor: 0xffd54f,
+  nebulaColor: 0xa855f7,
+  coreColor: 0xe879f9,
+  starColor: 0xffffff,
+  ringStartRadius: 0.16,
+  ringEndRadius: 2.35,
+  starBurstCount: 28,
+  miniPlanetCount: 4,
+} as const;
+
+/**
+ * Computes the mythic AWP Saturn mid-air floating inspect pose and expands
+ * its miniature Saturn rings and orbiting planets around the weapon.
+ */
+export function updateSaturnInspectPose(
+  result: HeroBuildResult,
+  inspectProgress01: number,
+  elapsedSec: number,
+): { floatY: number; rotY: number; rotX: number; rotZ: number } {
+  const p = Math.max(0, Math.min(1, inspectProgress01));
+  // Smooth bell curve: rises smoothly into mid-air, hovers & orbits, returns to rest
+  const envelope = Math.sin(p * Math.PI);
+  const floatY = envelope * 0.11 + Math.sin(elapsedSec * 3.1) * 0.012 * envelope;
+  const rotY = envelope * (Math.PI * 0.22 + Math.sin(p * Math.PI * 2) * 0.55);
+  const rotX = envelope * (0.14 + Math.cos(elapsedSec * 2.1) * 0.07);
+  const rotZ = envelope * (-0.18 + Math.sin(elapsedSec * 2.6) * 0.08);
+
+  if (result.galaxyCoreGroup) {
+    result.galaxyCoreGroup.rotation.x = elapsedSec * (1.2 + envelope * 3.2);
+  }
+  if (result.saturnRingGroup) {
+    const scale = 1 + envelope * 0.55;
+    result.saturnRingGroup.scale.setScalar(scale);
+    result.saturnRingGroup.rotation.y = elapsedSec * (0.65 + envelope * 1.85);
+    result.saturnRingGroup.rotation.z = 0.28 + Math.sin(elapsedSec * 1.4) * 0.12 * envelope;
+  }
+  if (result.saturnPlanetsGroup) {
+    const orbitScale = 0.45 + envelope * 0.95;
+    result.saturnPlanetsGroup.scale.setScalar(orbitScale);
+    result.saturnPlanetsGroup.rotation.y = elapsedSec * (0.9 + envelope * 2.1);
+    result.saturnPlanetsGroup.rotation.x = 0.18 + Math.sin(elapsedSec * 1.8) * 0.14;
+  }
+
+  return { floatY, rotY, rotX, rotZ };
 }
 
 function addPart(
@@ -677,6 +727,7 @@ export function buildM4A4Hero(
 
 // ============================================================================
 // 3. AWP (Arctic Warfare Thumbhole Chassis, Fluted Barrel, Baffled Brake, Scope)
+//    + ULTRA Mythic `awp_saturn` Overhaul (Orbital Rings, Planets, Filigree)
 // ============================================================================
 export function buildAWPHero(
   parent: THREE.Object3D,
@@ -820,8 +871,10 @@ export function buildAWPHero(
   addPart(parent, new THREE.CircleGeometry(0.02, 16), mats.glassMat, 0, sightHeightY, -0.012);
   addPart(parent, new THREE.CircleGeometry(0.024, 16), mats.glassMat, 0, sightHeightY, -0.406, 0, Math.PI);
 
-  // Preserve Mythic AWP Saturn showcase parts (constellations, spinning galaxy core, crystal brake prongs)
+  // Preserve & SUPERCHARGE Mythic AWP Saturn showcase parts
   let galaxyCoreGroup: THREE.Group | null = null;
+  let saturnRingGroup: THREE.Group | null = null;
+  let saturnPlanetsGroup: THREE.Group | null = null;
   let animatedNebulaTex: THREE.Texture | null = null;
 
   if (isSaturnAwp) {
@@ -830,24 +883,38 @@ export function buildAWPHero(
       map: textures?.saturnNebulaTex ?? null,
       emissiveMap: textures?.saturnNebulaTex ?? null,
       emissive: 0xa855f7,
-      emissiveIntensity: 0.65,
-      metalness: 0.55,
-      roughness: 0.16,
+      emissiveIntensity: 0.72,
+      metalness: 0.58,
+      roughness: 0.14,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
+      clearcoatRoughness: 0.06,
     });
     animatedNebulaTex = textures?.saturnNebulaTex ?? null;
 
     const crystalMat = new THREE.MeshPhysicalMaterial({
       color: 0xd8b4fe,
       emissive: 0x9333ea,
-      emissiveIntensity: 0.78,
+      emissiveIntensity: 0.85,
       metalness: 0.35,
       roughness: 0.08,
       clearcoat: 1.0,
       reflectivity: 1.0,
     });
 
+    const goldRingMat = new THREE.MeshStandardMaterial({
+      color: 0xffd54f,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.65,
+      metalness: 0.92,
+      roughness: 0.18,
+    });
+
+    const cosmicGlowCyan = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+    const corePlasmaMat = new THREE.MeshBasicMaterial({ color: 0xe879f9 });
+    const miniRingMat = new THREE.MeshBasicMaterial({ color: 0xffd54f });
+    const miniStarMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    // Layered cosmic armor plates + filigree trim + nebula core strips
     const sideArmorPts: [number, number][] = [
       [-0.02, -0.042],
       [0.39, -0.036],
@@ -858,9 +925,21 @@ export function buildAWPHero(
     ];
     [-bW * 0.54, bW * 0.54].forEach((ax) => {
       addPart(parent, extrudeSideProfile(sideArmorPts, 0.012, { bevelThickness: 0.0024, bevelSize: 0.002 }), chassisMat, ax, 0, 0);
-      addPart(parent, beveledBoxGeo(0.006, 0.022, 0.32, 0.001), nebulaMat, ax * 1.06, 0.016, -0.24);
-      addPart(parent, beveledBoxGeo(0.008, 0.006, 0.38, 0.001), mats.accentMat, ax * 1.08, 0.004, -0.22);
+      addPart(parent, beveledBoxGeo(0.006, 0.024, 0.34, 0.001), nebulaMat, ax * 1.07, 0.016, -0.24);
+      addPart(parent, beveledBoxGeo(0.0085, 0.006, 0.4, 0.001), goldRingMat, ax * 1.1, 0.004, -0.22);
+      // Secondary filigree chevron crest along forend
+      addPart(parent, beveledBoxGeo(0.0065, 0.014, 0.085, 0.0012), mats.accentMat, ax * 1.09, -0.018, -0.42, 0.16);
     });
+
+    // Glowing starfield barrel collar ribs along heavy fluted barrel
+    for (let br = 0; br < 4; br++) {
+      addPart(parent, new THREE.TorusGeometry(0.0175, 0.0026, 8, 18), br % 2 === 0 ? goldRingMat : crystalMat, 0, 0.032, -0.56 - br * 0.085);
+    }
+
+    // Glowing celestial rings on telescopic scope objective & ocular bells
+    addPart(parent, new THREE.TorusGeometry(0.0325, 0.0028, 8, 22), goldRingMat, 0, sightHeightY, -0.405);
+    addPart(parent, new THREE.TorusGeometry(0.032, 0.0018, 6, 22), corePlasmaMat, 0, sightHeightY, -0.355);
+    addPart(parent, new THREE.TorusGeometry(0.0272, 0.0024, 8, 20), goldRingMat, 0, sightHeightY, -0.018);
 
     // Glowing spinning mini-galaxy core chamber
     const coreChamber = new THREE.Group();
@@ -874,17 +953,14 @@ export function buildAWPHero(
       depthWrite: false,
       clearcoat: 1,
     });
-    const corePlasmaMat = new THREE.MeshBasicMaterial({ color: 0xe879f9 });
-    const miniRingMat = new THREE.MeshBasicMaterial({ color: 0xffd54f });
-    const miniStarMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
     galaxyCoreGroup = new THREE.Group();
     markAnimated(galaxyCoreGroup, animatedSet);
     [-bW * 0.64, bW * 0.64].forEach((cx) => {
       const sign = cx < 0 ? -1 : 1;
-      addPart(coreChamber, new THREE.TorusGeometry(0.03, 0.005, 8, 20), mats.accentMat, cx, 0, 0, 0, Math.PI / 2);
+      addPart(coreChamber, new THREE.TorusGeometry(0.032, 0.0052, 8, 22), goldRingMat, cx, 0, 0, 0, Math.PI / 2);
       addPart(coreChamber, new THREE.CylinderGeometry(0.028, 0.028, 0.007, 14), mats.darkMetalMat, cx - sign * 0.004, 0, 0, 0, 0, Math.PI / 2);
-      addPart(coreChamber, new THREE.SphereGeometry(0.01, 10, 10), corePlasmaMat, cx + sign * 0.002, 0, 0);
+      addPart(coreChamber, new THREE.SphereGeometry(0.011, 10, 10), corePlasmaMat, cx + sign * 0.002, 0, 0);
       const dome = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 8), coreDomMat);
       dome.position.set(cx + sign * 0.003, 0, 0);
       dome.scale.set(0.32, 1, 1);
@@ -893,11 +969,11 @@ export function buildAWPHero(
       const subGal = new THREE.Group();
       subGal.position.set(cx, 0, 0);
       subGal.rotation.y = Math.PI / 2;
-      addPart(subGal, new THREE.TorusGeometry(0.02, 0.0018, 6, 18), miniRingMat, 0, 0, 0, 0.45, 0.25, 0);
-      addPart(subGal, new THREE.TorusGeometry(0.014, 0.0014, 5, 14), corePlasmaMat, 0, 0, 0, -0.5, 0.35, 0);
-      for (let s = 0; s < 5; s++) {
-        const sa = (s / 5) * Math.PI * 2;
-        addPart(subGal, new THREE.SphereGeometry(0.002, 5, 5), miniStarMat, Math.cos(sa) * 0.018, Math.sin(sa) * 0.018, (s % 2 === 0 ? 1 : -1) * 0.003);
+      addPart(subGal, new THREE.TorusGeometry(0.021, 0.002, 6, 18), miniRingMat, 0, 0, 0, 0.45, 0.25, 0);
+      addPart(subGal, new THREE.TorusGeometry(0.0145, 0.0015, 5, 14), corePlasmaMat, 0, 0, 0, -0.5, 0.35, 0);
+      for (let s = 0; s < 6; s++) {
+        const sa = (s / 6) * Math.PI * 2;
+        addPart(subGal, new THREE.SphereGeometry(0.0022, 5, 5), miniStarMat, Math.cos(sa) * 0.019, Math.sin(sa) * 0.019, (s % 2 === 0 ? 1 : -1) * 0.003);
       }
       galaxyCoreGroup!.add(subGal);
     });
@@ -905,25 +981,70 @@ export function buildAWPHero(
     parent.add(coreChamber);
     markAnimated(coreChamber, animatedSet);
 
-    // Crystal brake prongs around hollow bore
+    // Multi-layered tilted Saturn orbital halo around mid-chassis (expands on inspect!)
+    saturnRingGroup = new THREE.Group();
+    saturnRingGroup.position.set(0, 0.032, -0.26);
+    saturnRingGroup.rotation.set(0.24, 0, 0.28);
+    addPart(saturnRingGroup, new THREE.TorusGeometry(0.115, 0.0042, 8, 36), goldRingMat, 0, 0, 0, Math.PI / 2);
+    addPart(saturnRingGroup, new THREE.TorusGeometry(0.132, 0.0024, 6, 36), corePlasmaMat, 0, 0, 0, Math.PI / 2);
+    addPart(saturnRingGroup, new THREE.TorusGeometry(0.148, 0.0016, 6, 36), cosmicGlowCyan, 0, 0, 0, Math.PI / 2);
+    for (let st = 0; st < 8; st++) {
+      const a = (st / 8) * Math.PI * 2;
+      addPart(saturnRingGroup, new THREE.OctahedronGeometry(0.0055, 0), st % 2 === 0 ? miniStarMat : miniRingMat, Math.cos(a) * 0.132, 0, Math.sin(a) * 0.132);
+    }
+    parent.add(saturnRingGroup);
+    markAnimated(saturnRingGroup, animatedSet);
+
+    // Miniature orbiting planets solar-system group (deploys wide on inspect!)
+    saturnPlanetsGroup = new THREE.Group();
+    saturnPlanetsGroup.position.set(0, 0.04, -0.22);
+    const planetSpecs: { r: number; orbitR: number; ang: number; y: number; color: number; emissive: number; hasRing?: boolean }[] = [
+      { r: 0.014, orbitR: 0.165, ang: 0.4, y: 0.025, color: 0xfde047, emissive: 0xd97706, hasRing: true },
+      { r: 0.009, orbitR: 0.138, ang: 2.1, y: -0.022, color: 0x67e8f9, emissive: 0x0891b2 },
+      { r: 0.011, orbitR: 0.182, ang: 3.7, y: 0.038, color: 0xd8b4fe, emissive: 0x9333ea },
+      { r: 0.0075, orbitR: 0.128, ang: 5.2, y: -0.012, color: 0xfb7185, emissive: 0xe11d48 },
+    ];
+    for (const pl of planetSpecs) {
+      const pNode = new THREE.Group();
+      pNode.position.set(Math.cos(pl.ang) * pl.orbitR, pl.y, Math.sin(pl.ang) * pl.orbitR);
+      const pMat = new THREE.MeshStandardMaterial({
+        color: pl.color,
+        emissive: pl.emissive,
+        emissiveIntensity: 0.85,
+        roughness: 0.25,
+        metalness: 0.35,
+      });
+      addPart(pNode, new THREE.SphereGeometry(pl.r, 12, 10), pMat, 0, 0, 0);
+      if (pl.hasRing) {
+        addPart(pNode, new THREE.TorusGeometry(pl.r * 1.65, 0.002, 6, 18), goldRingMat, 0, 0, 0, Math.PI * 0.42, 0.2, 0);
+      }
+      saturnPlanetsGroup.add(pNode);
+    }
+    saturnPlanetsGroup.scale.setScalar(0.45);
+    parent.add(saturnPlanetsGroup);
+    markAnimated(saturnPlanetsGroup, animatedSet);
+
+    // Crystal brake prongs + dual glowing muzzle halo rings
     const prongAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
     const bladeGeo = extrudeSideProfile(
       [
         [0, 0.004],
-        [0.068, 0.008],
-        [0.092, 0],
-        [0.056, -0.008],
+        [0.072, 0.009],
+        [0.098, 0],
+        [0.06, -0.009],
         [0, -0.006],
       ],
-      0.007,
+      0.0072,
       { bevelThickness: 0.0014, bevelSize: 0.0012 },
     );
     for (const pa of prongAngles) {
       const prong = new THREE.Mesh(bladeGeo, crystalMat);
-      prong.position.set(Math.cos(pa) * 0.027, 0.032 + Math.sin(pa) * 0.027, brakeZ - 0.015);
+      prong.position.set(Math.cos(pa) * 0.028, 0.032 + Math.sin(pa) * 0.028, brakeZ - 0.015);
       prong.rotation.z = pa;
       parent.add(prong);
     }
+    addPart(parent, new THREE.TorusGeometry(0.025, 0.0026, 8, 20), goldRingMat, 0, 0.032, brakeZ - 0.04);
+    addPart(parent, new THREE.TorusGeometry(0.019, 0.002, 6, 18), corePlasmaMat, 0, 0.032, brakeZ - 0.068);
   }
 
   return {
@@ -947,6 +1068,8 @@ export function buildAWPHero(
       leftPose: 'rifle_left',
     },
     galaxyCoreGroup,
+    saturnRingGroup,
+    saturnPlanetsGroup,
     animatedNebulaTex,
   };
 }
