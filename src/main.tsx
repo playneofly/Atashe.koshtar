@@ -7,30 +7,7 @@ const WeaponShowcaseView = lazy(() =>
   import('./components/WeaponShowcaseView.tsx').then((m) => ({ default: m.WeaponShowcaseView })),
 );
 
-declare global {
-  interface Window {
-    __APP_MOUNTED__?: boolean;
-  }
-}
-
-function dismissInitialLoader() {
-  if (typeof window !== 'undefined') {
-    window.__APP_MOUNTED__ = true;
-    try {
-      sessionStorage.removeItem('ma_boot_retried');
-    } catch {
-      // ignore
-    }
-  }
-  const loader = document.getElementById('initial-loader');
-  if (loader) {
-    loader.style.opacity = '0';
-    loader.style.pointerEvents = 'none';
-    setTimeout(() => loader.remove(), 260);
-  }
-}
-
-// Quietly unregister any legacy Workbox service worker caches so deploys never stall
+// Quietly unregister any legacy Workbox service worker caches so deploys stay fresh
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener(
     'load',
@@ -70,7 +47,7 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
       return (
         <div
           dir="rtl"
-          className="fixed inset-0 flex items-center justify-center bg-[#4FC3F7] p-4 text-center text-[#1A1820]"
+          className="fixed inset-0 flex items-center justify-center bg-[#0f172a] p-4 text-center text-[#1A1820]"
         >
           <div className="comic-box-lg bg-[#FFFDF2] rounded-3xl max-w-xs w-full p-5 flex flex-col gap-3">
             <h2 className="text-base font-black text-[#D63031]">خطا در اجرای بازی</h2>
@@ -94,8 +71,6 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
 
 const isWeaponShowcase =
   typeof window !== 'undefined' && window.location.search.includes('weaponShowcase=');
-
-dismissInitialLoader();
 
 createRoot(document.getElementById('root')!).render(
   <RootErrorBoundary>
