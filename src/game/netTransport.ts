@@ -14,7 +14,9 @@ import {
   update,
 } from 'firebase/database';
 import { CosmeticSaveState, getEquippedSkinForTarget } from './cosmetics';
-import { rtdb, User } from './firebase';
+import type { AppAuthUser } from './authHelpers';
+import { rtdb } from './firebaseRtdb';
+type User = AppAuthUser;
 import {
   areAllPlayersLoaded,
   canHostStartLobby,

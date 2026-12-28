@@ -10,5 +10,5 @@ export const GAME_CONFIG = {
     messagingSenderId: '223558551078',
     appId: '1:223558551078:web:4ae1e43dc31116a40308e7',
   },
-  authTimeoutMs: 5000, // 5s timeout so weak network or blocked Google never blocks startup
+  authTimeoutMs: 6000, // 6s timeout so weak network or blocked Google never blocks gameplay
 };

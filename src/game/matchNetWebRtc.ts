@@ -1,5 +1,5 @@
 import { onChildAdded, push, ref, remove } from 'firebase/database';
-import { rtdb } from './firebase';
+import { rtdb } from './firebaseRtdb';
 import { MatchOptionalWebRtc, MatchPlayerPose, MatchStateSnapshot, UnsubscribeFn } from './matchNet';
 
 interface SignalPayload {

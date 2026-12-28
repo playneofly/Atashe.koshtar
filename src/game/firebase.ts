@@ -1,99 +1,122 @@
-import { getApps, initializeApp } from 'firebase/app';
+import type { Auth, GoogleAuthProvider, User } from 'firebase/auth';
+import type { Firestore } from 'firebase/firestore';
 import {
-  browserLocalPersistence,
-  getAuth,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  setPersistence,
-  signInWithPopup,
-  signInWithRedirect,
-  signOut,
-  User,
-} from 'firebase/auth';
-import { getDatabase } from 'firebase/database';
-import { getFirestore } from 'firebase/firestore';
+  AppAuthUser,
+  AuthProviderKind,
+  detectInAppBrowser,
+  mapFirebaseAuthErrorFa,
+  withTimeout,
+} from './authHelpers';
 import { GAME_CONFIG } from './config';
 
 export const firebaseConfig = GAME_CONFIG.firebase;
 
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-
-export const auth = getAuth(app);
-export const db = getFirestore(app);
-export const rtdb = getDatabase(app, firebaseConfig.databaseURL);
-
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
-
+let appPromise: Promise<import('firebase/app').FirebaseApp> | null = null;
+let authPromise: Promise<Auth> | null = null;
+let dbPromise: Promise<Firestore> | null = null;
+let googleProviderInstance: GoogleAuthProvider | null = null;
 let persistencePromise: Promise<void> | null = null;
 
-export function ensureAuthPersistence(): Promise<void> {
-  if (!persistencePromise) {
-    persistencePromise = setPersistence(auth, browserLocalPersistence).catch((err) => {
-      console.warn('Auth persistence setup warning:', err);
-    });
+async function getFirebaseApp() {
+  if (!appPromise) {
+    appPromise = import('firebase/app').then((mod) =>
+      mod.getApps().length > 0 ? mod.getApps()[0] : mod.initializeApp(firebaseConfig),
+    );
   }
-  return persistencePromise;
+  return appPromise;
 }
 
-export interface InAppBrowserInfo {
-  isInApp: boolean;
-  appNameFa: string | null;
+export async function getFirebaseAuth(): Promise<Auth> {
+  if (!authPromise) {
+    authPromise = (async () => {
+      const [app, authMod] = await Promise.all([getFirebaseApp(), import('firebase/auth')]);
+      const auth = authMod.getAuth(app);
+      if (!persistencePromise) {
+        persistencePromise = withTimeout(
+          authMod.setPersistence(auth, authMod.browserLocalPersistence),
+          GAME_CONFIG.authTimeoutMs,
+          'auth-persistence',
+        ).catch((err) => {
+          console.warn('Auth persistence setup warning:', err);
+        });
+      }
+      await persistencePromise;
+      return auth;
+    })();
+  }
+  return authPromise;
 }
 
-export function detectInAppBrowser(userAgent: string): InAppBrowserInfo {
-  const ua = userAgent || '';
-  if (/Telegram|TGWebApp/i.test(ua)) return { isInApp: true, appNameFa: 'تلگرام' };
-  if (/Instagram/i.test(ua)) return { isInApp: true, appNameFa: 'اینستاگرام' };
-  if (/FBAN|FBAV|FB_IAB|Messenger/i.test(ua)) return { isInApp: true, appNameFa: 'فیسبوک/مسنجر' };
-  if (/WhatsApp/i.test(ua)) return { isInApp: true, appNameFa: 'واتساپ' };
-  if (/Snapchat/i.test(ua)) return { isInApp: true, appNameFa: 'اسنپ‌چت' };
-  if (/BytedanceWebview|musical_ly|TikTok/i.test(ua)) return { isInApp: true, appNameFa: 'تیک‌تاک' };
-  if (/\bLine\//i.test(ua)) return { isInApp: true, appNameFa: 'لاین' };
-  if (/Twitter/i.test(ua)) return { isInApp: true, appNameFa: 'ایکس (توییتر)' };
-  if (/Rubika|Bale|Eitaa|Soroush/i.test(ua)) return { isInApp: true, appNameFa: 'پیام‌رسان' };
-  if (/; wv\)|\bWebView\b/i.test(ua)) return { isInApp: true, appNameFa: 'مرورگر داخلی برنامه' };
-  return { isInApp: false, appNameFa: null };
+export async function getFirebaseDb(): Promise<Firestore> {
+  if (!dbPromise) {
+    dbPromise = (async () => {
+      const [app, fsMod] = await Promise.all([getFirebaseApp(), import('firebase/firestore')]);
+      return fsMod.getFirestore(app);
+    })();
+  }
+  return dbPromise;
 }
 
-export function mapFirebaseAuthErrorFa(err: unknown): string {
+export async function ensureAuthPersistence(): Promise<void> {
+  await getFirebaseAuth();
+}
+
+export function detectUserProvider(user: User, fallback: AuthProviderKind = 'email'): AuthProviderKind {
+  const providers = user.providerData?.map((p) => p?.providerId) ?? [];
+  if (providers.includes('google.com')) return 'google';
+  if (providers.includes('password')) return 'email';
+  return fallback;
+}
+
+export function toAppAuthUser(user: User, fallbackProvider: AuthProviderKind = 'email'): AppAuthUser {
+  const provider = detectUserProvider(user, fallbackProvider);
+  const emailName = user.email ? user.email.split('@')[0] : '';
+  return {
+    uid: user.uid,
+    displayName: user.displayName?.trim() || emailName || 'بازیکن',
+    email: user.email ?? null,
+    photoURL: user.photoURL ?? null,
+    provider,
+  };
+}
+
+async function isEmailRegisteredWithGoogle(auth: Auth, email: string): Promise<boolean> {
+  try {
+    const authMod = await import('firebase/auth');
+    const methods = await withTimeout(
+      authMod.fetchSignInMethodsForEmail(auth, email.trim()),
+      3000,
+      'fetch-signin-methods',
+    );
+    return Array.isArray(methods) && methods.includes('google.com') && !methods.includes('password');
+  } catch {
+    // Email enumeration protection or network error -> return false safely
+    return false;
+  }
+}
+
+export interface AuthActionError {
+  code?: string;
+  isGoogleEmail?: boolean;
+  original?: unknown;
+}
+
+function makeAuthError(err: unknown, isGoogleEmail: boolean): AuthActionError {
   const code =
     err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
       ? (err as { code: string }).code
       : '';
-
-  switch (code) {
-    case 'auth/popup-blocked':
-      return 'پنجره ورود گوگل توسط مرورگر مسدود شد. لطفاً اجازه باز شدن پنجره (Popup) را فعال کنید و دوباره تلاش کنید.';
-    case 'auth/popup-closed-by-user':
-      return 'پنجره ورود گوگل بسته شد و ورود لغو گردید. برای ادامه دوباره تلاش کنید.';
-    case 'auth/cancelled-popup-request':
-      return 'درخواست قبلی ورود لغو شد. لطفاً دوباره روی دکمه «ورود با گوگل» بزنید.';
-    case 'auth/network-request-failed':
-      return 'اتصال به اینترنت برقرار نشد (تحریم یا کندی شبکه). لطفاً بدون نیاز به گوگل، در حالت آفلاین/مهمان بازی کنید.';
-    case 'auth/unauthorized-domain':
-      return 'این دامنه در تنظیمات Firebase Authentication مجاز نیست.';
-    case 'auth/operation-not-allowed':
-      return 'ورود با گوگل در تنظیمات فعال نیست.';
-    case 'auth/account-exists-with-different-credential':
-      return 'این ایمیل قبلاً با روش دیگری ثبت شده است.';
-    case 'auth/user-disabled':
-      return 'این حساب کاربری غیرفعال شده است.';
-    case 'auth/too-many-requests':
-      return 'تعداد تلاش‌ها زیاد بوده است. لطفاً چند لحظه صبر کنید.';
-    case 'auth/internal-error':
-      return 'خطای داخلی در سرویس گوگل. لطفاً اتصال اینترنت خود را بررسی کنید.';
-    default:
-      return code
-        ? `خطا در ورود با گوگل (${code}). در صورت محدودیت شبکه، بازی به صورت محلی و آفلاین اجرا می‌شود.`
-        : 'ورود با گوگل انجام نشد. اتصال اینترنت یا دسترسی به گوگل برقرار نیست.';
-  }
+  return { code, isGoogleEmail, original: err };
 }
 
 export async function signInWithGoogle(): Promise<User | null> {
-  await ensureAuthPersistence();
+  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+  if (!googleProviderInstance) {
+    googleProviderInstance = new authMod.GoogleAuthProvider();
+    googleProviderInstance.setCustomParameters({ prompt: 'select_account' });
+  }
   try {
-    const credential = await signInWithPopup(auth, googleProvider);
+    const credential = await authMod.signInWithPopup(auth, googleProviderInstance);
     return credential.user;
   } catch (err) {
     const code =
@@ -101,16 +124,105 @@ export async function signInWithGoogle(): Promise<User | null> {
         ? (err as { code: string }).code
         : '';
     if (code === 'auth/popup-blocked') {
-      await signInWithRedirect(auth, googleProvider);
+      await authMod.signInWithRedirect(auth, googleProviderInstance);
       return null;
     }
     throw err;
   }
 }
 
-export async function logoutUser(): Promise<void> {
-  await signOut(auth);
+export async function signInWithEmail(email: string, password: string): Promise<User> {
+  const cleanEmail = email.trim();
+  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+  try {
+    const cred = await withTimeout(
+      authMod.signInWithEmailAndPassword(auth, cleanEmail, password),
+      GAME_CONFIG.authTimeoutMs + 4000,
+      'email-signin',
+    );
+    return cred.user;
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : '';
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      const googleOnly = await isEmailRegisteredWithGoogle(auth, cleanEmail);
+      if (googleOnly) {
+        throw makeAuthError(err, true);
+      }
+    }
+    throw err;
+  }
 }
 
-export { onAuthStateChanged };
-export type { User };
+export async function createAccountWithEmail(
+  name: string,
+  email: string,
+  password: string,
+): Promise<User> {
+  const cleanName = name.trim();
+  const cleanEmail = email.trim();
+  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+  try {
+    const cred = await withTimeout(
+      authMod.createUserWithEmailAndPassword(auth, cleanEmail, password),
+      GAME_CONFIG.authTimeoutMs + 4000,
+      'email-signup',
+    );
+    if (cleanName) {
+      await withTimeout(
+        authMod.updateProfile(cred.user, { displayName: cleanName }),
+        4000,
+        'update-profile',
+      ).catch(() => {});
+    }
+    return cred.user;
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : '';
+    if (code === 'auth/email-already-in-use') {
+      const googleOnly = await isEmailRegisteredWithGoogle(auth, cleanEmail);
+      if (googleOnly) {
+        throw makeAuthError(err, true);
+      }
+    }
+    throw err;
+  }
+}
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  const cleanEmail = email.trim();
+  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+  await withTimeout(
+    authMod.sendPasswordResetEmail(auth, cleanEmail),
+    GAME_CONFIG.authTimeoutMs + 4000,
+    'password-reset',
+  );
+}
+
+export async function subscribeAuthState(cb: (user: User | null) => void): Promise<() => void> {
+  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+  return authMod.onAuthStateChanged(auth, cb);
+}
+
+export async function logoutUser(): Promise<void> {
+  try {
+    const [auth, authMod] = await Promise.all([
+      withTimeout(getFirebaseAuth(), 2500, 'auth-init-logout'),
+      import('firebase/auth'),
+    ]);
+    await withTimeout(authMod.signOut(auth), 3000, 'signout');
+  } catch (err) {
+    console.warn('Logout network warning (local session already cleared):', err);
+  }
+}
+
+export { detectInAppBrowser, mapFirebaseAuthErrorFa };
+export type { AppAuthUser, AuthProviderKind, User };

@@ -10,7 +10,7 @@ import {
   set,
   update,
 } from 'firebase/database';
-import { rtdb } from './firebase';
+import { rtdb } from './firebaseRtdb';
 import { MatchDbAdapter, UnsubscribeFn } from './matchNet';
 
 /**

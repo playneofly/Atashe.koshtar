@@ -1,6 +1,7 @@
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { AppAuthUser, reconcileCloudAndLocal, withTimeout } from './authHelpers';
+import { GAME_CONFIG } from './config';
 import { CosmeticSaveState, DailyMissionProgress, sanitizeCosmeticState } from './cosmetics';
-import { db, User } from './firebase';
+import { getFirebaseDb } from './firebase';
 import { getEmptyProfile } from './settings';
 import { ProfileStats } from './types';
 
@@ -34,7 +35,10 @@ export interface HydratedUserData {
   profile: ProfileStats;
   cosmetics: CosmeticSaveState;
   favoriteLoadoutId: string;
+  updatedAt: number;
   migrated: boolean;
+  source: 'local' | 'cloud';
+  shouldUpload: boolean;
 }
 
 export function buildCloudPayload(params: {
@@ -46,6 +50,7 @@ export function buildCloudPayload(params: {
   cosmetics: CosmeticSaveState;
   favoriteLoadoutId: string;
   createdAt?: number;
+  updatedAt?: number;
 }): CloudUserDoc {
   const cleanCosmetics = sanitizeCosmeticState(params.cosmetics);
   const { coins, ...restStats } = params.profile;
@@ -87,7 +92,7 @@ export function buildCloudPayload(params: {
     },
     dailyMissions: cleanCosmetics.missions,
     missionDayKey: cleanCosmetics.missionDayKey,
-    updatedAt: Date.now(),
+    updatedAt: typeof params.updatedAt === 'number' && Number.isFinite(params.updatedAt) ? params.updatedAt : Date.now(),
   };
 
   if (typeof params.createdAt === 'number') {
@@ -101,12 +106,13 @@ export function parseCloudPayload(
   fallbackProfile: ProfileStats,
   fallbackCosmetics: CosmeticSaveState,
   fallbackFavoriteLoadoutId: string,
-): Omit<HydratedUserData, 'migrated'> {
+): { profile: ProfileStats; cosmetics: CosmeticSaveState; favoriteLoadoutId: string; updatedAt: number } {
   if (!raw || typeof raw !== 'object') {
     return {
       profile: fallbackProfile,
       cosmetics: fallbackCosmetics,
       favoriteLoadoutId: fallbackFavoriteLoadoutId,
+      updatedAt: 0,
     };
   }
 
@@ -162,7 +168,10 @@ export function parseCloudPayload(
       ? rawLoadout.favoriteLoadoutId
       : fallbackFavoriteLoadoutId || 'ak47';
 
-  return { profile, cosmetics, favoriteLoadoutId };
+  const updatedAt =
+    typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0;
+
+  return { profile, cosmetics, favoriteLoadoutId, updatedAt };
 }
 
 export function mapFirestoreErrorFa(err: unknown): string {
@@ -173,73 +182,100 @@ export function mapFirestoreErrorFa(err: unknown): string {
   if (code === 'permission-denied') {
     return 'دسترسی به پایگاه داده Firestore مسدود است. لطفاً قوانین امنیتی (Rules) را برای مسیر users/{uid} تنظیم کنید.';
   }
-  if (code === 'unavailable' || code === 'failed-precondition') {
-    return 'اتصال به سرور ذخیره ابری برقرار نشد. اطلاعات موقتاً روی دستگاه ذخیره می‌شود.';
+  if (code === 'unavailable' || code === 'failed-precondition' || code === 'auth/timeout' || code === 'deadline-exceeded') {
+    return 'حالت آفلاین — اطلاعات روی دستگاه ذخیره می‌شود.';
   }
   return 'خطا در همگام‌سازی اطلاعات حساب با سرور ابری.';
 }
 
 /**
- * Loads users/{uid} from Firestore. On first login (no document yet),
- * migrates the existing localStorage save to Firestore.
+ * Reads users/{uid} from Firestore with a strict timeout.
+ * Never writes anything during this step so callers can safely gate uploads
+ * until the first cloud read succeeds.
+ */
+export async function readCloudUserDoc(uid: string): Promise<{
+  exists: boolean;
+  data: Record<string, unknown> | null;
+}> {
+  const [db, fsMod] = await Promise.all([
+    withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'db-init'),
+    import('firebase/firestore'),
+  ]);
+  const userRef = fsMod.doc(db, 'users', uid);
+  const snap = await withTimeout(fsMod.getDoc(userRef), GAME_CONFIG.authTimeoutMs, 'firestore-read');
+  return {
+    exists: snap.exists(),
+    data: snap.exists() ? (snap.data() as Record<string, unknown>) : null,
+  };
+}
+
+/**
+ * Safely reads users/{uid} and reconciles against local data using updatedAt
+ * so older cloud data or empty defaults never overwrite newer local progress.
  */
 export async function loadOrMigrateUserSave(
-  user: User,
+  user: Pick<AppAuthUser, 'uid' | 'displayName' | 'photoURL' | 'email'>,
   localProfile: ProfileStats,
   localCosmetics: CosmeticSaveState,
   localFavoriteLoadoutId: string,
+  localUpdatedAt = 0,
+  localDirty = false,
 ): Promise<HydratedUserData> {
-  const userRef = doc(db, 'users', user.uid);
-  const snap = await getDoc(userRef);
+  const { exists, data } = await readCloudUserDoc(user.uid);
+  const parsed = parseCloudPayload(data, getEmptyProfile(), sanitizeCosmeticState({}), 'ak47');
 
-  if (snap.exists()) {
-    const parsed = parseCloudPayload(
-      snap.data() as Record<string, unknown>,
-      localProfile,
-      localCosmetics,
-      localFavoriteLoadoutId,
-    );
-    // Keep basic Google display info fresh in Firestore
-    await setDoc(
-      userRef,
-      {
-        displayName: user.displayName || 'بازیکن',
-        photoURL: user.photoURL ?? null,
-        email: user.email ?? null,
-        updatedAt: Date.now(),
-      },
-      { merge: true },
-    ).catch(() => {});
-    return { ...parsed, migrated: false };
+  const reconciled = reconcileCloudAndLocal({
+    local: {
+      profile: localProfile,
+      cosmetics: localCosmetics,
+      favoriteLoadoutId: localFavoriteLoadoutId,
+      updatedAt: localUpdatedAt,
+      dirty: localDirty,
+    },
+    cloud: {
+      exists,
+      profile: parsed.profile,
+      cosmetics: parsed.cosmetics,
+      favoriteLoadoutId: parsed.favoriteLoadoutId,
+      updatedAt: parsed.updatedAt,
+    },
+  });
+
+  if (reconciled.shouldUpload) {
+    await saveUserCloudData({
+      user,
+      profile: reconciled.profile,
+      cosmetics: reconciled.cosmetics,
+      favoriteLoadoutId: reconciled.favoriteLoadoutId,
+      updatedAt: reconciled.updatedAt,
+      createdAt: !exists ? Date.now() : undefined,
+    });
   }
 
-  // First login for this Google account -> migrate local save to users/{uid}
-  const payload = buildCloudPayload({
-    uid: user.uid,
-    displayName: user.displayName || 'بازیکن',
-    photoURL: user.photoURL ?? null,
-    email: user.email ?? null,
-    profile: localProfile,
-    cosmetics: localCosmetics,
-    favoriteLoadoutId: localFavoriteLoadoutId,
-    createdAt: Date.now(),
-  });
-  await setDoc(userRef, payload, { merge: true });
   return {
-    profile: localProfile,
-    cosmetics: sanitizeCosmeticState(localCosmetics),
-    favoriteLoadoutId: localFavoriteLoadoutId,
-    migrated: true,
+    profile: reconciled.profile,
+    cosmetics: reconciled.cosmetics,
+    favoriteLoadoutId: reconciled.favoriteLoadoutId,
+    updatedAt: reconciled.updatedAt,
+    migrated: reconciled.migrated,
+    source: reconciled.source,
+    shouldUpload: reconciled.shouldUpload,
   };
 }
 
 export async function saveUserCloudData(params: {
-  user: User;
+  user: Pick<AppAuthUser, 'uid' | 'displayName' | 'photoURL' | 'email'>;
   profile: ProfileStats;
   cosmetics: CosmeticSaveState;
   favoriteLoadoutId: string;
+  updatedAt?: number;
+  createdAt?: number;
 }): Promise<void> {
-  const userRef = doc(db, 'users', params.user.uid);
+  const [db, fsMod] = await Promise.all([
+    withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'db-init-save'),
+    import('firebase/firestore'),
+  ]);
+  const userRef = fsMod.doc(db, 'users', params.user.uid);
   const payload = buildCloudPayload({
     uid: params.user.uid,
     displayName: params.user.displayName || 'بازیکن',
@@ -248,6 +284,8 @@ export async function saveUserCloudData(params: {
     profile: params.profile,
     cosmetics: params.cosmetics,
     favoriteLoadoutId: params.favoriteLoadoutId,
+    updatedAt: params.updatedAt,
+    createdAt: params.createdAt,
   });
-  await setDoc(userRef, payload, { merge: true });
+  await withTimeout(fsMod.setDoc(userRef, payload, { merge: true }), GAME_CONFIG.authTimeoutMs, 'firestore-write');
 }

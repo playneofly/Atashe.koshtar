@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Coins, Crosshair, LogOut, Play, Plus, Settings, Target, Users } from 'lucide-react';
+import { Award, Coins, Crosshair, LogOut, Play, Plus, Settings, Target, Users, WifiOff } from 'lucide-react';
 import { BuyMenu } from './components/BuyMenu';
 import { EmberDragonBanner } from './components/EmberDragonBanner';
 import { EmberDragonModal } from './components/EmberDragonModal';
@@ -26,7 +26,7 @@ import { RedeemModal } from './components/RedeemModal';
 import { RotateOverlay } from './components/RotateOverlay';
 import { TouchControls } from './components/TouchControls';
 import { mapRtdbErrorFa, parseLobbyCodeFromUrl } from './game/lobbyLogic';
-import { OnlineNetManager } from './game/netTransport';
+import type { OnlineNetManager } from './game/netTransport';
 import { LobbyChatMessage, LobbyData, LobbySettings, NetDebugStats } from './game/onlineTypes';
 import {
   enterFullscreenAndLandscape,
@@ -34,6 +34,19 @@ import {
   isPortraitViewport,
   toggleFullscreenAndLandscape,
 } from './utils/fullscreen';
+import {
+  AppAuthUser,
+  clearActiveSession,
+  getActiveSession,
+  GUEST_UID,
+  isNetworkOrTimeoutError,
+  loadUidCache,
+  mapFirebaseAuthErrorFa,
+  reconcileCloudAndLocal,
+  saveUidCache,
+  setActiveSession,
+  withTimeout,
+} from './game/authHelpers';
 import {
   CharacterSkinDef,
   claimMissionReward,
@@ -43,6 +56,7 @@ import {
   ensureDailyMissionsCurrent,
   equipCosmeticSkin,
   getActiveDailyMissions,
+  getDefaultCosmeticState,
   KnifeDef,
   loadCosmeticState,
   MissionMetric,
@@ -52,17 +66,19 @@ import {
 import { GAME_CONFIG } from './game/config';
 import { FpsEngine } from './game/engine';
 import {
-  auth,
-  ensureAuthPersistence,
+  createAccountWithEmail,
+  detectUserProvider,
   logoutUser,
-  mapFirebaseAuthErrorFa,
-  onAuthStateChanged,
+  sendPasswordReset,
+  signInWithEmail,
   signInWithGoogle,
-  User,
+  subscribeAuthState,
+  toAppAuthUser,
 } from './game/firebase';
 import {
-  loadOrMigrateUserSave,
   mapFirestoreErrorFa,
+  parseCloudPayload,
+  readCloudUserDoc,
   saveUserCloudData,
 } from './game/cloudSave';
 import { formatCoinsFa, toFaDigits } from './game/rules';
@@ -82,6 +98,46 @@ import {
   HudSnapshot,
   ProfileStats,
 } from './game/types';
+
+function readInitialBootState() {
+  const settings = loadSettings();
+  const session = getActiveSession();
+  if (session) {
+    const cached = loadUidCache(session.uid);
+    const profile = cached ? cached.profile : loadProfile();
+    const rawCosmetics = cached ? cached.cosmetics : loadCosmeticState();
+    const cosmetics = ensureDailyMissionsCurrent(rawCosmetics).state;
+    const favoriteLoadoutId = cached ? cached.favoriteLoadoutId : settings.favoriteLoadoutId;
+    const mergedSettings =
+      favoriteLoadoutId !== settings.favoriteLoadoutId
+        ? { ...settings, favoriteLoadoutId }
+        : settings;
+    return {
+      authStatus: 'signed_in' as const,
+      authUser: {
+        uid: session.uid,
+        displayName: session.displayName,
+        email: session.email,
+        photoURL: session.photoURL,
+        provider: session.provider,
+      } as AppAuthUser,
+      settings: mergedSettings,
+      profile,
+      cosmetics,
+      updatedAt: cached?.updatedAt ?? 0,
+      dirty: cached?.dirty ?? false,
+    };
+  }
+  return {
+    authStatus: 'signed_out' as const,
+    authUser: null as AppAuthUser | null,
+    settings,
+    profile: loadProfile(),
+    cosmetics: ensureDailyMissionsCurrent(loadCosmeticState()).state,
+    updatedAt: 0,
+    dirty: false,
+  };
+}
 
 const EMPTY_HUD: HudSnapshot = {
   mode: 'title',
@@ -187,28 +243,44 @@ export default function App() {
   const engineRef = useRef<FpsEngine | null>(null);
   const mapRef = useRef<ArenaMapData | null>(null);
 
-  const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
-  const [profile, setProfile] = useState<ProfileStats>(() => loadProfile());
-  const [cosmetics, setCosmetics] = useState<CosmeticSaveState>(() => loadCosmeticState());
+  const bootRef = useRef<ReturnType<typeof readInitialBootState> | null>(null);
+  if (!bootRef.current) bootRef.current = readInitialBootState();
+  const boot = bootRef.current;
+
+  const [settings, setSettings] = useState<GameSettings>(() => boot.settings);
+  const [profile, setProfile] = useState<ProfileStats>(() => boot.profile);
+  const [cosmetics, setCosmetics] = useState<CosmeticSaveState>(() => boot.cosmetics);
   const [hud, setHud] = useState<HudSnapshot>(EMPTY_HUD);
 
-  const [authStatus, setAuthStatus] = useState<'checking' | 'signed_out' | 'signed_in'>('checking');
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
+  const [authStatus, setAuthStatus] = useState<'checking' | 'signed_out' | 'signed_in'>(
+    () => boot.authStatus,
+  );
+  const [authUser, setAuthUser] = useState<AppAuthUser | null>(() => boot.authUser);
+  const [authBusyAction, setAuthBusyAction] = useState<'google' | 'email' | 'reset' | null>(null);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [authErrorFa, setAuthErrorFa] = useState<string | null>(null);
+  const [authNoticeFa, setAuthNoticeFa] = useState<string | null>(null);
   const [cloudNoticeFa, setCloudNoticeFa] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    () => typeof navigator !== 'undefined' && navigator.onLine === false,
+  );
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [webglLost, setWebglLost] = useState(false);
 
-  const authUserRef = useRef<User | null>(null);
+  const authUserRef = useRef<AppAuthUser | null>(authUser);
   const profileRef = useRef<ProfileStats>(profile);
   const cosmeticsRef = useRef<CosmeticSaveState>(cosmetics);
   const settingsRef = useRef<GameSettings>(settings);
   const modeRef = useRef<HudSnapshot['mode']>(hud.mode);
   const gameplayDirtyCloudRef = useRef(false);
   const cloudSyncTimerRef = useRef<number | null>(null);
-  const cloudHydratedUidRef = useRef<string | null>(null);
+  /** UID for which the FIRST Firestore read has actually succeeded. Blocks all uploads until set! */
+  const cloudReadSucceededUidRef = useRef<string | null>(null);
+  const lastLocalUpdatedAtRef = useRef<number>(boot.updatedAt);
+  const localDirtyRef = useRef<boolean>(boot.dirty);
+  const syncInFlightRef = useRef<boolean>(false);
+  const explicitSignInRef = useRef<boolean>(false);
+  const sessionResolvedOnceRef = useRef<boolean>(false);
 
   authUserRef.current = authUser;
   profileRef.current = profile;
@@ -228,7 +300,7 @@ export default function App() {
   const [scoreboardOpen, setScoreboardOpen] = useState(false);
   const [tabHeld, setTabHeld] = useState(false);
 
-  // Online P2P Multiplayer state
+  // Online P2P Multiplayer state (lazy-loaded on demand)
   const [onlineModalOpen, setOnlineModalOpen] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineErrorFa, setOnlineErrorFa] = useState<string | null>(null);
@@ -240,6 +312,7 @@ export default function App() {
   const [onlineNotice, setOnlineNotice] = useState<{ text: string; kind: 'info' | 'warn' | 'error' } | null>(null);
   const [netDebugStats, setNetDebugStats] = useState<NetDebugStats | null>(null);
   const netRef = useRef<OnlineNetManager | null>(null);
+  const netInitPromiseRef = useRef<Promise<OnlineNetManager> | null>(null);
   const onlineNoticeTimerRef = useRef<number | null>(null);
   const onlineMatchStartedCodeRef = useRef<string | null>(null);
   const onlineLoadedSentCodeRef = useRef<string | null>(null);
@@ -261,7 +334,36 @@ export default function App() {
     profileOpen ||
     redeemOpen ||
     onlineModalOpen ||
+    logoutConfirmOpen ||
     buyMenuOpen;
+
+  const persistUidLocal = useCallback(
+    (
+      nextProfile: ProfileStats,
+      nextCosmetics: CosmeticSaveState,
+      nextFavoriteLoadoutId: string,
+      dirty: boolean,
+      updatedAtOverride?: number,
+    ) => {
+      const ts = updatedAtOverride ?? Date.now();
+      lastLocalUpdatedAtRef.current = ts;
+      localDirtyRef.current = dirty;
+      saveProfile(nextProfile);
+      saveCosmeticState(nextCosmetics);
+      const user = authUserRef.current;
+      if (user) {
+        saveUidCache({
+          uid: user.uid,
+          profile: nextProfile,
+          cosmetics: nextCosmetics,
+          favoriteLoadoutId: nextFavoriteLoadoutId,
+          updatedAt: ts,
+          dirty,
+        });
+      }
+    },
+    [],
+  );
 
   const flushCloudSave = useCallback(
     async (overrides?: {
@@ -270,7 +372,19 @@ export default function App() {
       favoriteLoadoutId?: string;
     }) => {
       const user = authUserRef.current;
-      if (!user || cloudHydratedUidRef.current !== user.uid) return;
+      const nextProfile = overrides?.profile ?? profileRef.current;
+      const nextCosmetics = overrides?.cosmetics ?? cosmeticsRef.current;
+      const nextLoadout = overrides?.favoriteLoadoutId ?? settingsRef.current.favoriteLoadoutId;
+      const ts = Date.now();
+
+      // Always persist locally keyed by uid first (even if offline or before first cloud read)
+      persistUidLocal(nextProfile, nextCosmetics, nextLoadout, user?.provider !== 'guest', ts);
+
+      if (!user || user.provider === 'guest') return;
+      // CRITICAL: Never upload before the first successful cloud read for this uid!
+      if (cloudReadSucceededUidRef.current !== user.uid) {
+        return;
+      }
       if (cloudSyncTimerRef.current !== null) {
         window.clearTimeout(cloudSyncTimerRef.current);
         cloudSyncTimerRef.current = null;
@@ -278,22 +392,39 @@ export default function App() {
       try {
         await saveUserCloudData({
           user,
-          profile: overrides?.profile ?? profileRef.current,
-          cosmetics: overrides?.cosmetics ?? cosmeticsRef.current,
-          favoriteLoadoutId: overrides?.favoriteLoadoutId ?? settingsRef.current.favoriteLoadoutId,
+          profile: nextProfile,
+          cosmetics: nextCosmetics,
+          favoriteLoadoutId: nextLoadout,
+          updatedAt: ts,
         });
-        setCloudNoticeFa((prev) => (prev && prev.includes('خطا') ? null : prev));
+        if (authUserRef.current?.uid === user.uid) {
+          localDirtyRef.current = false;
+          saveUidCache({
+            uid: user.uid,
+            profile: nextProfile,
+            cosmetics: nextCosmetics,
+            favoriteLoadoutId: nextLoadout,
+            updatedAt: ts,
+            dirty: false,
+          });
+          setIsOffline(false);
+          setCloudNoticeFa((prev) => (prev && (prev.includes('خطا') || prev.includes('آفلاین')) ? null : prev));
+        }
       } catch (err) {
         console.warn('Firestore save warning:', err);
-        setCloudNoticeFa(mapFirestoreErrorFa(err));
+        if (isNetworkOrTimeoutError(err)) {
+          setIsOffline(true);
+        } else {
+          setCloudNoticeFa(mapFirestoreErrorFa(err));
+        }
       }
     },
-    [],
+    [persistUidLocal],
   );
 
   const scheduleCloudSave = useCallback(() => {
     const user = authUserRef.current;
-    if (!user || cloudHydratedUidRef.current !== user.uid) return;
+    if (!user || user.provider === 'guest') return;
     if (cloudSyncTimerRef.current !== null) {
       window.clearTimeout(cloudSyncTimerRef.current);
     }
@@ -302,6 +433,118 @@ export default function App() {
       void flushCloudSave();
     }, 900);
   }, [flushCloudSave]);
+
+  const showTransientCloudNotice = useCallback((msg: string, ms = 3600) => {
+    setCloudNoticeFa(msg);
+    window.setTimeout(() => {
+      setCloudNoticeFa((prev) => (prev === msg ? null : prev));
+    }, ms);
+  }, []);
+
+  const syncUserWithCloud = useCallback(
+    async (user: AppAuthUser) => {
+      if (user.provider === 'guest' || syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      try {
+        const { exists, data } = await readCloudUserDoc(user.uid);
+        if (authUserRef.current?.uid !== user.uid) return;
+
+        // First cloud read succeeded — uploads are now safely unlocked for this uid!
+        cloudReadSucceededUidRef.current = user.uid;
+        setIsOffline(false);
+
+        const parsed = parseCloudPayload(data, getEmptyProfile(), cosmeticsRef.current, settingsRef.current.favoriteLoadoutId);
+        const reconciled = reconcileCloudAndLocal({
+          local: {
+            profile: profileRef.current,
+            cosmetics: cosmeticsRef.current,
+            favoriteLoadoutId: settingsRef.current.favoriteLoadoutId,
+            updatedAt: lastLocalUpdatedAtRef.current,
+            dirty: localDirtyRef.current,
+          },
+          cloud: {
+            exists,
+            profile: parsed.profile,
+            cosmetics: parsed.cosmetics,
+            favoriteLoadoutId: parsed.favoriteLoadoutId,
+            updatedAt: parsed.updatedAt,
+          },
+        });
+
+        const checkedMissions = ensureDailyMissionsCurrent(reconciled.cosmetics);
+
+        if (reconciled.source === 'cloud') {
+          setProfile(reconciled.profile);
+          profileRef.current = reconciled.profile;
+          setCosmetics(checkedMissions.state);
+          cosmeticsRef.current = checkedMissions.state;
+          engineRef.current?.setProfile(reconciled.profile);
+          engineRef.current?.setCosmetics(checkedMissions.state);
+
+          if (reconciled.favoriteLoadoutId !== settingsRef.current.favoriteLoadoutId) {
+            const nextSettings = {
+              ...settingsRef.current,
+              favoriteLoadoutId: reconciled.favoriteLoadoutId,
+            };
+            setSettings(nextSettings);
+            settingsRef.current = nextSettings;
+            saveSettings(nextSettings);
+            engineRef.current?.updateSettings(nextSettings);
+          }
+
+          persistUidLocal(
+            reconciled.profile,
+            checkedMissions.state,
+            reconciled.favoriteLoadoutId,
+            checkedMissions.changed,
+            checkedMissions.changed ? Date.now() : reconciled.updatedAt,
+          );
+          if (checkedMissions.changed) {
+            void saveUserCloudData({
+              user,
+              profile: reconciled.profile,
+              cosmetics: checkedMissions.state,
+              favoriteLoadoutId: reconciled.favoriteLoadoutId,
+              updatedAt: lastLocalUpdatedAtRef.current,
+            }).catch(() => {});
+          }
+          setCloudNoticeFa((prev) => (prev && prev.includes('آفلاین') ? null : prev));
+        } else {
+          // Local is newer or cloud doc does not exist -> push local safely
+          await saveUserCloudData({
+            user,
+            profile: reconciled.profile,
+            cosmetics: checkedMissions.state,
+            favoriteLoadoutId: reconciled.favoriteLoadoutId,
+            updatedAt: reconciled.updatedAt,
+            createdAt: !exists ? Date.now() : undefined,
+          });
+          if (authUserRef.current?.uid !== user.uid) return;
+          persistUidLocal(
+            reconciled.profile,
+            checkedMissions.state,
+            reconciled.favoriteLoadoutId,
+            false,
+            reconciled.updatedAt,
+          );
+          if (reconciled.migrated) {
+            showTransientCloudNotice('اطلاعات محلی شما با حساب ابری همگام شد!');
+          }
+        }
+      } catch (err) {
+        console.warn('Background cloud sync deferred:', err);
+        if (authUserRef.current?.uid !== user.uid) return;
+        if (isNetworkOrTimeoutError(err) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+          setIsOffline(true);
+        } else {
+          setCloudNoticeFa(mapFirestoreErrorFa(err));
+        }
+      } finally {
+        syncInFlightRef.current = false;
+      }
+    },
+    [persistUidLocal, showTransientCloudNotice],
+  );
 
   // Global mobile hardening: block context menu + track portrait/fullscreen/resize
   useEffect(() => {
@@ -368,6 +611,12 @@ export default function App() {
           void flushCloudSave({ profile: nextProfile, cosmetics: cosmeticsRef.current });
         } else {
           gameplayDirtyCloudRef.current = true;
+          persistUidLocal(
+            nextProfile,
+            cosmeticsRef.current,
+            settingsRef.current.favoriteLoadoutId,
+            authUserRef.current?.provider !== 'guest',
+          );
         }
       },
       false,
@@ -375,7 +624,8 @@ export default function App() {
       handleMissionEvt,
       (lost) => setWebglLost(lost),
     );
-    engine.setAuthLocked(true);
+    // Unlock engine immediately if a valid local cached session exists
+    engine.setAuthLocked(authUserRef.current === null);
     engineRef.current = engine;
     (el as HTMLElement & { __fpsEngine?: FpsEngine }).__fpsEngine = engine;
     mapRef.current = engine.getArenaMap();
@@ -387,7 +637,85 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-    // Auth persistence & session listener (no login flash when already signed in)
+  const closeAllOverlays = useCallback(() => {
+    setBuyMenuOpen(false);
+    setScoreboardOpen(false);
+    setSettingsOpen(false);
+    setMapModalOpen(false);
+    setLoadoutOpen(false);
+    setGalaxyDrawOpen(false);
+    setEmberDragonOpen(false);
+    setMissionsOpen(false);
+    setProfileOpen(false);
+    setRedeemOpen(false);
+    setOnlineModalOpen(false);
+    setLogoutConfirmOpen(false);
+  }, []);
+
+  const activateLocalUserSession = useCallback(
+    (appUser: AppAuthUser, options?: { syncCloud?: boolean; isNewEmailAccount?: boolean }) => {
+      const cached = loadUidCache(appUser.uid);
+      const emptyProfile = getEmptyProfile();
+      const emptyCosmetics = ensureDailyMissionsCurrent(getDefaultCosmeticState()).state;
+      const nextProfile = cached ? cached.profile : emptyProfile;
+      const nextCosmetics = cached ? ensureDailyMissionsCurrent(cached.cosmetics).state : emptyCosmetics;
+      const nextLoadout = cached ? cached.favoriteLoadoutId : settingsRef.current.favoriteLoadoutId;
+      const nextUpdatedAt = cached?.updatedAt ?? 0;
+      const nextDirty = options?.isNewEmailAccount ? true : (cached?.dirty ?? false);
+
+      authUserRef.current = appUser;
+      setAuthUser(appUser);
+      setAvatarFailed(false);
+      setAuthErrorFa(null);
+      setAuthNoticeFa(null);
+      setProfile(nextProfile);
+      profileRef.current = nextProfile;
+      setCosmetics(nextCosmetics);
+      cosmeticsRef.current = nextCosmetics;
+      lastLocalUpdatedAtRef.current = nextUpdatedAt;
+      localDirtyRef.current = nextDirty;
+      cloudReadSucceededUidRef.current = null;
+
+      if (nextLoadout !== settingsRef.current.favoriteLoadoutId) {
+        const nextSettings = { ...settingsRef.current, favoriteLoadoutId: nextLoadout };
+        setSettings(nextSettings);
+        settingsRef.current = nextSettings;
+        saveSettings(nextSettings);
+        engineRef.current?.updateSettings(nextSettings);
+      }
+
+      setActiveSession({
+        uid: appUser.uid,
+        displayName: appUser.displayName,
+        email: appUser.email,
+        photoURL: appUser.photoURL,
+        provider: appUser.provider,
+        updatedAt: Date.now(),
+      });
+      saveProfile(nextProfile);
+      saveCosmeticState(nextCosmetics);
+      saveUidCache({
+        uid: appUser.uid,
+        profile: nextProfile,
+        cosmetics: nextCosmetics,
+        favoriteLoadoutId: nextLoadout,
+        updatedAt: nextUpdatedAt,
+        dirty: nextDirty,
+      });
+
+      engineRef.current?.setProfile(nextProfile);
+      engineRef.current?.setCosmetics(nextCosmetics);
+      engineRef.current?.setAuthLocked(false);
+      setAuthStatus('signed_in');
+
+      if (options?.syncCloud !== false && appUser.provider !== 'guest') {
+        void syncUserWithCloud(appUser);
+      }
+    },
+    [syncUserWithCloud],
+  );
+
+  // Background lazy Firebase auth restoration & sync (never blocks initial menu!)
   useEffect(() => {
     if (import.meta.env.DEV && typeof window !== 'undefined' && window.location.search.includes('capture=1')) {
       const capCosmetics: CosmeticSaveState = {
@@ -435,136 +763,158 @@ export default function App() {
       profileRef.current = capProfile;
       setCosmetics(capCosmetics);
       cosmeticsRef.current = capCosmetics;
-      setAuthUser({ uid: 'cap-user', displayName: 'بازیکن تست', photoURL: null } as unknown as User);
+      const capUser: AppAuthUser = {
+        uid: 'cap-user',
+        displayName: 'بازیکن تست',
+        email: null,
+        photoURL: null,
+        provider: 'guest',
+      };
+      setAuthUser(capUser);
       setAuthStatus('signed_in');
       engineRef.current?.setProfile(capProfile);
       engineRef.current?.setCosmetics(capCosmetics);
       engineRef.current?.setAuthLocked(false);
-      (window as unknown as Record<string, unknown>).__captureApp = {
-        openEmberDraw: (open: boolean) => setEmberDragonOpen(open),
-        openLoadout: (open: boolean) => setLoadoutOpen(open),
-        startMatch: () => {
-          setEmberDragonOpen(false);
-          setLoadoutOpen(false);
-          setGalaxyDrawOpen(false);
-          engineRef.current?.startMatch('karvansara');
-        },
-        goTitle: () => {
-          setEmberDragonOpen(false);
-          setLoadoutOpen(false);
-          engineRef.current?.goToTitle();
-        },
-        engine: () => engineRef.current,
-      };
       return;
     }
 
     let active = true;
     let unsubscribe: (() => void) | null = null;
-    let resolved = false;
+    const initialUser = authUserRef.current;
 
-    const authTimeoutTimer = window.setTimeout(() => {
-      if (!active || resolved) return;
-      if (authStatus === 'checking') {
-        resolved = true;
-        console.warn('Auth check timed out (network blockage or weak connection). Proceeding to guest mode.');
-        setAuthStatus('signed_out');
-        engineRef.current?.setAuthLocked(true);
-      }
-    }, GAME_CONFIG.authTimeoutMs);
+    // If booting into a cached non-guest session, start a 6s offline watchdog
+    const watchdogTimer =
+      initialUser && initialUser.provider !== 'guest'
+        ? window.setTimeout(() => {
+            if (!active || sessionResolvedOnceRef.current) return;
+            setIsOffline(true);
+          }, GAME_CONFIG.authTimeoutMs)
+        : null;
 
-    void ensureAuthPersistence().finally(() => {
+    // Defer Firebase SDK import slightly so first paint & menu stay instant
+    const deferTimer = window.setTimeout(() => {
       if (!active) return;
-      unsubscribe = onAuthStateChanged(auth, async (user) => {
-        if (!active) return;
-        resolved = true;
-        clearTimeout(authTimeoutTimer);
-        if (!user) {
-          cloudHydratedUidRef.current = null;
-          setAuthUser(null);
-          setAvatarFailed(false);
-          setAuthStatus('signed_out');
-          setBuyMenuOpen(false);
-          setScoreboardOpen(false);
-          setSettingsOpen(false);
-          setMapModalOpen(false);
-          setLoadoutOpen(false);
-          setGalaxyDrawOpen(false);
-          setMissionsOpen(false);
-          setProfileOpen(false);
-          setRedeemOpen(false);
-          engineRef.current?.setAuthLocked(true);
-          return;
-        }
-
-        setAuthUser(user);
-        setAvatarFailed(false);
-        setAuthErrorFa(null);
-
-        try {
-          const hydrated = await loadOrMigrateUserSave(
-            user,
-            profileRef.current,
-            cosmeticsRef.current,
-            settingsRef.current.favoriteLoadoutId,
-          );
+      void withTimeout(
+        subscribeAuthState((fbUser) => {
           if (!active) return;
+          sessionResolvedOnceRef.current = true;
+          if (watchdogTimer !== null) window.clearTimeout(watchdogTimer);
 
-          cloudHydratedUidRef.current = user.uid;
-          setProfile(hydrated.profile);
-          profileRef.current = hydrated.profile;
-          saveProfile(hydrated.profile);
+          const current = authUserRef.current;
 
-          const checkedMissions = ensureDailyMissionsCurrent(hydrated.cosmetics);
-          setCosmetics(checkedMissions.state);
-          cosmeticsRef.current = checkedMissions.state;
-          saveCosmeticState(checkedMissions.state);
-
-          if (hydrated.favoriteLoadoutId !== settingsRef.current.favoriteLoadoutId) {
-            const nextSettings = {
-              ...settingsRef.current,
-              favoriteLoadoutId: hydrated.favoriteLoadoutId,
-            };
-            setSettings(nextSettings);
-            settingsRef.current = nextSettings;
-            saveSettings(nextSettings);
-            engineRef.current?.updateSettings(nextSettings);
+          if (!fbUser) {
+            // Guest users never need a Firebase session
+            if (current?.provider === 'guest') return;
+            // Ignore transient null while an explicit sign-in call is finishing
+            if (explicitSignInRef.current) return;
+            // If offline, keep cached local session active instead of kicking user out
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+              if (current) setIsOffline(true);
+              return;
+            }
+            // Confirmed invalid session on a previously cached non-guest account -> preserve per-uid local data!
+            if (current) {
+              clearActiveSession();
+              cloudReadSucceededUidRef.current = null;
+              authUserRef.current = null;
+              setAuthUser(null);
+              setAvatarFailed(false);
+              closeAllOverlays();
+              setAuthStatus('signed_out');
+              setAuthNoticeFa('نشست حساب شما منقضی شده است. اطلاعات شما روی دستگاه محفوظ است؛ لطفاً دوباره وارد شوید.');
+              engineRef.current?.setAuthLocked(true);
+            }
+            return;
           }
 
-          engineRef.current?.setProfile(hydrated.profile);
-          engineRef.current?.setCosmetics(hydrated.cosmetics);
-          engineRef.current?.setAuthLocked(false);
+          // Real Firebase user restored (Google or Email)
+          setIsOffline(false);
+          const provider = detectUserProvider(fbUser, current?.provider === 'google' ? 'google' : 'email');
+          const appUser = toAppAuthUser(fbUser, provider);
+          // Avoid wiping displayName if newly created email user hasn't propagated profile yet
+          if (!appUser.displayName || appUser.displayName === 'بازیکن') {
+            if (current?.uid === appUser.uid && current.displayName && current.displayName !== 'بازیکن') {
+              appUser.displayName = current.displayName;
+            }
+          }
 
-          if (hydrated.migrated) {
-            setCloudNoticeFa('ذخیره قبلی شما به حساب گوگل منتقل شد!');
-            window.setTimeout(() => {
-              setCloudNoticeFa((prev) =>
-                prev === 'ذخیره قبلی شما به حساب گوگل منتقل شد!' ? null : prev,
-              );
-            }, 4000);
+          const sameUid = current?.uid === appUser.uid;
+          if (sameUid) {
+            authUserRef.current = appUser;
+            setAuthUser(appUser);
+            setActiveSession({
+              uid: appUser.uid,
+              displayName: appUser.displayName,
+              email: appUser.email,
+              photoURL: appUser.photoURL,
+              provider: appUser.provider,
+              updatedAt: Date.now(),
+            });
+            engineRef.current?.setAuthLocked(false);
+            setAuthStatus('signed_in');
+            void syncUserWithCloud(appUser);
           } else {
-            setCloudNoticeFa(null);
+            activateLocalUserSession(appUser, { syncCloud: true });
           }
-        } catch (err) {
-          console.warn('Firestore hydrate error:', err);
-          // Allow playing with local save while warning about Firestore rules/connection
-          cloudHydratedUidRef.current = user.uid;
-          engineRef.current?.setAuthLocked(false);
-          setCloudNoticeFa(mapFirestoreErrorFa(err));
-        }
-
-        setAuthStatus('signed_in');
-      });
-    });
+        }),
+        GAME_CONFIG.authTimeoutMs,
+        'auth-subscribe',
+      )
+        .then((unsub) => {
+          if (!active) {
+            unsub();
+            return;
+          }
+          unsubscribe = unsub;
+        })
+        .catch((err) => {
+          console.warn('Lazy Firebase auth init deferred (offline/slow):', err);
+          if (active && authUserRef.current && authUserRef.current.provider !== 'guest') {
+            setIsOffline(true);
+          }
+        });
+    }, 60);
 
     return () => {
       active = false;
+      window.clearTimeout(deferTimer);
+      if (watchdogTimer !== null) window.clearTimeout(watchdogTimer);
       if (unsubscribe) unsubscribe();
       if (cloudSyncTimerRef.current !== null) {
         window.clearTimeout(cloudSyncTimerRef.current);
       }
     };
-  }, []);
+  }, [activateLocalUserSession, closeAllOverlays, syncUserWithCloud]);
+
+  // Automatic retry when connection comes back or periodically while offline/dirty
+  useEffect(() => {
+    const retryIfNeeded = () => {
+      const user = authUserRef.current;
+      if (!user || user.provider === 'guest') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setIsOffline(true);
+        return;
+      }
+      if (cloudReadSucceededUidRef.current !== user.uid || localDirtyRef.current || isOffline) {
+        void syncUserWithCloud(user);
+      }
+    };
+    const onOnline = () => {
+      setIsOffline(false);
+      retryIfNeeded();
+    };
+    const onOffline = () => {
+      setIsOffline(true);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    const id = window.setInterval(retryIfNeeded, 25000);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.clearInterval(id);
+    };
+  }, [isOffline, syncUserWithCloud]);
 
   // Automatic 00:00 Asia/Tehran daily mission rollover (live even if app stays open)
   useEffect(() => {
@@ -573,7 +923,12 @@ export default function App() {
       if (changed) {
         setCosmetics(next);
         cosmeticsRef.current = next;
-        saveCosmeticState(next);
+        persistUidLocal(
+          profileRef.current,
+          next,
+          settingsRef.current.favoriteLoadoutId,
+          authUserRef.current?.provider !== 'guest',
+        );
         engineRef.current?.setCosmetics(next);
         scheduleCloudSave();
       }
@@ -581,18 +936,95 @@ export default function App() {
     checkRollover();
     const id = window.setInterval(checkRollover, 1000);
     return () => window.clearInterval(id);
-  }, [scheduleCloudSave]);
+  }, [persistUidLocal, scheduleCloudSave]);
 
   const handleGoogleSignIn = async () => {
-    setSigningIn(true);
+    if (authBusyAction) return;
+    setAuthBusyAction('google');
     setAuthErrorFa(null);
+    setAuthNoticeFa(null);
+    explicitSignInRef.current = true;
     try {
-      await signInWithGoogle();
+      const fbUser = await signInWithGoogle();
+      if (fbUser) {
+        const appUser = toAppAuthUser(fbUser, 'google');
+        activateLocalUserSession(appUser, { syncCloud: true });
+      }
     } catch (err) {
-      setAuthErrorFa(mapFirebaseAuthErrorFa(err));
+      setAuthErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'google' }));
     } finally {
-      setSigningIn(false);
+      explicitSignInRef.current = false;
+      setAuthBusyAction(null);
     }
+  };
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    if (authBusyAction) return;
+    setAuthBusyAction('email');
+    setAuthErrorFa(null);
+    setAuthNoticeFa(null);
+    explicitSignInRef.current = true;
+    try {
+      const fbUser = await signInWithEmail(email, password);
+      const appUser = toAppAuthUser(fbUser, 'email');
+      activateLocalUserSession(appUser, { syncCloud: true });
+    } catch (err) {
+      const isGoogleEmail =
+        Boolean(err && typeof err === 'object' && 'isGoogleEmail' in err && (err as { isGoogleEmail?: boolean }).isGoogleEmail);
+      setAuthErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'signin', isGoogleEmail }));
+    } finally {
+      explicitSignInRef.current = false;
+      setAuthBusyAction(null);
+    }
+  };
+
+  const handleEmailSignUp = async (name: string, email: string, password: string) => {
+    if (authBusyAction) return;
+    setAuthBusyAction('email');
+    setAuthErrorFa(null);
+    setAuthNoticeFa(null);
+    explicitSignInRef.current = true;
+    try {
+      const fbUser = await createAccountWithEmail(name, email, password);
+      const appUser = toAppAuthUser(fbUser, 'email');
+      appUser.displayName = name.trim() || appUser.displayName;
+      activateLocalUserSession(appUser, { syncCloud: true, isNewEmailAccount: true });
+    } catch (err) {
+      const isGoogleEmail =
+        Boolean(err && typeof err === 'object' && 'isGoogleEmail' in err && (err as { isGoogleEmail?: boolean }).isGoogleEmail);
+      setAuthErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'signup', isGoogleEmail }));
+    } finally {
+      explicitSignInRef.current = false;
+      setAuthBusyAction(null);
+    }
+  };
+
+  const handleForgotPassword = async (email: string): Promise<boolean> => {
+    if (authBusyAction) return false;
+    setAuthBusyAction('reset');
+    setAuthErrorFa(null);
+    setAuthNoticeFa(null);
+    try {
+      await sendPasswordReset(email);
+      return true;
+    } catch (err) {
+      setAuthErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'reset' }));
+      return false;
+    } finally {
+      setAuthBusyAction(null);
+    }
+  };
+
+  const handleGuestSignIn = () => {
+    if (authBusyAction) return;
+    const guestUser: AppAuthUser = {
+      uid: GUEST_UID,
+      displayName: 'بازیکن مهمان',
+      email: null,
+      photoURL: null,
+      provider: 'guest',
+    };
+    activateLocalUserSession(guestUser, { syncCloud: false });
   };
 
   const pushOnlineNotice = useCallback((text: string, kind: 'info' | 'warn' | 'error' = 'info') => {
@@ -603,41 +1035,7 @@ export default function App() {
     }, 3600);
   }, []);
 
-  // Initialize OnlineNetManager once (Star-to-Host Authoritative Topology)
-  useEffect(() => {
-    const net = new OnlineNetManager({
-      onLobbyChange: (next) => {
-        setLobby(next);
-        if (next && next.status === 'playing') {
-          engineRef.current?.syncOnlineRoster(Object.values(next.players));
-        }
-      },
-      onChatMessages: (msgs) => setLobbyChat(msgs),
-      onNotice: (text, kind) => pushOnlineNotice(text, kind),
-      onKicked: () => {
-        pushOnlineNotice('شما توسط میزبان از لابی اخراج شدید.', 'error');
-        setOnlineErrorFa('شما توسط میزبان از این لابی اخراج شده‌اید.');
-        setOnlineModalOpen(true);
-        engineRef.current?.endOnlineMatch();
-      },
-      onHostMigrated: (newHostUid, isNowHost) => {
-        engineRef.current?.promoteToOnlineHost(newHostUid, isNowHost);
-      },
-      // Host-only intake from clients
-      onClientInput: (fromUid, input) => engineRef.current?.applyRemoteClientInput(fromUid, input),
-      onClientFire: (fromUid, action) => engineRef.current?.handleRemoteClientFire(fromUid, action),
-      onClientMelee: (fromUid, action) => engineRef.current?.handleRemoteClientMelee(fromUid, action),
-      onClientGrenade: (fromUid, action) => engineRef.current?.handleRemoteClientGrenade(fromUid, action),
-      onClientBuyRequest: (fromUid, itemId) => engineRef.current?.handleRemoteClientBuy(fromUid, itemId),
-      onClientSkipBuyRequest: () => engineRef.current?.handleRemoteClientSkipBuy(),
-      // Client-only intake from authoritative host
-      onAuthSnapshot: (snap) => engineRef.current?.applyAuthoritativeSnapshot(snap),
-      onShotFx: (ev) => engineRef.current?.applyHostShotFx(ev),
-      onKillEvent: (ev) => engineRef.current?.applyHostKillEvent(ev),
-      onBuyResult: (res) => engineRef.current?.applyHostBuyResult(res),
-      onAudioEvent: (ev) => engineRef.current?.applyHostAudioEvent(ev),
-    });
-    netRef.current = net;
+  const wireEngineOnlineCallbacks = useCallback((net: OnlineNetManager) => {
     engineRef.current?.setOnlineCallbacks({
       onClientInput: (input) => net.sendClientInput(input),
       onClientFire: (action) => net.sendClientFire(action),
@@ -650,30 +1048,63 @@ export default function App() {
       onHostBuyResult: (res) => net.broadcastBuyResult(res),
       onHostAudioEvent: (ev) => net.broadcastAudioEvent(ev),
     });
+  }, []);
+
+  // Lazy-load OnlineNetManager only when online mode is needed (keeps startup fast & offline-safe)
+  const ensureOnlineNet = useCallback(async (): Promise<OnlineNetManager> => {
+    if (netRef.current) return netRef.current;
+    if (!netInitPromiseRef.current) {
+      netInitPromiseRef.current = import('./game/netTransport').then(({ OnlineNetManager: NetMgr }) => {
+        const net = new NetMgr({
+          onLobbyChange: (next) => {
+            setLobby(next);
+            if (next && next.status === 'playing') {
+              engineRef.current?.syncOnlineRoster(Object.values(next.players));
+            }
+          },
+          onChatMessages: (msgs) => setLobbyChat(msgs),
+          onNotice: (text, kind) => pushOnlineNotice(text, kind),
+          onKicked: () => {
+            pushOnlineNotice('شما توسط میزبان از لابی اخراج شدید.', 'error');
+            setOnlineErrorFa('شما توسط میزبان از این لابی اخراج شده‌اید.');
+            setOnlineModalOpen(true);
+            engineRef.current?.endOnlineMatch();
+          },
+          onHostMigrated: (newHostUid, isNowHost) => {
+            engineRef.current?.promoteToOnlineHost(newHostUid, isNowHost);
+          },
+          onClientInput: (fromUid, input) => engineRef.current?.applyRemoteClientInput(fromUid, input),
+          onClientFire: (fromUid, action) => engineRef.current?.handleRemoteClientFire(fromUid, action),
+          onClientMelee: (fromUid, action) => engineRef.current?.handleRemoteClientMelee(fromUid, action),
+          onClientGrenade: (fromUid, action) => engineRef.current?.handleRemoteClientGrenade(fromUid, action),
+          onClientBuyRequest: (fromUid, itemId) => engineRef.current?.handleRemoteClientBuy(fromUid, itemId),
+          onClientSkipBuyRequest: () => engineRef.current?.handleRemoteClientSkipBuy(),
+          onAuthSnapshot: (snap) => engineRef.current?.applyAuthoritativeSnapshot(snap),
+          onShotFx: (ev) => engineRef.current?.applyHostShotFx(ev),
+          onKillEvent: (ev) => engineRef.current?.applyHostKillEvent(ev),
+          onBuyResult: (res) => engineRef.current?.applyHostBuyResult(res),
+          onAudioEvent: (ev) => engineRef.current?.applyHostAudioEvent(ev),
+        });
+        netRef.current = net;
+        wireEngineOnlineCallbacks(net);
+        return net;
+      });
+    }
+    return netInitPromiseRef.current;
+  }, [pushOnlineNotice, wireEngineOnlineCallbacks]);
+
+  useEffect(() => {
     return () => {
       if (onlineNoticeTimerRef.current !== null) window.clearTimeout(onlineNoticeTimerRef.current);
-      net.dispose();
+      netRef.current?.dispose();
       netRef.current = null;
+      netInitPromiseRef.current = null;
     };
-  }, [pushOnlineNotice]);
+  }, []);
 
-  // Keep engine online callbacks wired even if engine initializes after mount
   useEffect(() => {
-    const net = netRef.current;
-    if (!net || !engineRef.current) return;
-    engineRef.current.setOnlineCallbacks({
-      onClientInput: (input) => net.sendClientInput(input),
-      onClientFire: (action) => net.sendClientFire(action),
-      onClientMelee: (action) => net.sendClientMelee(action),
-      onClientGrenade: (action) => net.sendClientGrenade(action),
-      onClientBuyReq: (itemId) => net.sendClientBuyRequest(itemId),
-      onClientSkipBuyReq: () => net.sendClientSkipBuyRequest(),
-      onHostShotFx: (ev) => net.broadcastShotFx(ev),
-      onHostKillEvent: (ev) => net.broadcastKillEvent(ev),
-      onHostBuyResult: (res) => net.broadcastBuyResult(res),
-      onHostAudioEvent: (ev) => net.broadcastAudioEvent(ev),
-    });
-  }, [authStatus]);
+    if (netRef.current) wireEngineOnlineCallbacks(netRef.current);
+  }, [authStatus, wireEngineOnlineCallbacks]);
 
   // Keep equipped skins synced into lobby when cosmetics change
   useEffect(() => {
@@ -682,9 +1113,17 @@ export default function App() {
     }
   }, [cosmetics, lobby?.code]);
 
-  // Auto-open lobby from invite link (?lobby=123456) right after Google sign-in
+  // Auto-open lobby from invite link (?lobby=123456) right after Google/Email sign-in
   useEffect(() => {
-    if (authStatus !== 'signed_in' || !authUser || !pendingInviteCode || inviteAutoJoinedRef.current) return;
+    if (
+      authStatus !== 'signed_in' ||
+      !authUser ||
+      authUser.provider === 'guest' ||
+      !pendingInviteCode ||
+      inviteAutoJoinedRef.current
+    ) {
+      return;
+    }
     inviteAutoJoinedRef.current = true;
     const codeToJoin = pendingInviteCode;
     // Clean URL param so refresh doesn't unexpectedly re-join
@@ -696,8 +1135,8 @@ export default function App() {
     setOnlineModalOpen(true);
     setOnlineBusy(true);
     setOnlineErrorFa(null);
-    netRef.current
-      ?.joinLobby(codeToJoin, authUser, cosmeticsRef.current)
+    void ensureOnlineNet()
+      .then((net) => net.joinLobby(codeToJoin, authUser, cosmeticsRef.current))
       .then(() => {
         setOnlineModalOpen(false);
         setPendingInviteCode(null);
@@ -706,7 +1145,7 @@ export default function App() {
         setOnlineErrorFa(mapRtdbErrorFa(err));
       })
       .finally(() => setOnlineBusy(false));
-  }, [authStatus, authUser, pendingInviteCode]);
+  }, [authStatus, authUser, pendingInviteCode, ensureOnlineNet]);
 
   // Loading handshake & launching synced online match once every player has loaded
   useEffect(() => {
@@ -783,11 +1222,16 @@ export default function App() {
   }, [lobby?.code, lobby?.status, authUser]);
 
   const handleCreateLobby = async () => {
-    if (!authUser || !netRef.current) return;
+    if (!authUser) return;
+    if (authUser.provider === 'guest') {
+      setOnlineErrorFa('برای بازی آنلاین، لطفاً ابتدا با ایمیل یا حساب گوگل وارد شوید.');
+      return;
+    }
     setOnlineBusy(true);
     setOnlineErrorFa(null);
     try {
-      await netRef.current.createLobby(authUser, cosmeticsRef.current, {
+      const net = await ensureOnlineNet();
+      await net.createLobby(authUser, cosmeticsRef.current, {
         mapId: settings.mapId,
         botDifficulty: settings.difficulty,
       });
@@ -800,11 +1244,16 @@ export default function App() {
   };
 
   const handleJoinLobby = async (code: string) => {
-    if (!authUser || !netRef.current) return;
+    if (!authUser) return;
+    if (authUser.provider === 'guest') {
+      setOnlineErrorFa('برای بازی آنلاین، لطفاً ابتدا با ایمیل یا حساب گوگل وارد شوید.');
+      return;
+    }
     setOnlineBusy(true);
     setOnlineErrorFa(null);
     try {
-      await netRef.current.joinLobby(code, authUser, cosmeticsRef.current);
+      const net = await ensureOnlineNet();
+      await net.joinLobby(code, authUser, cosmeticsRef.current);
       setOnlineModalOpen(false);
       setPendingInviteCode(null);
     } catch (err) {
@@ -816,21 +1265,62 @@ export default function App() {
 
   const handleLeaveLobby = async () => {
     engineRef.current?.endOnlineMatch();
-    await netRef.current?.leaveLobby();
+    const net = netRef.current;
     setLobby(null);
     setLobbyChat([]);
+    if (net) {
+      await withTimeout(net.leaveLobby(), 2500, 'leave-lobby').catch(() => {});
+    }
   };
 
-  const handleLogout = async () => {
-    setLoggingOut(true);
-    try {
-      if (lobby) await handleLeaveLobby();
-      await flushCloudSave();
-      await logoutUser();
-    } catch (err) {
-      setCloudNoticeFa(mapFirebaseAuthErrorFa(err));
-    } finally {
-      setLoggingOut(false);
+  const handleRequestLogout = () => {
+    setLogoutConfirmOpen(true);
+  };
+
+  const handleConfirmLogout = () => {
+    const prevUser = authUserRef.current;
+    const prevLobby = lobby;
+    const net = netRef.current;
+
+    // 1) Immediately clear active session flag (keeps per-uid cached data safe!)
+    clearActiveSession();
+    cloudReadSucceededUidRef.current = null;
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = null;
+    }
+
+    // 2) Immediately update UI back to login screen and clear in-memory state — NEVER hangs offline!
+    const emptyProfile = getEmptyProfile();
+    const emptyCosmetics = ensureDailyMissionsCurrent(getDefaultCosmeticState()).state;
+    authUserRef.current = null;
+    lastLocalUpdatedAtRef.current = 0;
+    localDirtyRef.current = false;
+    setAuthUser(null);
+    setAvatarFailed(false);
+    setAuthErrorFa(null);
+    setAuthNoticeFa(null);
+    setCloudNoticeFa(null);
+    setProfile(emptyProfile);
+    profileRef.current = emptyProfile;
+    setCosmetics(emptyCosmetics);
+    cosmeticsRef.current = emptyCosmetics;
+    setLobby(null);
+    setLobbyChat([]);
+    closeAllOverlays();
+    setAuthStatus('signed_out');
+    engineRef.current?.setProfile(emptyProfile);
+    engineRef.current?.setCosmetics(emptyCosmetics);
+    engineRef.current?.endOnlineMatch();
+    engineRef.current?.goToTitle();
+    engineRef.current?.setAuthLocked(true);
+
+    // 3) Best-effort background cleanup with short timeouts
+    if (prevLobby && net) {
+      void withTimeout(net.leaveLobby(), 2000, 'logout-leave-lobby').catch(() => {});
+    }
+    if (prevUser && prevUser.provider !== 'guest') {
+      void logoutUser();
     }
   };
 
@@ -1074,13 +1564,19 @@ export default function App() {
         </div>
       )}
 
-      {/* Auth Loading / Login Screen (first screen for everyone, responsive portrait & landscape) */}
+      {/* Auth Loading / Login Screen (first screen when no cached session) */}
       {authStatus !== 'signed_in' && (
         <LoginScreen
           mode={authStatus === 'checking' ? 'checking' : 'login'}
-          signingIn={signingIn}
+          busyAction={authBusyAction}
           errorFa={authErrorFa}
-          onGoogleSignIn={() => void handleGoogleSignIn()}
+          noticeFa={authNoticeFa}
+          onClearError={() => setAuthErrorFa(null)}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
+          onForgotPassword={handleForgotPassword}
+          onGuestSignIn={handleGuestSignIn}
         />
       )}
 
@@ -1090,18 +1586,18 @@ export default function App() {
           {/* Top-Left: Account + Coins with '+' + Stacked Equal-Size Draw Banners */}
           <div
             dir="ltr"
-            className="fixed z-30 pointer-events-none flex flex-col items-start gap-1.5 sm:gap-2"
+            className="fixed z-40 pointer-events-none flex flex-col items-start gap-1.5 sm:gap-2"
             style={{
               top: 'max(8px, env(safe-area-inset-top))',
               left: 'max(8px, env(safe-area-inset-left))',
             }}
           >
             {/* Account + Coins Row */}
-            <div dir="rtl" className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+            <div dir="rtl" className="relative z-40 pointer-events-auto flex items-center gap-1.5 flex-wrap">
               {authUser && (
                 <div
                   data-testid="menu-user-card"
-                  className="flex items-center gap-1.5 comic-box bg-[#FFFDF2]/95 text-[#1A1820] rounded-2xl pl-1.5 pr-2 py-1 shadow-lg max-w-[175px]"
+                  className="relative z-40 flex items-center gap-1.5 comic-box bg-[#FFFDF2]/95 text-[#1A1820] rounded-2xl pl-1.5 pr-2 py-1 shadow-lg max-w-[195px]"
                 >
                   {authUser.photoURL && !avatarFailed ? (
                     <img
@@ -1116,20 +1612,31 @@ export default function App() {
                       {(authUser.displayName || 'ک').slice(0, 1)}
                     </div>
                   )}
-                  <span className="text-[10px] sm:text-xs font-black truncate max-w-[78px]">
+                  <span className="text-[10px] sm:text-xs font-black truncate max-w-[82px]">
                     {authUser.displayName || 'بازیکن'}
                   </span>
                   <button
                     type="button"
                     data-testid="btn-logout"
-                    disabled={loggingOut}
-                    onClick={() => void handleLogout()}
-                    aria-label="خروج از حساب گوگل"
-                    className="comic-btn w-6 h-6 rounded-lg bg-[#FF5252] hover:bg-[#FF6B6B] text-white flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-60"
+                    onClick={handleRequestLogout}
+                    aria-label="خروج از حساب"
+                    title="خروج از حساب"
+                    style={{ touchAction: 'manipulation' }}
+                    className="relative z-50 pointer-events-auto comic-btn w-6 h-6 rounded-lg bg-[#FF5252] hover:bg-[#FF6B6B] text-white flex items-center justify-center cursor-pointer shrink-0"
                   >
-                    <LogOut className="w-3 h-3" />
+                    <LogOut className="w-3 h-3 pointer-events-none" />
                   </button>
                 </div>
+              )}
+
+              {(isOffline || authUser?.provider === 'guest') && (
+                <span
+                  data-testid="offline-badge"
+                  className="comic-box bg-[#FFF3CD]/95 text-[#7D4E00] px-2 py-0.5 rounded-xl inline-flex items-center gap-1 text-[10px] font-black shadow"
+                >
+                  <WifiOff className="w-3 h-3 shrink-0" />
+                  <span>{authUser?.provider === 'guest' ? 'مهمان' : 'آفلاین'}</span>
+                </span>
               )}
 
               <div className="inline-flex items-center gap-1">
@@ -1145,6 +1652,7 @@ export default function App() {
                   data-testid="btn-open-redeem"
                   aria-label="وارد کردن کد هدیه سکه"
                   onClick={() => setRedeemOpen(true)}
+                  style={{ touchAction: 'manipulation' }}
                   className="comic-btn w-7 h-7 rounded-xl bg-[#2ED573] hover:bg-[#3BE682] text-white flex items-center justify-center font-black cursor-pointer shrink-0"
                 >
                   <Plus className="w-4 h-4 stroke-[3]" />
@@ -1541,6 +2049,48 @@ export default function App() {
           onSendQuickChat={(text) => void netRef.current?.sendQuickChat(text)}
           onLeaveLobby={() => void handleLeaveLobby()}
         />
+      )}
+
+      {/* Logout Confirmation Modal */}
+      {logoutConfirmOpen && (
+        <div
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          data-testid="logout-confirm-modal"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-[#1A1820]/70 p-4"
+          onClick={() => setLogoutConfirmOpen(false)}
+        >
+          <div
+            className="comic-box-lg bg-[#FFFDF2] text-[#1A1820] rounded-3xl w-full max-w-xs p-5 flex flex-col gap-4 shadow-2xl text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-black text-[#1A1820]">از حساب خارج می‌شوی؟</h2>
+            <p className="text-xs font-bold text-[#636E72] leading-relaxed">
+              اطلاعات و پیشرفت شما روی دستگاه محفوظ می‌ماند و می‌توانید هر زمان دوباره وارد شوید.
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                data-testid="btn-logout-confirm"
+                onClick={handleConfirmLogout}
+                style={{ touchAction: 'manipulation' }}
+                className="comic-btn py-2.5 px-3 rounded-2xl bg-[#FF5252] hover:bg-[#FF6B6B] text-white text-sm font-black comic-outline-sm cursor-pointer"
+              >
+                بله، خروج
+              </button>
+              <button
+                type="button"
+                data-testid="btn-logout-cancel"
+                onClick={() => setLogoutConfirmOpen(false)}
+                style={{ touchAction: 'manipulation' }}
+                className="comic-btn py-2.5 px-3 rounded-2xl bg-[#ECEFF4] hover:bg-[#E2E8F0] text-[#1A1820] text-sm font-black cursor-pointer"
+              >
+                انصراف
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Portrait Rotate-Your-Phone Overlay (only after sign-in; login works in both portrait & landscape) */}
