@@ -167,15 +167,15 @@ export function WeaponPreview3D({
       const vFov = THREE.MathUtils.degToRad(camera.fov);
       const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
 
-      // Fit camera tightly to actual silhouette + slight rotation margin without shrinking long rifles
-      const spanXZ = Math.hypot(fitBounds.width * 0.92, fitBounds.depth);
-      const effHalfH = Math.max(fitBounds.height * 0.56, fitBounds.radius * 0.28, 0.08);
-      const effHalfW = Math.max(spanXZ * 0.5, fitBounds.width * 0.54, 0.14);
-      const pad = 1.18;
+      // Fit camera to worst-case rotating silhouette (full XZ diagonal + pitch tilt margin)
+      const diagXZ = Math.hypot(fitBounds.width, fitBounds.depth);
+      const effHalfH = Math.max(fitBounds.height * 0.52 + diagXZ * 0.06, fitBounds.radius * 0.36, 0.08);
+      const effHalfW = Math.max(diagXZ * 0.5, fitBounds.width * 0.52, 0.14);
+      const pad = 1.24;
 
       const distV = (effHalfH * pad) / Math.tan(vFov / 2);
       const distH = (effHalfW * pad) / Math.tan(hFov / 2);
-      const dist = Math.max(distV, distH, 0.42);
+      const dist = Math.max(distV, distH, 0.48);
 
       camera.position.set(0, dist * 0.05, dist);
       camera.lookAt(0, 0, 0);

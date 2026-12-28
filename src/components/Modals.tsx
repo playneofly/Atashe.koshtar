@@ -287,7 +287,73 @@ interface MapDifficultyModalProps {
   difficulty: BotDifficulty;
   onSelectMap: (id: MapId) => void;
   onSelectDifficulty: (d: BotDifficulty) => void;
+  onStart: () => void;
   onClose: () => void;
+}
+
+function MapCardPreview({ id }: { id: MapId }) {
+  if (id === 'karvansara') {
+    return (
+      <svg viewBox="0 0 160 82" className="w-full h-16 sm:h-[72px] rounded-xl border-2 border-[#1A1820] block" aria-hidden="true">
+        <defs>
+          <linearGradient id="kvSky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#D97236" />
+            <stop offset="65%" stopColor="#F2B866" />
+            <stop offset="100%" stopColor="#E6C287" />
+          </linearGradient>
+        </defs>
+        <rect width="160" height="82" fill="url(#kvSky)" />
+        <rect y="52" width="160" height="30" fill="#D5A664" />
+        <rect x="20" y="28" width="120" height="28" rx="2" fill="#B87E43" stroke="#5A3918" strokeWidth="1.5" />
+        <rect x="64" y="14" width="18" height="34" fill="#A96E35" stroke="#5A3918" strokeWidth="1.2" />
+        <path d="M40 56 V40 A9 9 0 0 1 58 40 V56 Z" fill="#4E3118" />
+        <path d="M71 56 V38 A10 10 0 0 1 91 38 V56 Z" fill="#3B2511" />
+        <path d="M102 56 V40 A9 9 0 0 1 120 40 V56 Z" fill="#4E3118" />
+        <circle cx="80" cy="65" r="7" fill="#2E8B99" stroke="#F4DFBA" strokeWidth="2" />
+        <circle cx="128" cy="24" r="10" fill="#FFE082" opacity="0.9" />
+      </svg>
+    );
+  }
+  if (id === 'harbor') {
+    return (
+      <svg viewBox="0 0 160 82" className="w-full h-16 sm:h-[72px] rounded-xl border-2 border-[#1A1820] block" aria-hidden="true">
+        <rect width="160" height="82" fill="#5BC8FA" />
+        <rect y="48" width="160" height="14" fill="#0984E3" />
+        <rect y="58" width="160" height="24" fill="#E8D5B0" />
+        <rect x="16" y="34" width="38" height="24" fill="#E55039" stroke="#1A1820" strokeWidth="1.5" />
+        <rect x="104" y="30" width="40" height="28" fill="#2EC4B6" stroke="#1A1820" strokeWidth="1.5" />
+        <rect x="54" y="42" width="52" height="7" fill="#2E8B99" stroke="#1A1820" strokeWidth="1.2" />
+        <rect x="64" y="49" width="6" height="16" fill="#3B4252" />
+        <rect x="90" y="49" width="6" height="16" fill="#3B4252" />
+        <circle cx="32" cy="18" r="8" fill="#FFF176" />
+      </svg>
+    );
+  }
+  if (id === 'desert') {
+    return (
+      <svg viewBox="0 0 160 82" className="w-full h-16 sm:h-[72px] rounded-xl border-2 border-[#1A1820] block" aria-hidden="true">
+        <rect width="160" height="82" fill="#F6C88B" />
+        <path d="M0 54 Q40 42 80 54 T160 52 V82 H0 Z" fill="#E2A45A" />
+        <rect x="18" y="30" width="44" height="30" fill="#F3D9B1" stroke="#8C5D2F" strokeWidth="1.5" />
+        <rect x="98" y="26" width="46" height="34" fill="#E7C291" stroke="#8C5D2F" strokeWidth="1.5" />
+        <path d="M62 60 V36 Q80 22 98 36 V60 Z" fill="#C98842" stroke="#8C5D2F" strokeWidth="1.5" />
+        <path d="M69 60 V43 Q80 34 91 43 V60 Z" fill="#63401F" />
+        <circle cx="128" cy="16" r="8" fill="#FFF59D" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 160 82" className="w-full h-16 sm:h-[72px] rounded-xl border-2 border-[#1A1820] block" aria-hidden="true">
+      <rect width="160" height="82" fill="#90A4AE" />
+      <rect y="54" width="160" height="28" fill="#607D8B" />
+      <rect x="14" y="22" width="28" height="36" rx="4" fill="#CFD8DC" stroke="#263238" strokeWidth="1.5" />
+      <rect x="46" y="28" width="28" height="30" rx="4" fill="#B0BEC5" stroke="#263238" strokeWidth="1.5" />
+      <rect x="86" y="38" width="60" height="20" fill="#455A64" stroke="#263238" strokeWidth="1.5" />
+      <rect x="92" y="42" width="14" height="10" fill="#FF9F43" />
+      <rect x="112" y="42" width="14" height="10" fill="#FFD54F" />
+      <rect x="74" y="18" width="68" height="5" fill="#37474F" />
+    </svg>
+  );
 }
 
 export function MapDifficultyModal({
@@ -295,20 +361,21 @@ export function MapDifficultyModal({
   difficulty,
   onSelectMap,
   onSelectDifficulty,
+  onStart,
   onClose,
 }: MapDifficultyModalProps) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1820]/68 p-3">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1820]/72 p-2.5 sm:p-4">
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="انتخاب نقشه و سطح ربات"
-        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden"
+        aria-label="شروع بازی — انتخاب نقشه و سختی"
+        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-2xl max-h-[94dvh] flex flex-col overflow-hidden"
       >
-        <div className="flex items-center justify-between px-5 py-3 bg-[#2D3436] text-[#FFFDF2] border-b-[3px] border-[#1A1820]">
+        <div className="shrink-0 flex items-center justify-between px-4 sm:px-5 py-2.5 bg-[#2D3436] text-[#FFFDF2] border-b-[3px] border-[#1A1820]">
           <div className="flex items-center gap-2">
             <Map className="w-5 h-5 text-[#FFD54F]" />
-            <h2 className="text-lg font-black">نقشه و سطح ربات</h2>
+            <h2 className="text-base sm:text-lg font-black">شروع بازی</h2>
           </div>
           <button
             type="button"
@@ -320,10 +387,10 @@ export function MapDifficultyModal({
           </button>
         </div>
 
-        <div className="modal-scroll overflow-y-auto p-4 sm:p-5 flex flex-col gap-4">
+        <div className="modal-scroll overflow-y-auto p-3 sm:p-4 flex flex-col gap-3">
           <div>
-            <div className="text-xs font-black text-[#57606F] mb-2">انتخاب نقشه</div>
-            <div className="flex flex-col gap-2">
+            <div className="text-xs font-black text-[#57606F] mb-1.5">انتخاب نقشه</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {MAP_LIST.map((m) => {
                 const active = m.id === mapId;
                 return (
@@ -332,21 +399,19 @@ export function MapDifficultyModal({
                     type="button"
                     data-map-id={m.id}
                     onClick={() => onSelectMap(m.id)}
-                    className={`comic-btn w-full text-right rounded-2xl p-3 flex items-center justify-between gap-2 cursor-pointer ${
-                      active ? 'bg-[#FFD54F] text-[#1A1820]' : 'bg-white text-[#1A1820]'
+                    className={`comic-btn relative text-right rounded-2xl p-1.5 flex flex-col gap-1 cursor-pointer ${
+                      active ? 'bg-[#FFD54F] text-[#1A1820]' : 'bg-white text-[#1A1820] hover:bg-[#FFF8E1]'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="w-8 h-8 rounded-xl border-2 border-[#1A1820] shrink-0"
-                        style={{ backgroundColor: m.accent }}
-                      />
-                      <div>
-                        <div className="text-sm font-black">{m.nameFa}</div>
-                        <div className="text-[11px] font-bold text-[#57606F]">{m.descFa}</div>
-                      </div>
+                    <MapCardPreview id={m.id} />
+                    <div className="flex items-center justify-between gap-1 px-0.5">
+                      <span className="text-xs font-black truncate">{m.nameFa}</span>
+                      {active && (
+                        <span className="w-4 h-4 rounded-full bg-[#2ED573] border border-[#1A1820] text-white flex items-center justify-center shrink-0">
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </span>
+                      )}
                     </div>
-                    {active && <Check className="w-5 h-5 text-[#1A1820] shrink-0" />}
                   </button>
                 );
               })}
@@ -354,7 +419,7 @@ export function MapDifficultyModal({
           </div>
 
           <div>
-            <div className="text-xs font-black text-[#57606F] mb-2">سختی ربات‌ها</div>
+            <div className="text-xs font-black text-[#57606F] mb-1.5">سختی ربات‌ها</div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {DIFFICULTY_META.map((d) => {
                 const active = d.id === difficulty;
@@ -362,13 +427,16 @@ export function MapDifficultyModal({
                   <button
                     key={d.id}
                     type="button"
+                    data-difficulty-id={d.id}
                     onClick={() => onSelectDifficulty(d.id)}
-                    className={`comic-btn rounded-2xl p-2.5 text-center cursor-pointer ${
-                      active ? 'bg-[#4FC3F7] text-[#1A1820]' : 'bg-white text-[#1A1820]'
+                    className={`comic-btn rounded-2xl py-2 px-2 text-center cursor-pointer ${
+                      active ? 'bg-[#4FC3F7] text-[#1A1820]' : 'bg-white text-[#1A1820] hover:bg-[#E1F5FE]'
                     }`}
                   >
-                    <div className="text-sm font-black">{d.labelFa}</div>
-                    <div className="text-[10px] font-bold text-[#2D3436] mt-0.5 leading-tight">{d.descFa}</div>
+                    <div className="text-xs sm:text-sm font-black">{d.labelFa}</div>
+                    <div className="text-[9px] sm:text-[10px] font-bold text-[#2D3436] mt-0.5 leading-tight line-clamp-1">
+                      {d.descFa}
+                    </div>
                   </button>
                 );
               })}
@@ -377,10 +445,12 @@ export function MapDifficultyModal({
 
           <button
             type="button"
-            onClick={onClose}
-            className="comic-btn w-full py-2.5 rounded-2xl bg-[#2ED573] text-white text-base font-black comic-outline-sm cursor-pointer"
+            data-start="true"
+            data-testid="btn-confirm-start"
+            onClick={onStart}
+            className="comic-btn w-full py-2.5 sm:py-3 rounded-2xl bg-[#2ED573] hover:bg-[#3BE682] text-white text-lg sm:text-xl font-black comic-outline cursor-pointer mt-0.5"
           >
-            ذخیره و بستن
+            استارت
           </button>
         </div>
       </div>

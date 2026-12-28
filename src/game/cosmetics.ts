@@ -107,6 +107,7 @@ export interface CosmeticSaveState {
   equippedSkins: Record<string, string>; // targetId (weaponId / knifeId / grenadeId) -> skinId
   luckyDrawWonIds: string[]; // skinIds already won from Galaxy Draw (max 10, no duplicates)
   luckyDraw2WonIds: string[]; // skinIds already won from Ember Dragon Draw (max 10, no duplicates)
+  missionDayKey?: string; // YYYY-MM-DD in Asia/Tehran for automatic 00:00 rollover
   missions: Record<string, DailyMissionProgress>;
 }
 
@@ -863,22 +864,182 @@ export const EMBER_DRAGON_DRAW_POOL: GalaxyDrawSlot[] = [
   { slotIndex: 9, skinId: 'spray_flame', weight: 16.5, tier: 'uncommon' },
 ];
 
-export const DAILY_MISSIONS: DailyMissionDef[] = [
-  { id: 'm_kills', titleFa: '۱۰ دشمن را حذف کن', metric: 'kills', target: 10, rewardCoins: 300 },
-  { id: 'm_headshots', titleFa: '۳ هدشات دقیق بزن', metric: 'headshots', target: 3, rewardCoins: 350 },
-  { id: 'm_rounds', titleFa: '۳ راند برنده شو', metric: 'rounds_won', target: 3, rewardCoins: 300 },
-  { id: 'm_melee_pistol', titleFa: '۲ کشتار با چاقو یا کلت', metric: 'melee_pistol_kills', target: 2, rewardCoins: 400 },
-  { id: 'm_bomb', titleFa: '۱ بار بمب بکار یا خنثی کن', metric: 'bomb_actions', target: 1, rewardCoins: 450 },
-  { id: 'm_match', titleFa: '۱ مسابقه را با پیروزی تمام کن', metric: 'matches_won', target: 1, rewardCoins: 600 },
+export const DAILY_MISSION_SETS: DailyMissionDef[][] = [
+  [
+    { id: 'd0_kills', titleFa: '۱۰ دشمن را حذف کن', metric: 'kills', target: 10, rewardCoins: 300 },
+    { id: 'd0_headshots', titleFa: '۳ هدشات دقیق بزن', metric: 'headshots', target: 3, rewardCoins: 350 },
+    { id: 'd0_rounds', titleFa: '۳ راند برنده شو', metric: 'rounds_won', target: 3, rewardCoins: 300 },
+    { id: 'd0_melee_pistol', titleFa: '۲ کشتار با چاقو یا کلت', metric: 'melee_pistol_kills', target: 2, rewardCoins: 400 },
+    { id: 'd0_bomb', titleFa: '۱ بار بمب بکار یا خنثی کن', metric: 'bomb_actions', target: 1, rewardCoins: 450 },
+    { id: 'd0_match', titleFa: '۱ مسابقه را با پیروزی تمام کن', metric: 'matches_won', target: 1, rewardCoins: 600 },
+  ],
+  [
+    { id: 'd1_kills', titleFa: '۱۲ دشمن را حذف کن', metric: 'kills', target: 12, rewardCoins: 350 },
+    { id: 'd1_headshots', titleFa: '۴ هدشات دقیق بزن', metric: 'headshots', target: 4, rewardCoins: 400 },
+    { id: 'd1_rounds', titleFa: '۴ راند برنده شو', metric: 'rounds_won', target: 4, rewardCoins: 350 },
+    { id: 'd1_melee_pistol', titleFa: '۳ کشتار با چاقو یا کلت', metric: 'melee_pistol_kills', target: 3, rewardCoins: 450 },
+    { id: 'd1_bomb', titleFa: '۲ بار بمب بکار یا خنثی کن', metric: 'bomb_actions', target: 2, rewardCoins: 500 },
+    { id: 'd1_match', titleFa: '۱ مسابقه را با پیروزی تمام کن', metric: 'matches_won', target: 1, rewardCoins: 600 },
+  ],
+  [
+    { id: 'd2_kills', titleFa: '۸ دشمن را حذف کن', metric: 'kills', target: 8, rewardCoins: 280 },
+    { id: 'd2_headshots', titleFa: '۵ هدشات دقیق بزن', metric: 'headshots', target: 5, rewardCoins: 450 },
+    { id: 'd2_rounds', titleFa: '۵ راند برنده شو', metric: 'rounds_won', target: 5, rewardCoins: 400 },
+    { id: 'd2_melee_pistol', titleFa: '۱ کشتار با چاقو یا کلت', metric: 'melee_pistol_kills', target: 1, rewardCoins: 300 },
+    { id: 'd2_bomb', titleFa: '۱ بار بمب بکار یا خنثی کن', metric: 'bomb_actions', target: 1, rewardCoins: 450 },
+    { id: 'd2_match', titleFa: '۲ مسابقه را با پیروزی تمام کن', metric: 'matches_won', target: 2, rewardCoins: 750 },
+  ],
 ];
+
+export const ALL_DAILY_MISSIONS: DailyMissionDef[] = DAILY_MISSION_SETS.flat();
+export const DAILY_MISSIONS: DailyMissionDef[] = DAILY_MISSION_SETS[0];
+
+const TEHRAN_TZ = 'Asia/Tehran';
+const PERSIAN_DIGIT_CHARS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+
+function getTehranDateParts(nowMs: number = Date.now()): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+} {
+  try {
+    const dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone: TEHRAN_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    const parts = dtf.formatToParts(new Date(nowMs));
+    const num = (type: Intl.DateTimeFormatPartTypes) =>
+      Number(parts.find((p) => p.type === type)?.value ?? 0);
+    return {
+      year: num('year'),
+      month: num('month'),
+      day: num('day'),
+      hour: num('hour') % 24,
+      minute: num('minute'),
+      second: num('second'),
+    };
+  } catch {
+    // Offline fallback: Iran standard time UTC+03:30
+    const shifted = new Date(nowMs + 3.5 * 3600 * 1000);
+    return {
+      year: shifted.getUTCFullYear(),
+      month: shifted.getUTCMonth() + 1,
+      day: shifted.getUTCDate(),
+      hour: shifted.getUTCHours(),
+      minute: shifted.getUTCMinutes(),
+      second: shifted.getUTCSeconds(),
+    };
+  }
+}
+
+export function getTehranDayKey(nowMs: number = Date.now()): string {
+  const { year, month, day } = getTehranDateParts(nowMs);
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function getMsUntilNextTehranMidnight(nowMs: number = Date.now()): number {
+  const parts = getTehranDateParts(nowMs);
+  const secondsIntoDay = parts.hour * 3600 + parts.minute * 60 + parts.second;
+  const approxMs = Math.max(1000, (86400 - secondsIntoDay) * 1000 - (nowMs % 1000));
+  const currentKey = `${String(parts.year).padStart(4, '0')}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+  // Adjust for any hypothetical DST offset change around midnight
+  let candidate = nowMs + approxMs;
+  if (getTehranDayKey(candidate) === currentKey) {
+    candidate += 3600 * 1000;
+  } else if (getTehranDayKey(candidate - 3600 * 1000) !== currentKey) {
+    candidate -= 3600 * 1000;
+  }
+  const cParts = getTehranDateParts(candidate);
+  const overshootMs = (cParts.hour * 3600 + cParts.minute * 60 + cParts.second) * 1000 + (candidate % 1000);
+  const exactMs = Math.max(0, candidate - overshootMs - nowMs);
+  return exactMs;
+}
+
+export function formatCountdownFa(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const raw = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    out += ch >= '0' && ch <= '9' ? PERSIAN_DIGIT_CHARS[ch.charCodeAt(0) - 48] : ch;
+  }
+  return out;
+}
+
+function getDayIndexFromKey(dayKey: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
+  if (!match) return 0;
+  const utcDay = Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86400000);
+  return Math.max(0, utcDay);
+}
+
+export function getDailyMissionsForDay(dayKey: string): DailyMissionDef[] {
+  const idx = getDayIndexFromKey(dayKey) % DAILY_MISSION_SETS.length;
+  return DAILY_MISSION_SETS[idx];
+}
+
+export function getActiveDailyMissions(state: CosmeticSaveState, nowMs: number = Date.now()): DailyMissionDef[] {
+  const dayKey =
+    typeof state.missionDayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(state.missionDayKey)
+      ? state.missionDayKey
+      : getTehranDayKey(nowMs);
+  return getDailyMissionsForDay(dayKey);
+}
+
+function buildFreshMissionsMap(dayKey: string): Record<string, DailyMissionProgress> {
+  const missions: Record<string, DailyMissionProgress> = {};
+  for (const m of getDailyMissionsForDay(dayKey)) {
+    missions[m.id] = { progress: 0, claimed: false };
+  }
+  return missions;
+}
+
+export function ensureDailyMissionsCurrent(
+  state: CosmeticSaveState,
+  nowMs: number = Date.now(),
+): { state: CosmeticSaveState; changed: boolean } {
+  const currentDayKey = getTehranDayKey(nowMs);
+  if (state.missionDayKey === currentDayKey) {
+    const active = getDailyMissionsForDay(currentDayKey);
+    const hasAllKeys = active.every((m) => state.missions && state.missions[m.id] !== undefined);
+    if (hasAllKeys) {
+      return { state, changed: false };
+    }
+    const nextMissions = { ...state.missions };
+    for (const m of active) {
+      if (!nextMissions[m.id]) nextMissions[m.id] = { progress: 0, claimed: false };
+    }
+    return {
+      state: { ...state, missions: nextMissions },
+      changed: true,
+    };
+  }
+  return {
+    state: {
+      ...state,
+      missionDayKey: currentDayKey,
+      missions: buildFreshMissionsMap(currentDayKey),
+    },
+    changed: true,
+  };
+}
 
 const COSMETICS_KEY = 'meydan_atash_cosmetics_v1';
 
-export function getDefaultCosmeticState(): CosmeticSaveState {
-  const missions: Record<string, DailyMissionProgress> = {};
-  for (const m of DAILY_MISSIONS) {
-    missions[m.id] = { progress: 0, claimed: false };
-  }
+export function getDefaultCosmeticState(nowMs: number = Date.now()): CosmeticSaveState {
+  const missionDayKey = getTehranDayKey(nowMs);
   return {
     ownedKnifeIds: ['knife_tactical'],
     ownedSkinIds: [],
@@ -888,12 +1049,16 @@ export function getDefaultCosmeticState(): CosmeticSaveState {
     equippedSkins: {},
     luckyDrawWonIds: [],
     luckyDraw2WonIds: [],
-    missions,
+    missionDayKey,
+    missions: buildFreshMissionsMap(missionDayKey),
   };
 }
 
-export function sanitizeCosmeticState(rawInput: Partial<CosmeticSaveState> | null | undefined): CosmeticSaveState {
-  const def = getDefaultCosmeticState();
+export function sanitizeCosmeticState(
+  rawInput: Partial<CosmeticSaveState> | null | undefined,
+  nowMs: number = Date.now(),
+): CosmeticSaveState {
+  const def = getDefaultCosmeticState(nowMs);
   if (!rawInput || typeof rawInput !== 'object') return def;
   const p = rawInput;
   const ownedKnifeIds = Array.isArray(p.ownedKnifeIds)
@@ -927,18 +1092,32 @@ export function sanitizeCosmeticState(rawInput: Partial<CosmeticSaveState> | nul
       }
     }
   }
-  const missions: Record<string, DailyMissionProgress> = { ...def.missions };
-  if (p.missions && typeof p.missions === 'object') {
-    for (const m of DAILY_MISSIONS) {
-      const entry = p.missions[m.id];
-      if (entry && typeof entry === 'object') {
-        missions[m.id] = {
-          progress: Math.max(0, Math.min(m.target, Math.floor(Number(entry.progress) || 0))),
-          claimed: Boolean(entry.claimed),
-        };
+  const currentDayKey = getTehranDayKey(nowMs);
+  const storedDayKey =
+    typeof p.missionDayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.missionDayKey)
+      ? p.missionDayKey
+      : null;
+
+  let missions: Record<string, DailyMissionProgress>;
+  if (storedDayKey && storedDayKey !== currentDayKey) {
+    // Past Tehran midnight -> automatically rotate to today's fresh set
+    missions = buildFreshMissionsMap(currentDayKey);
+  } else {
+    const activeDefs = getDailyMissionsForDay(currentDayKey);
+    missions = buildFreshMissionsMap(currentDayKey);
+    if (p.missions && typeof p.missions === 'object') {
+      for (const m of activeDefs) {
+        const entry = p.missions[m.id];
+        if (entry && typeof entry === 'object') {
+          missions[m.id] = {
+            progress: Math.max(0, Math.min(m.target, Math.floor(Number(entry.progress) || 0))),
+            claimed: Boolean(entry.claimed),
+          };
+        }
       }
     }
   }
+
   return {
     ownedKnifeIds,
     ownedSkinIds,
@@ -948,6 +1127,7 @@ export function sanitizeCosmeticState(rawInput: Partial<CosmeticSaveState> | nul
     equippedSkins,
     luckyDrawWonIds,
     luckyDraw2WonIds,
+    missionDayKey: currentDayKey,
     missions,
   };
 }
@@ -1195,11 +1375,14 @@ export function recordMissionProgress(
   state: CosmeticSaveState,
   metric: MissionMetric,
   delta: number,
+  nowMs: number = Date.now(),
 ): CosmeticSaveState {
   if (delta <= 0) return state;
-  let changed = false;
-  const missions = { ...state.missions };
-  for (const m of DAILY_MISSIONS) {
+  const { state: current, changed: rolledOver } = ensureDailyMissionsCurrent(state, nowMs);
+  const activeDefs = getActiveDailyMissions(current, nowMs);
+  let changed = rolledOver;
+  const missions = { ...current.missions };
+  for (const m of activeDefs) {
     if (m.metric !== metric) continue;
     const prev = missions[m.id] ?? { progress: 0, claimed: false };
     const nextProgress = Math.min(m.target, prev.progress + delta);
@@ -1208,15 +1391,17 @@ export function recordMissionProgress(
       changed = true;
     }
   }
-  return changed ? { ...state, missions } : state;
+  return changed ? { ...current, missions } : state;
 }
 
 export function claimMissionReward(
   state: CosmeticSaveState,
   missionId: string,
   coins: number,
+  nowMs: number = Date.now(),
 ): { ok: boolean; reward: number; nextCoins: number; nextState: CosmeticSaveState } {
-  const def = DAILY_MISSIONS.find((m) => m.id === missionId);
+  const activeDefs = getActiveDailyMissions(state, nowMs);
+  const def = activeDefs.find((m) => m.id === missionId);
   const prog = state.missions[missionId];
   if (!def || !prog || prog.claimed || prog.progress < def.target) {
     return { ok: false, reward: 0, nextCoins: coins, nextState: state };
@@ -1236,12 +1421,9 @@ export function claimMissionReward(
   };
 }
 
-export function resetDailyMissions(state: CosmeticSaveState): CosmeticSaveState {
-  const missions: Record<string, DailyMissionProgress> = {};
-  for (const m of DAILY_MISSIONS) {
-    missions[m.id] = { progress: 0, claimed: false };
-  }
-  return { ...state, missions };
+export function resetDailyMissions(state: CosmeticSaveState, nowMs: number = Date.now()): CosmeticSaveState {
+  const missionDayKey = getTehranDayKey(nowMs);
+  return { ...state, missionDayKey, missions: buildFreshMissionsMap(missionDayKey) };
 }
 
 export const PROMO_CODES: Record<string, number> = {

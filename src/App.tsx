@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Coins, Crosshair, LogOut, Map, Plus, Settings, Target, Users } from 'lucide-react';
+import { Award, Coins, Crosshair, LogOut, Play, Plus, Settings, Target, Users } from 'lucide-react';
 import { BuyMenu } from './components/BuyMenu';
 import { EmberDragonBanner } from './components/EmberDragonBanner';
 import { EmberDragonModal } from './components/EmberDragonModal';
@@ -39,14 +39,14 @@ import {
   claimMissionReward,
   CosmeticSaveState,
   CosmeticSkinDef,
-  DAILY_MISSIONS,
   DailyMissionDef,
+  ensureDailyMissionsCurrent,
   equipCosmeticSkin,
+  getActiveDailyMissions,
   KnifeDef,
   loadCosmeticState,
   MissionMetric,
   recordMissionProgress,
-  resetDailyMissions,
   saveCosmeticState,
 } from './game/cosmetics';
 import { GAME_CONFIG } from './game/config';
@@ -65,7 +65,6 @@ import {
   mapFirestoreErrorFa,
   saveUserCloudData,
 } from './game/cloudSave';
-import { MAP_LIST } from './game/map';
 import { formatCoinsFa, toFaDigits } from './game/rules';
 import { preloadAllArsenalPreviews } from './game/weaponPreviewCache';
 import {
@@ -78,7 +77,6 @@ import {
 } from './game/settings';
 import {
   ArenaMapData,
-  DIFFICULTY_META,
   FPS_CONSTANTS,
   GameSettings,
   HudSnapshot,
@@ -517,9 +515,10 @@ export default function App() {
           profileRef.current = hydrated.profile;
           saveProfile(hydrated.profile);
 
-          setCosmetics(hydrated.cosmetics);
-          cosmeticsRef.current = hydrated.cosmetics;
-          saveCosmeticState(hydrated.cosmetics);
+          const checkedMissions = ensureDailyMissionsCurrent(hydrated.cosmetics);
+          setCosmetics(checkedMissions.state);
+          cosmeticsRef.current = checkedMissions.state;
+          saveCosmeticState(checkedMissions.state);
 
           if (hydrated.favoriteLoadoutId !== settingsRef.current.favoriteLoadoutId) {
             const nextSettings = {
@@ -566,6 +565,23 @@ export default function App() {
       }
     };
   }, []);
+
+  // Automatic 00:00 Asia/Tehran daily mission rollover (live even if app stays open)
+  useEffect(() => {
+    const checkRollover = () => {
+      const { state: next, changed } = ensureDailyMissionsCurrent(cosmeticsRef.current);
+      if (changed) {
+        setCosmetics(next);
+        cosmeticsRef.current = next;
+        saveCosmeticState(next);
+        engineRef.current?.setCosmetics(next);
+        scheduleCloudSave();
+      }
+    };
+    checkRollover();
+    const id = window.setInterval(checkRollover, 1000);
+    return () => window.clearInterval(id);
+  }, [scheduleCloudSave]);
 
   const handleGoogleSignIn = async () => {
     setSigningIn(true);
@@ -1011,11 +1027,8 @@ export default function App() {
     engineRef.current?.playDrawWin('legendary');
   };
 
-  const handleResetMissions = () => {
-    applyCosmeticsUpdate(resetDailyMissions(cosmetics));
-  };
-
-  const claimableMissionsCount = DAILY_MISSIONS.filter((m) => {
+  const activeMissions = getActiveDailyMissions(cosmetics);
+  const claimableMissionsCount = activeMissions.filter((m) => {
     const p = cosmetics.missions[m.id];
     return p && !p.claimed && p.progress >= m.target;
   }).length;
@@ -1024,10 +1037,8 @@ export default function App() {
     settings.showTouchControls === 'on' ||
     (settings.showTouchControls === 'auto' && isTouchDevice);
 
-  const currentMapMeta = MAP_LIST.find((m) => m.id === settings.mapId) ?? MAP_LIST[0];
-  const currentDiffMeta = DIFFICULTY_META.find((d) => d.id === settings.difficulty) ?? DIFFICULTY_META[1];
-
-  const handleTapToPlay = () => {
+  const handleConfirmStartMatch = () => {
+    setMapModalOpen(false);
     void enterFullscreenAndLandscape();
     engineRef.current?.startMatch(settings.mapId);
   };
@@ -1075,79 +1086,58 @@ export default function App() {
 
       {/* Main Menu Overlay over live animated 3D background */}
       {authStatus === 'signed_in' && hud.mode === 'title' && !anyModalOpen && !lobby && (
-        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col items-center justify-between safe-hud-pad py-3 sm:py-8 px-4">
-          {/* Top-Left Galaxy Draw Banner with real Mythic AWP Saturn 3D render */}
-          <GalaxyDrawBanner onClick={() => setGalaxyDrawOpen(true)} />
-          <EmberDragonBanner onClick={() => setEmberDragonOpen(true)} />
-
-          {/* Top-Right Signed-In Google User Card + Logout */}
-          {authUser && (
-            <div
-              dir="rtl"
-              data-testid="menu-user-card"
-              className="fixed z-30 pointer-events-auto flex items-center gap-2 comic-box bg-[#FFFDF2]/95 text-[#1A1820] rounded-2xl pl-2 pr-2.5 py-1.5 shadow-lg max-w-[230px]"
-              style={{
-                top: 'max(10px, env(safe-area-inset-top))',
-                right: 'max(10px, env(safe-area-inset-right))',
-              }}
-            >
-              {authUser.photoURL && !avatarFailed ? (
-                <img
-                  src={authUser.photoURL}
-                  alt={authUser.displayName ?? 'آواتار کاربر'}
-                  onError={() => setAvatarFailed(true)}
-                  referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-full border-2 border-[#1A1820] object-cover shrink-0"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full border-2 border-[#1A1820] bg-[#4FC3F7] text-[#1A1820] flex items-center justify-center font-black text-xs shrink-0">
-                  {(authUser.displayName || 'ک').slice(0, 1)}
+        <div className="fixed inset-0 z-20 pointer-events-none">
+          {/* Top-Left: Account + Coins with '+' + Stacked Equal-Size Draw Banners */}
+          <div
+            dir="ltr"
+            className="fixed z-30 pointer-events-none flex flex-col items-start gap-1.5 sm:gap-2"
+            style={{
+              top: 'max(8px, env(safe-area-inset-top))',
+              left: 'max(8px, env(safe-area-inset-left))',
+            }}
+          >
+            {/* Account + Coins Row */}
+            <div dir="rtl" className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+              {authUser && (
+                <div
+                  data-testid="menu-user-card"
+                  className="flex items-center gap-1.5 comic-box bg-[#FFFDF2]/95 text-[#1A1820] rounded-2xl pl-1.5 pr-2 py-1 shadow-lg max-w-[175px]"
+                >
+                  {authUser.photoURL && !avatarFailed ? (
+                    <img
+                      src={authUser.photoURL}
+                      alt={authUser.displayName ?? 'آواتار کاربر'}
+                      onError={() => setAvatarFailed(true)}
+                      referrerPolicy="no-referrer"
+                      className="w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 border-[#1A1820] object-cover shrink-0"
+                    />
+                  ) : (
+                    <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 border-[#1A1820] bg-[#4FC3F7] text-[#1A1820] flex items-center justify-center font-black text-[10px] shrink-0">
+                      {(authUser.displayName || 'ک').slice(0, 1)}
+                    </div>
+                  )}
+                  <span className="text-[10px] sm:text-xs font-black truncate max-w-[78px]">
+                    {authUser.displayName || 'بازیکن'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="btn-logout"
+                    disabled={loggingOut}
+                    onClick={() => void handleLogout()}
+                    aria-label="خروج از حساب گوگل"
+                    className="comic-btn w-6 h-6 rounded-lg bg-[#FF5252] hover:bg-[#FF6B6B] text-white flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-60"
+                  >
+                    <LogOut className="w-3 h-3" />
+                  </button>
                 </div>
               )}
-              <span className="text-[11px] sm:text-xs font-black truncate max-w-[96px]">
-                {authUser.displayName || 'بازیکن'}
-              </span>
-              <button
-                type="button"
-                data-testid="btn-logout"
-                disabled={loggingOut}
-                onClick={() => void handleLogout()}
-                aria-label="خروج از حساب گوگل"
-                className="comic-btn px-2 py-1 rounded-xl bg-[#FF5252] hover:bg-[#FF6B6B] text-white text-[10px] font-black inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-60"
-              >
-                <LogOut className="w-3 h-3" />
-                <span>خروج</span>
-              </button>
-            </div>
-          )}
 
-          {cloudNoticeFa && (
-            <div
-              data-testid="cloud-notice-toast"
-              className="fixed z-30 left-1/2 -translate-x-1/2 comic-box bg-[#FFD54F]/95 text-[#1A1820] text-[11px] font-black px-3.5 py-1 rounded-xl shadow pointer-events-none"
-              style={{ top: 'max(12px, env(safe-area-inset-top))' }}
-            >
-              {cloudNoticeFa}
-            </div>
-          )}
-
-          <div className="mt-0.5 sm:mt-2 flex flex-col items-center gap-2 sm:gap-2.5">
-            <div className="scale-75 sm:scale-100 origin-top">
-              <ArenaTitleEmblem />
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] sm:text-xs font-black -mt-3 sm:mt-0">
-              <span className="comic-box bg-[#FFFDF2]/92 text-[#1A1820] px-2.5 py-0.5 rounded-xl">
-                نقشه: {currentMapMeta.nameFa}
-              </span>
-              <span className="comic-box bg-[#FFD54F]/95 text-[#1A1820] px-2.5 py-0.5 rounded-xl">
-                ربات‌ها: {currentDiffMeta.labelFa}
-              </span>
-              <div className="inline-flex items-center gap-1 pointer-events-auto">
+              <div className="inline-flex items-center gap-1">
                 <span
-                  className="comic-box bg-[#FFFDF2]/95 text-[#1A1820] px-2.5 py-0.5 rounded-xl inline-flex items-center gap-1 tabular-nums"
+                  className="comic-box bg-[#FFFDF2]/95 text-[#1A1820] px-2 py-1 rounded-2xl inline-flex items-center gap-1 text-[10px] sm:text-xs font-black tabular-nums"
                   data-testid="menu-coins"
                 >
-                  <Coins className="w-3.5 h-3.5 text-[#F39C12]" />
+                  <Coins className="w-3.5 h-3.5 text-[#F39C12] shrink-0" />
                   <span>{formatCoinsFa(profile.coins)}</span>
                 </span>
                 <button
@@ -1155,101 +1145,150 @@ export default function App() {
                   data-testid="btn-open-redeem"
                   aria-label="وارد کردن کد هدیه سکه"
                   onClick={() => setRedeemOpen(true)}
-                  className="comic-btn w-7 h-7 rounded-xl bg-[#2ED573] hover:bg-[#3BE682] text-white flex items-center justify-center font-black cursor-pointer"
+                  className="comic-btn w-7 h-7 rounded-xl bg-[#2ED573] hover:bg-[#3BE682] text-white flex items-center justify-center font-black cursor-pointer shrink-0"
                 >
                   <Plus className="w-4 h-4 stroke-[3]" />
                 </button>
               </div>
             </div>
+
+            {/* Equal-Size Non-Overlapping Draw Banners */}
+            <div className="flex flex-col gap-1.5 sm:gap-2">
+              <GalaxyDrawBanner onClick={() => setGalaxyDrawOpen(true)} />
+              <EmberDragonBanner onClick={() => setEmberDragonOpen(true)} />
+            </div>
           </div>
 
-          <div className="flex flex-col items-center gap-2.5 mb-0.5 sm:mb-2 w-full max-w-4xl">
-            <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 pointer-events-auto">
-              <button
-                type="button"
-                data-start="true"
-                onClick={handleTapToPlay}
-                className="comic-btn px-9 sm:px-11 py-3 sm:py-3.5 rounded-2xl bg-[#2ED573] hover:bg-[#3BE682] text-white text-xl sm:text-2xl font-black comic-outline cursor-pointer"
-              >
-                بزن و بازی کن
-              </button>
+          {/* Top-Center Emblem (subtle, non-intrusive) */}
+          <div
+            className="fixed z-20 left-1/2 -translate-x-1/2 pointer-events-none scale-[0.58] sm:scale-[0.82] origin-top"
+            style={{ top: 'max(8px, env(safe-area-inset-top))' }}
+          >
+            <ArenaTitleEmblem />
+          </div>
 
-              <button
-                type="button"
-                data-testid="btn-open-online"
-                onClick={() => {
-                  setOnlineErrorFa(null);
-                  setOnlineModalOpen(true);
-                }}
-                className="comic-btn px-4 sm:px-5 py-2.5 sm:py-3.5 rounded-2xl bg-[#6C5CE7] hover:bg-[#7E70F0] text-white text-sm sm:text-base font-black comic-outline-sm flex items-center gap-1.5 cursor-pointer"
-              >
-                <Users className="w-4 h-4 sm:w-5 sm:h-5" />
-                <span>آنلاین (بتا)</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="btn-open-map"
-                onClick={() => setMapModalOpen(true)}
-                className="comic-btn px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-[#FFD54F] hover:bg-[#FFE082] text-[#1A1820] text-sm sm:text-base font-black flex items-center gap-1.5 cursor-pointer"
-              >
-                <Map className="w-4 h-4 sm:w-5 sm:h-5" />
-                <span>نقشه و ربات</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="btn-open-loadout"
-                onClick={() => setLoadoutOpen(true)}
-                className="comic-btn px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-[#4FC3F7] hover:bg-[#81D4FA] text-[#1A1820] text-sm sm:text-base font-black flex items-center gap-1.5 cursor-pointer"
-              >
-                <Crosshair className="w-4 h-4 sm:w-5 sm:h-5" />
-                <span>تجهیزات من</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="btn-open-missions"
-                onClick={() => setMissionsOpen(true)}
-                className="relative comic-btn px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-[#FFFDF2] hover:bg-[#E8F8F0] text-[#1A1820] text-sm sm:text-base font-black flex items-center gap-1.5 cursor-pointer"
-              >
-                <Target className="w-4 h-4 sm:w-5 sm:h-5 text-[#1E8449]" />
-                <span>مأموریت‌ها</span>
-                {claimableMissionsCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-[#FF3838] text-white text-[10px] font-black leading-none tabular-nums">
-                    {toFaDigits(claimableMissionsCount)}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                data-testid="btn-open-profile"
-                onClick={() => setProfileOpen(true)}
-                className="comic-btn px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-[#FFFDF2] hover:bg-[#FFD54F] text-[#1A1820] text-sm sm:text-base font-black flex items-center gap-1.5 cursor-pointer"
-              >
-                <Award className="w-4 h-4 sm:w-5 sm:h-5" />
-                <span>آمار</span>
-              </button>
-
-              <button
-                type="button"
-                aria-label="تنظیمات"
-                data-testid="btn-open-settings"
-                onClick={() => setSettingsOpen(true)}
-                className="comic-btn px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-[#FFFDF2] hover:bg-[#FFD54F] text-[#1A1820] text-sm sm:text-base font-black flex items-center gap-1.5 cursor-pointer"
-              >
-                <Settings className="w-4 h-4 sm:w-5 sm:h-5" />
-                <span>تنظیمات</span>
-              </button>
-
-              <PWAInstallButton />
+          {cloudNoticeFa && (
+            <div
+              data-testid="cloud-notice-toast"
+              className="fixed z-30 left-1/2 -translate-x-1/2 comic-box bg-[#FFD54F]/95 text-[#1A1820] text-[11px] font-black px-3.5 py-1 rounded-xl shadow pointer-events-none"
+              style={{ top: 'max(58px, calc(env(safe-area-inset-top) + 50px))' }}
+            >
+              {cloudNoticeFa}
             </div>
+          )}
 
-            <p className="text-[11px] sm:text-xs font-black text-[#FFFDF2] bg-[#1A1820]/65 px-3 py-1 rounded-lg text-center">
+          {/* Top-Right Corner: Rotating Gear Icon + Stats Icon (Icons Only) */}
+          <div
+            className="fixed z-30 pointer-events-auto flex items-center gap-2"
+            style={{
+              top: 'max(8px, env(safe-area-inset-top))',
+              right: 'max(8px, env(safe-area-inset-right))',
+            }}
+          >
+            <button
+              type="button"
+              data-testid="btn-open-profile"
+              aria-label="آمار و پروفایل"
+              onClick={() => setProfileOpen(true)}
+              className="comic-btn w-10 h-10 rounded-2xl bg-[#FFFDF2]/95 hover:bg-[#FFD54F] text-[#1A1820] flex items-center justify-center cursor-pointer"
+            >
+              <Award className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              aria-label="تنظیمات"
+              data-testid="btn-open-settings"
+              onClick={() => setSettingsOpen(true)}
+              className="comic-btn w-10 h-10 rounded-2xl bg-[#FFFDF2]/95 hover:bg-[#FFD54F] text-[#1A1820] flex items-center justify-center cursor-pointer"
+            >
+              <Settings className="w-5 h-5 animate-spin-slow" />
+            </button>
+          </div>
+
+          {/* Right-Side Column: «شروع بازی» (largest), «آنلاین (بتا)», «تجهیزات من» */}
+          <div
+            className="fixed z-30 pointer-events-auto flex flex-col items-stretch gap-2.5 sm:gap-3 w-[176px] sm:w-[224px] top-1/2 -translate-y-1/2 pt-6"
+            style={{ right: 'max(10px, env(safe-area-inset-right))' }}
+          >
+            <button
+              type="button"
+              data-testid="btn-open-start"
+              onClick={() => setMapModalOpen(true)}
+              className="comic-btn w-full py-3.5 sm:py-4 px-4 rounded-2xl bg-[#2ED573] hover:bg-[#3BE682] text-white text-xl sm:text-2xl font-black comic-outline flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current shrink-0" />
+              <span>شروع بازی</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="btn-open-online"
+              onClick={() => {
+                setOnlineErrorFa(null);
+                setOnlineModalOpen(true);
+              }}
+              className="comic-btn w-full py-2.5 sm:py-3 px-4 rounded-2xl bg-[#6C5CE7] hover:bg-[#7E70F0] text-white text-sm sm:text-base font-black comic-outline-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Users className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+              <span>آنلاین (بتا)</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="btn-open-loadout"
+              onClick={() => setLoadoutOpen(true)}
+              className="comic-btn w-full py-2.5 sm:py-3 px-4 rounded-2xl bg-[#4FC3F7] hover:bg-[#81D4FA] text-[#1A1820] text-sm sm:text-base font-black flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Crosshair className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+              <span>تجهیزات من</span>
+            </button>
+          </div>
+
+          {/* Bottom-Left: Small Missions Icon Button */}
+          <div
+            className="fixed z-30 pointer-events-auto"
+            style={{
+              left: 'max(8px, env(safe-area-inset-left))',
+              bottom: 'max(8px, env(safe-area-inset-bottom))',
+            }}
+          >
+            <button
+              type="button"
+              data-testid="btn-open-missions"
+              aria-label="مأموریت‌های روزانه"
+              onClick={() => setMissionsOpen(true)}
+              className="relative comic-btn w-11 h-11 rounded-2xl bg-[#FFFDF2]/95 hover:bg-[#E8F8F0] text-[#1A1820] flex items-center justify-center cursor-pointer"
+            >
+              <Target className="w-5 h-5 text-[#1E8449]" />
+              {claimableMissionsCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF3838] border-2 border-[#1A1820] text-white text-[10px] font-black flex items-center justify-center leading-none tabular-nums">
+                  {toFaDigits(claimableMissionsCount)}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {/* Bottom-Right: Optional PWA Install Button */}
+          <div
+            className="fixed z-30 pointer-events-auto"
+            style={{
+              right: 'max(10px, env(safe-area-inset-right))',
+              bottom: 'max(8px, env(safe-area-inset-bottom))',
+            }}
+          >
+            <PWAInstallButton />
+          </div>
+
+          {/* Bottom-Center: PC Key Hints (HIDDEN on touch devices) */}
+          {!touchVisible && !isTouchDevice && (
+            <p
+              className="fixed left-1/2 -translate-x-1/2 z-20 pointer-events-none text-[11px] font-black text-[#FFFDF2] bg-[#1A1820]/65 px-3 py-1 rounded-lg text-center whitespace-nowrap"
+              style={{ bottom: 'max(8px, env(safe-area-inset-bottom))' }}
+            >
               حرکت: WASD · خرید: B · پرش: Space · نشستن/اسلاید: C · خشاب: R · بازرسی: I · ADS: کلیک راست / F · بمب: E
             </p>
-          </div>
+          )}
         </div>
       )}
 
@@ -1260,6 +1299,7 @@ export default function App() {
             hud={hud}
             map={mapRef.current}
             muted={settings.muted}
+            hideKeyHints={touchVisible || isTouchDevice}
             onSelectSlot={(slot) => engineRef.current?.selectSlot(slot)}
             onOpenBuy={handleOpenBuy}
             onSkipBuy={() => engineRef.current?.skipBuyPhase()}
@@ -1381,6 +1421,7 @@ export default function App() {
           difficulty={settings.difficulty}
           onSelectMap={(mapId) => handleSettingsChange({ ...settings, mapId })}
           onSelectDifficulty={(difficulty) => handleSettingsChange({ ...settings, difficulty })}
+          onStart={handleConfirmStartMatch}
           onClose={() => setMapModalOpen(false)}
         />
       )}
@@ -1443,7 +1484,6 @@ export default function App() {
           coins={profile.coins}
           cosmetics={cosmetics}
           onClaimMission={handleClaimMission}
-          onResetMissions={handleResetMissions}
           onClose={() => setMissionsOpen(false)}
         />
       )}

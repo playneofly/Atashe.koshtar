@@ -219,8 +219,8 @@ export function Minimap({
   }, [map, blips, playerX, playerZ, playerYaw, bombPlanted, plantedSiteId, bombDropped, bombPos]);
 
   return (
-    <div className="comic-box rounded-2xl overflow-hidden bg-[#E8D5B0] w-[86px] h-[86px] sm:w-[112px] sm:h-[112px] shrink-0">
-      <canvas ref={canvasRef} width={120} height={120} className="w-full h-full block" aria-label="نقشه کوچک" />
+    <div className="rounded-full overflow-hidden border-2 border-white/45 bg-[#12161C]/80 shadow-[0_2px_10px_rgba(0,0,0,0.45)] w-[70px] h-[70px] sm:w-[90px] sm:h-[90px] shrink-0">
+      <canvas ref={canvasRef} width={112} height={112} className="w-full h-full block" aria-label="رادار نقشه" />
     </div>
   );
 }

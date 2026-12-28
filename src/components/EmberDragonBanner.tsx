@@ -18,12 +18,9 @@ export function EmberDragonBanner({ onClick }: EmberDragonBannerProps) {
       data-testid="btn-open-ember-dragon-draw"
       aria-label="قرعه‌کشی اژدهای آتشین"
       onClick={onClick}
-      className="fixed z-30 pointer-events-auto group comic-box rounded-2xl overflow-hidden text-center cursor-pointer transition-transform active:scale-95 hover:scale-[1.03] w-[142px] sm:w-[206px]"
+      className="relative w-[152px] sm:w-[196px] pointer-events-auto group comic-box rounded-2xl overflow-hidden text-center cursor-pointer transition-transform active:scale-95 hover:scale-[1.03] shrink-0"
       style={{
-        left: 'max(8px, env(safe-area-inset-left))',
-        top: 'max(116px, calc(env(safe-area-inset-top) + 108px))',
-        background:
-          'linear-gradient(155deg, #2b0c0c 0%, #4d1510 54%, #1a0604 100%)',
+        background: 'linear-gradient(155deg, #2b0c0c 0%, #4d1510 54%, #1a0604 100%)',
       }}
     >
       <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
@@ -36,7 +33,7 @@ export function EmberDragonBanner({ onClick }: EmberDragonBannerProps) {
         />
       </div>
 
-      <div className="relative z-10 w-full h-[64px] sm:h-[96px]">
+      <div className="relative z-10 w-full h-[54px] sm:h-[78px]">
         {m4Item && emberSkin && (
           <WeaponPreview3D
             item={m4Item}
@@ -49,7 +46,7 @@ export function EmberDragonBanner({ onClick }: EmberDragonBannerProps) {
         )}
       </div>
 
-      <div className="relative z-10 flex items-center justify-center gap-1 px-2 py-1 sm:py-1.5 bg-[#250806]/95 border-t-2 border-[#FF9F43]/75">
+      <div className="relative z-10 flex items-center justify-center gap-1 px-2 py-1 bg-[#250806]/95 border-t-2 border-[#FF9F43]/75">
         <Flame className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#FF9F43] shrink-0" />
         <span className="text-[11px] sm:text-xs font-black text-[#FF9F43] whitespace-nowrap">
           اژدهای آتشین

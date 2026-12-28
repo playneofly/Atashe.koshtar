@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Eye, ListOrdered, Pause, Play, Settings, ShoppingCart, Volume2, VolumeX } from 'lucide-react';
 import { getItem } from '../game/arsenal';
 import { getKnifeDef } from '../game/cosmetics';
@@ -11,6 +11,7 @@ interface HudProps {
   hud: HudSnapshot;
   map: ArenaMapData | null;
   muted: boolean;
+  hideKeyHints?: boolean;
   onSelectSlot: (slot: ActiveSlot) => void;
   onOpenBuy: () => void;
   onSkipBuy: () => void;
@@ -24,10 +25,26 @@ interface HudProps {
   onNextSpectate: () => void;
 }
 
+function AlivePips({ count, total = 5, colorClass, align }: { count: number; total?: number; colorClass: string; align: 'left' | 'right' }) {
+  const pips = Array.from({ length: total }, (_, idx) => {
+    const alive = align === 'right' ? idx >= total - count : idx < count;
+    return (
+      <span
+        key={idx}
+        className={`w-1.5 h-2.5 sm:w-2 sm:h-3 rounded-[2px] border border-black/50 transition-opacity ${
+          alive ? colorClass : 'bg-white/15 opacity-45'
+        }`}
+      />
+    );
+  });
+  return <div className="flex items-center gap-[2px]">{pips}</div>;
+}
+
 export function Hud({
   hud,
   map,
   muted,
+  hideKeyHints = false,
   onSelectSlot,
   onOpenBuy,
   onSkipBuy,
@@ -44,14 +61,38 @@ export function Hud({
   const activeKnife = isKnife ? getKnifeDef(hud.knifeId) : null;
   const activeItem = isKnife ? null : getItem(hud.activeWeaponId);
   const activeSubType = isKnife ? 'knife' : activeItem!.subType;
-  const activeShortFa = isKnife ? activeKnife!.shortFa : activeItem!.shortFa;
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
-  const armorPct = Math.max(0, Math.min(100, hud.armor));
   const showSniperScope =
     hud.activeWeaponHasScope &&
     hud.scopeZoomLevel > 0 &&
     hud.adsBlend > 0.55 &&
     (hud.alive || (hud.spectating && Boolean(hud.spectatedNameFa)));
+
+  // Show player role briefly ONLY at round start (auto-hides after 3.2s)
+  const [showBriefRole, setShowBriefRole] = useState(true);
+  const lastRoundKeyRef = useRef<string>('');
+  const roleTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const key = `${hud.roundNumber}-${hud.playerRole}`;
+    if (lastRoundKeyRef.current !== key) {
+      lastRoundKeyRef.current = key;
+      setShowBriefRole(true);
+      if (roleTimerRef.current !== null) window.clearTimeout(roleTimerRef.current);
+      roleTimerRef.current = window.setTimeout(() => {
+        setShowBriefRole(false);
+        roleTimerRef.current = null;
+      }, 3200);
+    }
+    return () => {
+      if (roleTimerRef.current !== null) {
+        window.clearTimeout(roleTimerRef.current);
+        roleTimerRef.current = null;
+      }
+    };
+  }, [hud.roundNumber, hud.playerRole]);
+
+  const roleToastVisible = showBriefRole && hud.roundPhase !== 'round_end' && hud.alive;
 
   return (
     <div className="fixed inset-0 z-30 pointer-events-none overflow-hidden">
@@ -69,13 +110,13 @@ export function Hud({
           <div className="fixed inset-x-0 top-1/2 h-[2px] bg-[#1A1820]/85 -translate-y-1/2" />
           <div className="fixed inset-y-0 left-1/2 w-[2px] bg-[#1A1820]/85 -translate-x-1/2" />
           <div className="fixed w-2 h-2 rounded-full bg-[#FF3838]" />
-          <div className="fixed bottom-[16%] left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-[#1A1820]/80 text-[#FFD54F] text-[11px] font-black tabular-nums">
+          <div className="fixed bottom-[16%] left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-[#1A1820]/80 text-[#FFD54F] text-[10px] font-black tabular-nums">
             {hud.scopeZoomLevel === 2 ? 'زوم ۲×' : 'زوم ۱×'}
           </div>
         </div>
       )}
 
-      {/* Dynamic Crosshair + Hit Markers (always above scope vignette) */}
+      {/* Dynamic Crosshair + Hit Markers */}
       {(hud.alive || (hud.spectating && Boolean(hud.spectatedNameFa))) && (
         <div
           className="fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
@@ -125,7 +166,7 @@ export function Hud({
           {hud.damageNumberText && (
             <div
               key={hud.damageNumberSeq}
-              className={`absolute left-7 -top-8 text-base font-black tabular-nums comic-outline-sm whitespace-nowrap ${
+              className={`absolute left-7 -top-8 text-sm font-black tabular-nums comic-outline-sm whitespace-nowrap ${
                 hud.damageNumberHeadshot ? 'text-[#FFD54F] scale-125' : 'text-white'
               }`}
             >
@@ -162,345 +203,291 @@ export function Hud({
         />
       )}
 
-      {/* Top perimeter */}
-      <div className="relative z-30 flex items-start justify-between safe-hud-pad sm:p-3 gap-2">
-        {/* Top-right (RTL start): Minimap + HP/Armor/Cash */}
-        <div className="flex items-start gap-2">
-          <div className="flex flex-col items-center gap-1 shrink-0">
-            <Minimap
-              map={map}
-              blips={hud.minimapBlips}
-              playerX={hud.playerX}
-              playerZ={hud.playerZ}
-              playerYaw={hud.playerYaw}
-              bombPlanted={hud.bombPlanted}
-              plantedSiteId={hud.plantedSiteId}
-              bombDropped={hud.bombDropped}
-              bombPos={hud.bombPos}
-            />
-            {hud.calloutFa && (
-              <div
-                data-testid="hud-callout"
-                className="w-[86px] sm:w-[112px] text-center px-1.5 py-0.5 rounded-lg bg-[#1A1820]/85 border border-[#FFD54F]/75 text-[#FFD54F] text-[9px] sm:text-[10px] font-black leading-tight truncate"
-              >
-                {hud.calloutFa}
-              </div>
-            )}
-          </div>
-          <div className="flex flex-col gap-1 min-w-[126px] sm:min-w-[158px]">
-            <div className="comic-box bg-[#FFFDF2]/94 rounded-xl px-2 py-1">
-              <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-black text-[#1A1820] mb-0.5">
-                <span className="flex items-center gap-1">
-                  <HeartIcon className="w-3.5 h-3.5" />
-                  سلامتی
-                </span>
-                <span className="tabular-nums text-xs sm:text-sm" data-testid="hud-hp">
-                  {toFaDigits(hud.hp)}
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-[#2D3436] border border-[#1A1820] overflow-hidden">
-                <div
-                  className={`h-full transition-[width] duration-75 ${hpPct < 30 ? 'bg-[#FF3838]' : 'bg-[#2ED573]'}`}
-                  style={{ width: `${hpPct}%` }}
-                />
-              </div>
-
-              <div className="flex items-center justify-between text-[9px] sm:text-[10px] font-black text-[#1A1820] mt-1">
-                <span className="flex items-center gap-1">
-                  <ShieldIcon className="w-3 h-3" />
-                  زره {hud.hasHelmet ? '+ کلاه' : ''}
-                </span>
-                <span className="tabular-nums">{toFaDigits(hud.armor)}</span>
-              </div>
-              <div className="h-1.5 rounded-full bg-[#2D3436] overflow-hidden mt-0.5">
-                <div className="h-full bg-[#4FC3F7]" style={{ width: `${armorPct}%` }} />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1 flex-wrap">
-              <div
-                className="comic-box bg-[#2ED573] text-[#1A1820] rounded-lg px-2 py-0.5 text-[11px] font-black tabular-nums"
-                data-testid="hud-money"
-              >
-                {formatMoneyFa(hud.money)}
-              </div>
-              <div className="comic-box bg-[#FFFDF2]/92 rounded-lg px-1.5 py-0.5 text-[10px] font-black text-[#1A1820] tabular-nums">
-                کشتار: <span data-testid="hud-kills">{toFaDigits(hud.kills)}</span>
-              </div>
-              {hud.hasDefuseKit && (
-                <div className="comic-box bg-[#FFD54F] rounded-lg px-1.5 py-0.5 text-[9px] font-black text-[#1A1820]">
-                  کیت
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Top-center: CS-style 5v5 round scoreboard + phase timer + Buy Phase controls */}
-        <div className="flex flex-col items-center gap-1">
-          <div className="flex items-center gap-1.5 comic-box bg-[#FFFDF2]/95 rounded-2xl px-2.5 py-1">
-            <div className="flex items-center gap-1 text-[#0984E3]">
-              <span className="text-[10px] font-black hidden sm:inline">آبی</span>
-              <span className="px-1.5 py-0.5 rounded-lg bg-[#4FC3F7] border border-[#1A1820] text-[#1A1820] text-sm font-black tabular-nums">
-                {toFaDigits(hud.blueRounds)}
-              </span>
-            </div>
-
-            <div className="flex flex-col items-center px-1.5 leading-none">
-              <span className="text-[9px] font-black text-[#57606F] tabular-nums">
-                راند {toFaDigits(hud.roundNumber)}
-              </span>
-              <span
-                className={`text-sm sm:text-base font-black tabular-nums ${
-                  hud.bombPlanted
-                    ? 'text-[#FF3838]'
-                    : hud.roundPhase === 'buy'
-                      ? 'text-[#1E8449]'
-                      : 'text-[#1A1820]'
-                }`}
-                data-testid="hud-timer"
-              >
-                {hud.bombPlanted
-                  ? `بمب ${hud.plantedSiteId ?? 'A'} · ${toFaDigits(Math.ceil(hud.bombTimer))}`
-                  : formatTimeFa(hud.phaseTimer)}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1 text-[#C0392B]">
-              <span className="px-1.5 py-0.5 rounded-lg bg-[#FF5252] border border-[#1A1820] text-white text-sm font-black tabular-nums">
-                {toFaDigits(hud.redRounds)}
-              </span>
-              <span className="text-[10px] font-black hidden sm:inline">قرمز</span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-1 text-[9px] sm:text-[10px] font-black">
-            <span className="px-1.5 py-0.5 rounded bg-[#4FC3F7]/90 border border-[#1A1820] text-[#1A1820] tabular-nums">
-              زنده آبی: {toFaDigits(hud.blueAlive)}
-            </span>
-            <span
-              data-testid="hud-role"
-              className={`px-1.5 py-0.5 rounded border border-[#1A1820] ${
-                hud.playerRole === 'bomber'
-                  ? 'bg-[#FF9F43] text-[#1A1820]'
-                  : 'bg-[#FFFDF2] text-[#0984E3]'
-              }`}
-            >
-              {hud.playerRole === 'bomber' ? 'نقش: بمب‌گذار' : 'نقش: خنثی‌ساز'}
-            </span>
-            <span className="px-1.5 py-0.5 rounded bg-[#FF5252]/90 border border-[#1A1820] text-white tabular-nums">
-              زنده قرمز: {toFaDigits(hud.redAlive)}
-            </span>
-          </div>
-
-          {(hud.isSuddenDeath || (hud.playerRole === 'bomber' && !hud.bombPlanted && (hud.playerHasBomb || hud.bombDropped || hud.bombCarrierNameFa))) && (
-            <div className="flex flex-wrap items-center justify-center gap-1 text-[9px] sm:text-[10px] font-black">
-              {hud.isSuddenDeath && (
-                <span className="px-2 py-0.5 rounded bg-[#FFD54F] border border-[#1A1820] text-[#D63031]">
-                  راند سرنوشت‌ساز ۵-۵!
-                </span>
-              )}
-              {hud.playerRole === 'bomber' && !hud.bombPlanted && hud.playerHasBomb && (
-                <span className="px-2 py-0.5 rounded bg-[#FF5252] border border-[#1A1820] text-white">
-                  بمب همراه شماست (در سایت A یا B بکارید)
-                </span>
-              )}
-              {hud.playerRole === 'bomber' && !hud.bombPlanted && !hud.playerHasBomb && hud.bombDropped && (
-                <span className="px-2 py-0.5 rounded bg-[#FFD54F] border border-[#1A1820] text-[#1A1820]">
-                  بمب روی زمین افتاده است!
-                </span>
-              )}
-              {hud.playerRole === 'bomber' && !hud.bombPlanted && !hud.playerHasBomb && !hud.bombDropped && hud.bombCarrierNameFa && (
-                <span className="px-2 py-0.5 rounded bg-[#FFFDF2]/90 border border-[#1A1820] text-[#1A1820]">
-                  حامل بمب: {hud.bombCarrierNameFa}
-                </span>
-              )}
-            </div>
-          )}
-
-          {hud.roundPhase === 'buy' && (
+      {/* TOP LEFT (physical): Round radar + small icon row beside it */}
+      <div
+        dir="ltr"
+        className="fixed z-30 flex items-start gap-1.5 pointer-events-none"
+        style={{
+          top: 'max(6px, env(safe-area-inset-top))',
+          left: 'max(6px, env(safe-area-inset-left))',
+        }}
+      >
+        <div className="flex flex-col items-center gap-0.5 shrink-0">
+          <Minimap
+            map={map}
+            blips={hud.minimapBlips}
+            playerX={hud.playerX}
+            playerZ={hud.playerZ}
+            playerYaw={hud.playerYaw}
+            bombPlanted={hud.bombPlanted}
+            plantedSiteId={hud.plantedSiteId}
+            bombDropped={hud.bombDropped}
+            bombPos={hud.bombPos}
+          />
+          {hud.calloutFa && (
             <div
-              data-hud-interactive="true"
-              className="relative z-40 flex items-center gap-1.5 pointer-events-auto mt-0.5"
-              onPointerDown={(e) => e.stopPropagation()}
+              data-testid="hud-callout"
+              className="max-w-[88px] text-center px-1.5 py-[1px] rounded bg-[#0D1117]/75 text-[#FFD54F] text-[9px] font-black leading-tight truncate"
             >
-              <button
-                type="button"
-                tabIndex={-1}
-                data-testid="hud-buy-btn"
-                style={{ touchAction: 'manipulation' }}
-                onClick={(e) => {
-                  onOpenBuy();
-                  e.currentTarget.blur();
-                }}
-                className="pointer-events-auto comic-btn px-3 py-1.5 rounded-xl bg-[#FFD54F] text-[#1A1820] text-[11px] font-black flex items-center gap-1 cursor-pointer"
-              >
-                <ShoppingCart className="w-3.5 h-3.5 pointer-events-none" />
-                <span className="pointer-events-none">خرید (B)</span>
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                data-testid="hud-skip-buy-btn"
-                style={{ touchAction: 'manipulation' }}
-                onClick={(e) => {
-                  onSkipBuy();
-                  e.currentTarget.blur();
-                }}
-                className="pointer-events-auto comic-btn px-3 py-1.5 rounded-xl bg-[#2ED573] text-white text-[11px] font-black flex items-center gap-1 comic-outline-sm cursor-pointer"
-              >
-                <Play className="w-3 h-3 fill-current pointer-events-none" />
-                <span className="pointer-events-none">شروع راند</span>
-              </button>
-            </div>
-          )}
-
-          {hud.sliding && (
-            <div className="px-2 py-0.5 rounded-md bg-[#4FC3F7] border-2 border-[#1A1820] text-[10px] font-black text-[#1A1820]">
-              اسلاید!
-            </div>
-          )}
-          {hud.crouching && !hud.sliding && (
-            <div className="px-2 py-0.5 rounded-md bg-[#FFD54F] border-2 border-[#1A1820] text-[10px] font-black text-[#1A1820]">
-              نشسته
-            </div>
-          )}
-          {hud.inspecting && (
-            <div className="px-2 py-0.5 rounded-md bg-[#FFFDF2] border-2 border-[#1A1820] text-[10px] font-black text-[#1A1820]">
-              بازرسی سلاح
+              {hud.calloutFa}
             </div>
           )}
         </div>
 
-        {/* Top-left (RTL end): Utility buttons + Kill feed */}
-        <div className="flex flex-col items-end gap-1.5">
+        {/* Small utility icon row beside radar */}
+        <div
+          data-hud-interactive="true"
+          className="flex items-center gap-1 pointer-events-auto pt-0.5"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="بازرسی سلاح"
+            data-testid="hud-eye-btn"
+            style={{ touchAction: 'manipulation' }}
+            onClick={(e) => {
+              onInspect();
+              e.currentTarget.blur();
+            }}
+            className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-[#0D1117]/65 hover:bg-[#0D1117]/90 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5 pointer-events-none" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="جدول امتیازات"
+            data-testid="hud-scoreboard-btn"
+            style={{ touchAction: 'manipulation' }}
+            onClick={(e) => {
+              onToggleScoreboard();
+              e.currentTarget.blur();
+            }}
+            className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-[#0D1117]/65 hover:bg-[#0D1117]/90 border border-white/20 text-[#FFD54F] flex items-center justify-center cursor-pointer"
+          >
+            <ListOrdered className="w-3.5 h-3.5 pointer-events-none" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="تنظیمات"
+            data-testid="hud-settings-btn"
+            style={{ touchAction: 'manipulation' }}
+            onClick={(e) => {
+              onOpenSettings();
+              e.currentTarget.blur();
+            }}
+            className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-[#0D1117]/65 hover:bg-[#0D1117]/90 border border-white/20 text-[#4FC3F7] flex items-center justify-center cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5 pointer-events-none" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={muted ? 'فعال کردن صدا' : 'بی‌صدا کردن'}
+            data-testid="hud-mute-btn"
+            style={{ touchAction: 'manipulation' }}
+            onClick={(e) => {
+              onToggleMute();
+              e.currentTarget.blur();
+            }}
+            className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-[#0D1117]/65 hover:bg-[#0D1117]/90 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+          >
+            {muted ? <VolumeX className="w-3.5 h-3.5 pointer-events-none" /> : <Volume2 className="w-3.5 h-3.5 pointer-events-none" />}
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="توقف بازی"
+            data-testid="hud-pause-btn"
+            style={{ touchAction: 'manipulation' }}
+            onClick={(e) => {
+              onPause();
+              e.currentTarget.blur();
+            }}
+            className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-[#0D1117]/65 hover:bg-[#0D1117]/90 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+          >
+            <Pause className="w-3.5 h-3.5 pointer-events-none" />
+          </button>
+        </div>
+      </div>
+
+      {/* TOP CENTER: Thin CS2-style bar with timer, team scores, small alive-player icons */}
+      <div
+        className="fixed left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1 pointer-events-none"
+        style={{ top: 'max(6px, env(safe-area-inset-top))' }}
+      >
+        <div
+          dir="ltr"
+          className="flex items-center gap-1.5 sm:gap-2 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-[#0D1117]/75 border border-white/20 backdrop-blur-[2px]"
+        >
+          <AlivePips count={hud.blueAlive} colorClass="bg-[#4FC3F7]" align="right" />
+          <span className="text-xs sm:text-sm font-black text-[#4FC3F7] tabular-nums min-w-[14px] text-center">
+            {toFaDigits(hud.blueRounds)}
+          </span>
+
+          <div className="flex flex-col items-center px-1.5 border-x border-white/15 leading-none min-w-[54px] sm:min-w-[64px]">
+            <span
+              className={`text-xs sm:text-sm font-black tabular-nums whitespace-nowrap ${
+                hud.bombPlanted
+                  ? 'text-[#FF4757]'
+                  : hud.roundPhase === 'buy'
+                    ? 'text-[#2ED573]'
+                    : 'text-white'
+              }`}
+              data-testid="hud-timer"
+            >
+              {hud.bombPlanted
+                ? `${hud.plantedSiteId ?? 'A'} · ${toFaDigits(Math.ceil(hud.bombTimer))}`
+                : formatTimeFa(hud.phaseTimer)}
+            </span>
+            <span className="text-[8px] font-bold text-white/60 tabular-nums mt-[1px]">
+              R{toFaDigits(hud.roundNumber)}
+            </span>
+          </div>
+
+          <span className="text-xs sm:text-sm font-black text-[#FF5252] tabular-nums min-w-[14px] text-center">
+            {toFaDigits(hud.redRounds)}
+          </span>
+          <AlivePips count={hud.redAlive} colorClass="bg-[#FF5252]" align="left" />
+        </div>
+
+        {/* Single-line auto-hiding announcement banner under score bar */}
+        {hud.roundBannerText && (
+          <div
+            className={`px-3 py-0.5 rounded-md text-[10px] sm:text-xs font-black text-white shadow whitespace-nowrap pointer-events-none ${
+              hud.roundBannerWin ? 'bg-[#2ED573]/90' : 'bg-[#FF5252]/90'
+            }`}
+          >
+            {hud.roundBannerText}
+          </div>
+        )}
+
+        {/* Brief role indicator shown only for ~3s at round start */}
+        {roleToastVisible && !hud.roundBannerText && (
+          <div
+            data-testid="hud-role"
+            className={`px-2 py-[1px] rounded text-[9px] sm:text-[10px] font-black pointer-events-none border border-black/40 ${
+              hud.playerRole === 'bomber'
+                ? 'bg-[#FF9F43]/90 text-[#1A1820]'
+                : 'bg-[#4FC3F7]/90 text-[#1A1820]'
+            }`}
+          >
+            {hud.playerRole === 'bomber' ? 'نقش: بمب‌گذار' : 'نقش: خنثی‌ساز'}
+            {hud.isSuddenDeath ? ' · راند سرنوشت‌ساز' : ''}
+          </div>
+        )}
+
+        {/* Subtle one-line bomb carrier alert for bomber before plant */}
+        {!hud.roundBannerText && hud.playerRole === 'bomber' && !hud.bombPlanted && (hud.playerHasBomb || hud.bombDropped) && (
+          <div className="px-2 py-[1px] rounded bg-[#0D1117]/75 border border-[#FF5252]/70 text-[#FFD54F] text-[9px] font-black pointer-events-none whitespace-nowrap">
+            {hud.playerHasBomb ? 'بمب همراه شماست' : 'بمب روی زمین افتاده'}
+          </div>
+        )}
+
+        {/* Compact Buy-Phase actions */}
+        {hud.roundPhase === 'buy' && (
           <div
             data-hud-interactive="true"
-            className="relative z-40 flex items-center gap-1 pointer-events-auto"
+            className="flex items-center gap-1 pointer-events-auto"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <button
               type="button"
               tabIndex={-1}
-              aria-label="بازرسی سلاح"
-              data-testid="hud-eye-btn"
+              data-testid="hud-buy-btn"
               style={{ touchAction: 'manipulation' }}
               onClick={(e) => {
-                onInspect();
+                onOpenBuy();
                 e.currentTarget.blur();
               }}
-              className="pointer-events-auto flex comic-btn w-8 h-8 rounded-xl bg-[#FFFDF2]/95 text-[#1A1820] items-center justify-center cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-[#FFD54F]/95 border border-black/50 text-[#1A1820] text-[10px] font-black flex items-center gap-1 cursor-pointer"
             >
-              <Eye className="w-4 h-4 pointer-events-none" />
+              <ShoppingCart className="w-3 h-3 pointer-events-none" />
+              <span className="pointer-events-none">خرید</span>
             </button>
             <button
               type="button"
               tabIndex={-1}
-              aria-label="جدول امتیازات"
-              data-testid="hud-scoreboard-btn"
+              data-testid="hud-skip-buy-btn"
               style={{ touchAction: 'manipulation' }}
               onClick={(e) => {
-                onToggleScoreboard();
+                onSkipBuy();
                 e.currentTarget.blur();
               }}
-              className="pointer-events-auto comic-btn w-8 h-8 rounded-xl bg-[#FFD54F]/95 text-[#1A1820] flex items-center justify-center cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-[#2ED573]/95 border border-black/50 text-[#1A1820] text-[10px] font-black flex items-center gap-1 cursor-pointer"
             >
-              <ListOrdered className="w-4 h-4 pointer-events-none" />
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="تنظیمات"
-              data-testid="hud-settings-btn"
-              style={{ touchAction: 'manipulation' }}
-              onClick={(e) => {
-                onOpenSettings();
-                e.currentTarget.blur();
-              }}
-              className="pointer-events-auto comic-btn w-8 h-8 rounded-xl bg-[#4FC3F7]/95 text-[#1A1820] flex items-center justify-center cursor-pointer"
-            >
-              <Settings className="w-4 h-4 pointer-events-none" />
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={muted ? 'فعال کردن صدا' : 'بی‌صدا کردن'}
-              data-testid="hud-mute-btn"
-              style={{ touchAction: 'manipulation' }}
-              onClick={(e) => {
-                onToggleMute();
-                e.currentTarget.blur();
-              }}
-              className="pointer-events-auto comic-btn w-8 h-8 rounded-xl bg-[#FFFDF2]/95 text-[#1A1820] flex items-center justify-center cursor-pointer"
-            >
-              {muted ? <VolumeX className="w-4 h-4 pointer-events-none" /> : <Volume2 className="w-4 h-4 pointer-events-none" />}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="توقف بازی"
-              data-testid="hud-pause-btn"
-              style={{ touchAction: 'manipulation' }}
-              onClick={(e) => {
-                onPause();
-                e.currentTarget.blur();
-              }}
-              className="pointer-events-auto comic-btn w-8 h-8 rounded-xl bg-[#FFFDF2]/95 text-[#1A1820] flex items-center justify-center cursor-pointer"
-            >
-              <Pause className="w-4 h-4 pointer-events-none" />
+              <Play className="w-2.5 h-2.5 fill-current pointer-events-none" />
+              <span className="pointer-events-none">شروع</span>
             </button>
           </div>
+        )}
 
-          <div className="flex flex-col items-end gap-1 max-w-[260px]">
-            {hud.killFeed.slice(0, 4).map((entry) => (
-              <div
-                key={entry.id}
-                className={`px-2 py-0.5 rounded-lg border-2 border-[#1A1820] text-[10px] font-black flex items-center gap-1.5 whitespace-nowrap ${
-                  entry.isPlayerKiller
-                    ? 'bg-[#2ED573]/95 text-white comic-outline-sm'
-                    : entry.isPlayerVictim
-                      ? 'bg-[#FF5252]/95 text-white comic-outline-sm'
-                      : 'bg-[#FFFDF2]/88 text-[#1A1820]'
-                }`}
-              >
-                <span>{entry.killer}</span>
-                {entry.headshot && <HeadshotIcon className="w-3.5 h-3.5 shrink-0" />}
-                <WeaponSilhouette
-                  subType={entry.weaponSubType}
-                  className="w-5 h-2.5 shrink-0 opacity-95"
-                />
-                <span className="opacity-85 text-[9px]">{entry.weaponNameFa}</span>
-                <span>{entry.victim}</span>
-              </div>
-            ))}
+        {(hud.sliding || hud.crouching || hud.inspecting) && (
+          <div className="px-1.5 py-[1px] rounded bg-[#0D1117]/65 text-[9px] font-black text-[#FFD54F] pointer-events-none">
+            {hud.sliding ? 'اسلاید' : hud.inspecting ? 'بازرسی' : 'نشسته'}
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Spectator overlay moved to bottom panel */}
-
-      {/* Small Announcement Banner under score bar */}
-      {hud.roundBannerText && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none animate-banner-pop">
+      {/* TOP RIGHT (physical): Compact Kill Feed */}
+      <div
+        dir="ltr"
+        className="fixed z-30 flex flex-col items-end gap-[3px] max-w-[190px] sm:max-w-[235px] pointer-events-none"
+        style={{
+          top: 'max(6px, env(safe-area-inset-top))',
+          right: 'max(6px, env(safe-area-inset-right))',
+        }}
+      >
+        {hud.killFeed.slice(0, 4).map((entry) => (
           <div
-            className={`comic-box rounded-xl px-4 py-1 text-xs sm:text-sm font-black text-white shadow-md whitespace-nowrap ${
-              hud.roundBannerWin ? 'bg-[#2ED573]' : 'bg-[#FF5252]'
+            key={entry.id}
+            dir="rtl"
+            className={`px-1.5 py-[2px] rounded text-[9px] sm:text-[10px] font-black flex items-center gap-1 whitespace-nowrap border ${
+              entry.isPlayerKiller
+                ? 'bg-[#0D1117]/80 border-[#2ED573]/80 text-[#A8FFCD]'
+                : entry.isPlayerVictim
+                  ? 'bg-[#2C0B0E]/85 border-[#FF5252]/80 text-[#FFB8B8]'
+                  : 'bg-[#0D1117]/65 border-white/15 text-white/90'
             }`}
           >
-            {hud.roundBannerText}
+            <span className="truncate max-w-[60px]">{entry.killer}</span>
+            {entry.headshot && <HeadshotIcon className="w-3 h-3 shrink-0" />}
+            <WeaponSilhouette
+              subType={entry.weaponSubType}
+              className="w-4 h-2 shrink-0 opacity-90"
+            />
+            <span className="truncate max-w-[60px]">{entry.victim}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Streak Banner */}
+      {hud.streakBanner && !hud.roundBannerText && (
+        <div
+          key={hud.streakBanner.seq}
+          className="fixed top-[18%] left-1/2 z-30 pointer-events-none animate-banner-pop"
+          data-testid="hud-streak-banner"
+        >
+          <div className="rounded-xl px-4 py-1 bg-[#FFD54F]/95 border-2 border-[#1A1820] text-[#1A1820] text-base sm:text-lg font-black whitespace-nowrap">
+            {hud.streakBanner.textFa}
           </div>
         </div>
       )}
 
       {/* Bomb Plant Progress */}
       {hud.nearBombPlantSite && hud.playerHasBomb && hud.alive && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 w-56 comic-box bg-[#FFFDF2] rounded-2xl p-2 text-center">
-          <div className="text-xs font-black text-[#D63031] mb-1">
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-30 w-44 rounded-lg bg-[#0D1117]/85 border border-[#FF5252]/70 px-2.5 py-1 text-center pointer-events-none"
+          style={{ bottom: 'max(66px, calc(env(safe-area-inset-bottom) + 60px))' }}
+        >
+          <div className="text-[10px] font-black text-[#FFD54F] mb-0.5">
             {hud.plantProgress > 0
-              ? `در حال کارگذاری بمب (سایت ${hud.nearBombPlantSite})...`
-              : `برای کارگذاری در سایت ${hud.nearBombPlantSite} کلید E را نگه دار`}
+              ? `کارگذاری (${hud.nearBombPlantSite})...`
+              : `نگه‌داشتن E · سایت ${hud.nearBombPlantSite}`}
           </div>
-          <div className="h-2 rounded-full bg-[#2D3436] overflow-hidden">
+          <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
             <div className="h-full bg-[#FF5252]" style={{ width: `${Math.round(hud.plantProgress * 100)}%` }} />
           </div>
         </div>
@@ -508,97 +495,99 @@ export function Hud({
 
       {/* Bomb Defuse Progress */}
       {hud.nearBombDefuse && hud.alive && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 w-52 comic-box bg-[#FFFDF2] rounded-2xl p-2 text-center">
-          <div className="text-xs font-black text-[#D63031] mb-1">
-            {hud.defuseProgress > 0 ? 'در حال خنثی‌سازی بمب...' : 'برای خنثی‌سازی E را نگه دار'}
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-30 w-44 rounded-lg bg-[#0D1117]/85 border border-[#4FC3F7]/70 px-2.5 py-1 text-center pointer-events-none"
+          style={{ bottom: 'max(66px, calc(env(safe-area-inset-bottom) + 60px))' }}
+        >
+          <div className="text-[10px] font-black text-[#4FC3F7] mb-0.5">
+            {hud.defuseProgress > 0 ? 'خنثی‌سازی بمب...' : 'نگه‌داشتن E برای خنثی‌سازی'}
           </div>
-          <div className="h-2 rounded-full bg-[#2D3436] overflow-hidden">
+          <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
             <div className="h-full bg-[#4FC3F7]" style={{ width: `${Math.round(hud.defuseProgress * 100)}%` }} />
           </div>
         </div>
       )}
 
-      {/* Streak Announcement Banner */}
-      {hud.streakBanner && !hud.roundBannerText && (
-        <div
-          key={hud.streakBanner.seq}
-          className="fixed top-[18%] left-1/2 z-30 pointer-events-none animate-banner-pop"
-          data-testid="hud-streak-banner"
-        >
-          <div className="comic-box-lg rounded-2xl px-5 py-1.5 bg-[#FFD54F] text-[#1A1820] text-xl sm:text-2xl font-black whitespace-nowrap">
-            {hud.streakBanner.textFa}
-          </div>
-        </div>
-      )}
-
-      {/* Kill Confirmation Icon + Weapon Name Toast */}
+      {/* Compact Kill Toast */}
       {hud.lastKill && (
         <div
           key={hud.lastKill.seq}
-          className="fixed bottom-[86px] sm:bottom-[94px] left-1/2 z-30 pointer-events-none animate-banner-pop"
+          className="fixed left-1/2 z-30 pointer-events-none animate-banner-pop"
+          style={{ bottom: 'max(70px, calc(env(safe-area-inset-bottom) + 64px))' }}
           data-testid="hud-last-kill"
         >
           <div
-            className={`comic-box rounded-xl px-3 py-1 flex items-center gap-2 text-xs font-black whitespace-nowrap ${
+            className={`rounded-lg px-2.5 py-0.5 border flex items-center gap-1.5 text-[10px] font-black whitespace-nowrap ${
               hud.lastKill.headshot
-                ? 'bg-[#FFD54F] text-[#1A1820]'
-                : 'bg-[#2ED573] text-white comic-outline-sm'
+                ? 'bg-[#FFD54F]/92 border-[#1A1820] text-[#1A1820]'
+                : 'bg-[#0D1117]/80 border-[#2ED573] text-[#A8FFCD]'
             }`}
           >
-            {hud.lastKill.headshot && <HeadshotIcon className="w-4 h-4 shrink-0" />}
-            <WeaponSilhouette subType={hud.lastKill.weaponSubType} className="w-7 h-3.5 shrink-0" />
-            <span>{hud.lastKill.weaponNameFa}</span>
-            <span className="opacity-75">•</span>
+            {hud.lastKill.headshot && <HeadshotIcon className="w-3.5 h-3.5 shrink-0" />}
+            <WeaponSilhouette subType={hud.lastKill.weaponSubType} className="w-5 h-2.5 shrink-0" />
             <span>{hud.lastKill.victim}</span>
           </div>
         </div>
       )}
 
-      {/* Bottom-center: Active weapon + owned slot strip */}
-      <div className="fixed safe-bottom-center left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1 max-w-[calc(100vw-24px)]">
+      {/* BOTTOM CENTER: Slim Health, Armor, Money + transparent Ammo & Weapon Slots strips */}
+      <div
+        className="fixed left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-[3px] pointer-events-none max-w-[290px] sm:max-w-[380px]"
+        style={{ bottom: 'max(6px, env(safe-area-inset-bottom))' }}
+      >
         {hud.reloading && (
-          <div className="w-36 comic-box bg-[#FFFDF2] rounded-lg px-2 py-0.5 text-center">
-            <div className="h-1.5 rounded-full bg-[#2D3436] overflow-hidden">
+          <div className="w-28 rounded bg-[#0D1117]/75 px-1.5 py-[2px] text-center">
+            <div className="h-1 rounded-full bg-white/20 overflow-hidden">
               <div className="h-full bg-[#FFD54F]" style={{ width: `${Math.round(hud.reloadProgress * 100)}%` }} />
             </div>
-            <span className="text-[10px] font-black text-[#D63031]">در حال خشاب‌گذاری</span>
           </div>
         )}
 
+        {/* Slim Health / Armor / Money strip */}
+        <div
+          dir="ltr"
+          className="flex items-center gap-2 sm:gap-3 px-2.5 py-[3px] rounded-md bg-[#0D1117]/60 border border-white/15 text-white text-[11px] sm:text-xs font-black tabular-nums"
+        >
+          <span className="inline-flex items-center gap-1" data-testid="hud-hp">
+            <HeartIcon className="w-3 h-3 shrink-0" />
+            <span className={hpPct < 30 ? 'text-[#FF5252]' : 'text-[#2ED573]'}>{toFaDigits(hud.hp)}</span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-[#4FC3F7]">
+            <ShieldIcon className="w-3 h-3 shrink-0" />
+            <span>{toFaDigits(hud.armor)}</span>
+          </span>
+          <span className="text-[#FFD54F]" data-testid="hud-money">
+            {formatMoneyFa(hud.money)}
+          </span>
+          <span className="text-white/75 text-[10px]" data-testid="hud-kills">
+            K:{toFaDigits(hud.kills)}
+          </span>
+          {hud.hasDefuseKit && (
+            <span className="px-1 rounded bg-[#FFD54F]/90 text-[#1A1820] text-[8px] font-black">کیت</span>
+          )}
+        </div>
+
+        {/* Small transparent Ammo & Weapon Slots strip */}
         <div
           data-hud-interactive="true"
-          className="comic-box bg-[#FFFDF2]/95 rounded-2xl px-2 py-1 flex items-center gap-1.5 sm:gap-2 pointer-events-auto"
+          className="flex items-center gap-1.5 px-2 py-[2px] rounded-md bg-[#0D1117]/45 border border-white/10 pointer-events-auto"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center gap-1.5 pl-1.5 sm:pl-2 border-l-2 border-[#1A1820]/20">
-            <WeaponSilhouette subType={activeSubType} className="w-7 h-3.5 sm:w-8 sm:h-4 shrink-0" />
-            <div className="flex flex-col leading-none">
-              <div className="flex items-center gap-1">
-                <span className="text-[9px] font-black text-[#57606F] truncate max-w-[82px]">{activeShortFa}</span>
-                {hud.equippedSkinNameFa && (
-                  <span className="text-[8px] font-black px-1 py-0.2 rounded bg-[#9B59B6]/15 text-[#6C3483] truncate max-w-[68px]">
-                    {hud.equippedSkinNameFa}
-                  </span>
+          <div className="flex items-center gap-1 pl-1.5 border-l border-white/15 text-white" data-testid="hud-ammo">
+            <WeaponSilhouette subType={activeSubType} className="w-5 h-2.5 shrink-0 opacity-90" />
+            {isKnife ? (
+              <span className="text-[10px] font-black text-[#2ED573]">∞</span>
+            ) : (
+              <span className="text-[11px] font-black tabular-nums">
+                <span className={hud.mag === 0 ? 'text-[#FF5252]' : 'text-white'}>{toFaDigits(hud.mag)}</span>
+                {hud.activeSlot !== 4 && (
+                  <span className="text-[9px] text-white/60">/{toFaDigits(hud.reserve)}</span>
                 )}
-              </div>
-              <div className="flex items-baseline gap-1 tabular-nums" data-testid="hud-ammo">
-                {isKnife ? (
-                  <span className="text-xs sm:text-sm font-black text-[#1E8449]">ضربه / ∞</span>
-                ) : (
-                  <>
-                    <span className={`text-sm sm:text-base font-black ${hud.mag === 0 ? 'text-[#FF3838]' : 'text-[#1A1820]'}`}>
-                      {toFaDigits(hud.mag)}
-                    </span>
-                    {hud.activeSlot !== 4 && (
-                      <span className="text-[10px] font-bold text-[#57606F]">/ {toFaDigits(hud.reserve)}</span>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-[3px]">
             {hud.ownedSlots.map((s) => {
               const active = hud.activeSlot === s.slot;
               return (
@@ -612,29 +601,32 @@ export function Hud({
                     if (!hud.spectating) onSelectSlot(s.slot);
                     e.currentTarget.blur();
                   }}
-                  className={`inline-flex items-center gap-1 rounded-lg border-2 border-[#1A1820] px-1.5 py-0.5 text-[9px] sm:text-[10px] font-black leading-none whitespace-nowrap ${
-                    hud.spectating ? 'cursor-default opacity-85' : 'cursor-pointer'
+                  className={`inline-flex items-center gap-[2px] rounded px-1.5 py-[2px] text-[9px] font-black leading-none whitespace-nowrap border ${
+                    hud.spectating ? 'cursor-default opacity-80' : 'cursor-pointer'
                   } ${
-                    active ? 'bg-[#FFD54F] text-[#1A1820]' : 'bg-[#ECF0F1] text-[#2D3436]'
+                    active
+                      ? 'bg-[#FFD54F]/90 border-[#FFD54F] text-[#1A1820]'
+                      : 'bg-white/10 border-white/15 text-white/80 hover:bg-white/20'
                   }`}
                 >
                   <span className="opacity-70">{toFaDigits(s.slot)}</span>
-                  <span dir="auto">{s.shortFa}</span>
-                  {s.slot === 4 && hud.grenades.length > 1 ? ` (${toFaDigits(hud.grenades.length)})` : ''}
+                  <span dir="auto" className="hidden sm:inline">{s.shortFa}</span>
+                  {s.slot === 4 && hud.grenades.length > 1 ? `(${toFaDigits(hud.grenades.length)})` : ''}
                 </button>
               );
             })}
           </div>
         </div>
 
-        {!hud.pointerLocked && hud.alive && (
+        {/* PC-only mouse lock hint (hidden on touch devices) */}
+        {!hideKeyHints && !hud.pointerLocked && hud.alive && (
           <button
             type="button"
             tabIndex={-1}
             onClick={onLockPointer}
-            className="hidden lg:inline-flex pointer-events-auto px-2.5 py-0.5 rounded-lg bg-[#1A1820]/75 text-[#FFFDF2] text-[10px] font-bold cursor-pointer"
+            className="hidden lg:inline-flex pointer-events-auto px-2 py-[1px] rounded bg-[#0D1117]/65 text-white/80 text-[9px] font-bold cursor-pointer"
           >
-            قفل ماوس: کلیک · خرید: B · چاقو: 3 · سوئیچ: Q · بازرسی: I · کاشت/خنثی: E
+            قفل ماوس: کلیک · خرید: B · سوئیچ: Q · بازرسی: I · بمب: E
           </button>
         )}
       </div>
@@ -644,45 +636,46 @@ export function Hud({
         <div
           data-hud-interactive="true"
           data-testid="spectator-banner"
-          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 pointer-events-auto flex flex-col items-center gap-1"
+          className="fixed left-1/2 -translate-x-1/2 z-40 pointer-events-auto flex flex-col items-center gap-1"
+          style={{ bottom: 'max(62px, calc(env(safe-area-inset-bottom) + 56px))' }}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="comic-box bg-[#1A1820]/92 text-[#FFFDF2] rounded-xl px-4 py-1.5 flex flex-col items-center gap-1 shadow-lg max-w-xs text-center">
+          <div className="bg-[#0D1117]/88 border border-white/25 text-[#FFFDF2] rounded-xl px-3.5 py-1.5 flex flex-col items-center gap-1 shadow-lg max-w-xs text-center">
             {!hud.alive && (
-              <div className="text-[11px] font-black text-[#FF5252]">در این راند حذف شدی</div>
+              <div className="text-[10px] font-black text-[#FF5252]">در این راند حذف شدی</div>
             )}
-            <div className="text-[11px] font-black text-[#FFD54F] flex items-center gap-1 flex-wrap justify-center">
-              <Eye className="w-3.5 h-3.5 text-[#4FC3F7]" />
+            <div className="text-[10px] font-black text-[#FFD54F] flex items-center gap-1 flex-wrap justify-center">
+              <Eye className="w-3 h-3 text-[#4FC3F7]" />
               <span>
                 {hud.spectating && hud.spectatedNameFa ? `تماشا: ${hud.spectatedNameFa}` : 'در انتظار پایان راند...'}
               </span>
-              {hud.spectatedHasBomb && <span className="px-1 py-0.2 rounded bg-[#FF5252] text-white text-[8px]">حامل بمب</span>}
-              {hud.spectatedDefusing && <span className="px-1 py-0.2 rounded bg-[#4FC3F7] text-[#1A1820] text-[8px]">خنثی‌سازی</span>}
+              {hud.spectatedHasBomb && <span className="px-1 rounded bg-[#FF5252] text-white text-[8px]">حامل بمب</span>}
+              {hud.spectatedDefusing && <span className="px-1 rounded bg-[#4FC3F7] text-[#1A1820] text-[8px]">خنثی‌سازی</span>}
             </div>
             {hud.spectating && hud.spectatedNameFa && (
-              <div className="text-[10px] font-bold text-[#2ED573] tabular-nums">
-                سلامتی: {toFaDigits(hud.spectatedHp)}٪ · {hud.spectatedWeaponNameFa ?? 'کلت'}
+              <div className="text-[9px] font-bold text-[#2ED573] tabular-nums">
+                HP: {toFaDigits(hud.spectatedHp)} · {hud.spectatedWeaponNameFa ?? 'کلت'}
               </div>
             )}
             {hud.spectating && (
-              <div className="flex items-center gap-2 mt-0.5">
+              <div className="flex items-center gap-1.5 mt-0.5">
                 <button
                   type="button"
                   data-testid="spectate-prev-btn"
                   style={{ touchAction: 'manipulation' }}
                   onClick={onPrevSpectate}
-                  className="pointer-events-auto comic-btn px-3 py-1 rounded-lg bg-[#FFD54F] text-[#1A1820] text-[11px] font-black cursor-pointer"
+                  className="pointer-events-auto px-2.5 py-0.5 rounded-md bg-[#FFD54F] text-[#1A1820] text-[10px] font-black cursor-pointer"
                 >
-                  یار قبلی
+                  قبلی
                 </button>
                 <button
                   type="button"
                   data-testid="spectate-next-btn"
                   style={{ touchAction: 'manipulation' }}
                   onClick={onNextSpectate}
-                  className="pointer-events-auto comic-btn px-3 py-1 rounded-lg bg-[#FFD54F] text-[#1A1820] text-[11px] font-black cursor-pointer"
+                  className="pointer-events-auto px-2.5 py-0.5 rounded-md bg-[#FFD54F] text-[#1A1820] text-[10px] font-black cursor-pointer"
                 >
-                  یار بعدی
+                  بعدی
                 </button>
               </div>
             )}

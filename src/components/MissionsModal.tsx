@@ -1,9 +1,11 @@
-import React from 'react';
-import { Check, Coins, RefreshCw, Target, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Clock, Coins, Target, X } from 'lucide-react';
 import {
   CosmeticSaveState,
-  DAILY_MISSIONS,
   DailyMissionDef,
+  formatCountdownFa,
+  getActiveDailyMissions,
+  getMsUntilNextTehranMidnight,
 } from '../game/cosmetics';
 import { formatCoinsFa, toFaDigits } from '../game/rules';
 
@@ -11,7 +13,6 @@ interface MissionsModalProps {
   coins: number;
   cosmetics: CosmeticSaveState;
   onClaimMission: (mission: DailyMissionDef) => void;
-  onResetMissions: () => void;
   onClose: () => void;
 }
 
@@ -19,15 +20,29 @@ export function MissionsModal({
   coins,
   cosmetics,
   onClaimMission,
-  onResetMissions,
   onClose,
 }: MissionsModalProps) {
-  const completedCount = DAILY_MISSIONS.filter((m) => {
+  const [countdownText, setCountdownText] = useState(() =>
+    formatCountdownFa(getMsUntilNextTehranMidnight()),
+  );
+
+  useEffect(() => {
+    const update = () => {
+      setCountdownText(formatCountdownFa(getMsUntilNextTehranMidnight()));
+    };
+    update();
+    const id = window.setInterval(update, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const activeMissions = getActiveDailyMissions(cosmetics);
+
+  const completedCount = activeMissions.filter((m) => {
     const prog = cosmetics.missions[m.id];
     return prog && prog.progress >= m.target;
   }).length;
 
-  const claimableCount = DAILY_MISSIONS.filter((m) => {
+  const claimableCount = activeMissions.filter((m) => {
     const prog = cosmetics.missions[m.id];
     return prog && !prog.claimed && prog.progress >= m.target;
   }).length;
@@ -46,7 +61,7 @@ export function MissionsModal({
             <Target className="w-5 h-5 text-[#2ED573] shrink-0" />
             <h2 className="text-lg sm:text-xl font-black truncate">مأموریت‌های روزانه</h2>
             <span className="hidden sm:inline-block px-2 py-0.5 rounded-lg bg-[#1A1820] text-[#FFD54F] text-[11px] font-black tabular-nums">
-              {toFaDigits(completedCount)} / {toFaDigits(DAILY_MISSIONS.length)} تکمیل
+              {toFaDigits(completedCount)} / {toFaDigits(activeMissions.length)} تکمیل
             </span>
           </div>
 
@@ -71,7 +86,7 @@ export function MissionsModal({
 
         {/* Body */}
         <div className="modal-scroll flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 flex flex-col gap-2.5 bg-[#F5F0E1]">
-          {DAILY_MISSIONS.map((mission) => {
+          {activeMissions.map((mission) => {
             const prog = cosmetics.missions[mission.id] ?? { progress: 0, claimed: false };
             const clamped = Math.min(mission.target, prog.progress);
             const pct = Math.round((clamped / Math.max(1, mission.target)) * 100);
@@ -140,7 +155,7 @@ export function MissionsModal({
           })}
         </div>
 
-        {/* Footer */}
+        {/* Footer — Automatic Tehran 00:00 countdown (no manual refresh button) */}
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#EFE9D8] border-t-2 border-[#1A1820]/25">
           <div className="text-xs font-bold text-[#2D3436]">
             {claimableCount > 0
@@ -148,15 +163,13 @@ export function MissionsModal({
               : 'در مسابقات بازی کن تا مأموریت‌ها پر شوند و سکه بگیری.'}
           </div>
 
-          <button
-            type="button"
-            data-testid="btn-reset-missions"
-            onClick={onResetMissions}
-            className="comic-btn px-3.5 py-1.5 rounded-xl bg-[#4FC3F7] hover:bg-[#81D4FA] text-[#1A1820] text-xs font-black flex items-center gap-1.5 cursor-pointer"
+          <div
+            data-testid="missions-countdown"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#2D3436] text-[#FFD54F] border-2 border-[#1A1820] text-[11px] sm:text-xs font-black tabular-nums"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>مأموریت‌های جدید</span>
-          </button>
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span>مأموریت‌های جدید تا {countdownText}</span>
+          </div>
         </div>
       </div>
     </div>

@@ -28,12 +28,9 @@ export function GalaxyDrawBanner({ onClick }: GalaxyDrawBannerProps) {
       data-testid="btn-open-galaxy-draw"
       aria-label="قرعه‌کشی کهکشانی"
       onClick={onClick}
-      className="fixed z-30 pointer-events-auto group comic-box rounded-2xl overflow-hidden text-center cursor-pointer transition-transform active:scale-95 hover:scale-[1.03] w-[142px] sm:w-[206px]"
+      className="relative w-[152px] sm:w-[196px] pointer-events-auto group comic-box rounded-2xl overflow-hidden text-center cursor-pointer transition-transform active:scale-95 hover:scale-[1.03] shrink-0"
       style={{
-        left: 'max(8px, env(safe-area-inset-left))',
-        top: 'max(8px, env(safe-area-inset-top))',
-        background:
-          'linear-gradient(155deg, #130829 0%, #24104d 54%, #0b051c 100%)',
+        background: 'linear-gradient(155deg, #130829 0%, #24104d 54%, #0b051c 100%)',
       }}
     >
       {/* Animated galaxy nebula glow & twinkling starfield */}
@@ -61,7 +58,7 @@ export function GalaxyDrawBanner({ onClick }: GalaxyDrawBannerProps) {
       </div>
 
       {/* Real 3D Render of Mythic AWP Saturn */}
-      <div className="relative z-10 w-full h-[64px] sm:h-[96px]">
+      <div className="relative z-10 w-full h-[54px] sm:h-[78px]">
         <WeaponPreview3D
           item={awpItem}
           skin={saturnSkin}
@@ -73,7 +70,7 @@ export function GalaxyDrawBanner({ onClick }: GalaxyDrawBannerProps) {
       </div>
 
       {/* Bottom Label: قرعه‌کشی کهکشانی */}
-      <div className="relative z-10 flex items-center justify-center gap-1 px-2 py-1 sm:py-1.5 bg-[#0e0722]/90 border-t-2 border-[#FFD54F]/55">
+      <div className="relative z-10 flex items-center justify-center gap-1 px-2 py-1 bg-[#0e0722]/90 border-t-2 border-[#FFD54F]/55">
         <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#FFD54F] shrink-0" />
         <span className="text-[11px] sm:text-xs font-black text-[#FFD54F] whitespace-nowrap">
           قرعه‌کشی کهکشانی

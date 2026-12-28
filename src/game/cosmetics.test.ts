@@ -7,17 +7,23 @@ import {
   DAILY_MISSIONS,
   EMBER_DRAGON_DRAW_POOL,
   EMBER_DRAGON_DRAW_PRICES,
+  ensureDailyMissionsCurrent,
   equipCosmeticSkin,
+  formatCountdownFa,
   GALAXY_DRAW_POOL,
   GALAXY_DRAW_PRICES,
+  getActiveDailyMissions,
+  getDailyMissionsForDay,
   getDefaultCosmeticState,
   getEmberDragonDrawSpinPrice,
   getEmberDragonSlotOddsPct,
   getEquippedSkinForTarget,
   getGalaxyDrawSpinPrice,
   getGalaxySlotOddsPct,
+  getMsUntilNextTehranMidnight,
   getRemainingEmberDragonPool,
   getRemainingGalaxyPool,
+  getTehranDayKey,
   KNIVES,
   performEmberDragonDrawSpin,
   performGalaxyDrawSpin,
@@ -108,8 +114,10 @@ test('Knives, characters, skin equipping, and daily missions behave accurately',
   assert.equal(SKIN_MAP.usps_starlight.purpleAura, true);
   assert.equal(SKIN_MAP.knife_karambit_galaxy.purpleAura, true);
 
-  // Daily mission progress + claim
-  const headMission = DAILY_MISSIONS.find((m) => m.metric === 'headshots')!;
+  // Daily mission progress + claim (using active Tehran day's mission set)
+  const activeMissions = getActiveDailyMissions(state);
+  const headMission = activeMissions.find((m) => m.metric === 'headshots')!;
+  assert.ok(headMission);
   state = recordMissionProgress(state, 'headshots', headMission.target);
   const claim = claimMissionReward(state, headMission.id, 100);
   assert.equal(claim.ok, true);
@@ -213,3 +221,50 @@ test('Ember Dragon Lucky Draw never awards duplicates, tracks odds/prices, and r
   });
   assert.deepEqual(sanitized.luckyDraw2WonIds, ['m4a1s_ember_dragon']);
 });
+
+test('Daily missions rotate automatically at 00:00 Asia/Tehran with distinct consecutive-day sets', () => {
+  // 2026-06-15 20:29:50 UTC == 2026-06-15 23:59:50 Asia/Tehran (+03:30)
+  const beforeMidnight = Date.UTC(2026, 5, 15, 20, 29, 50);
+  // 2026-06-15 20:30:05 UTC == 2026-06-16 00:00:05 Asia/Tehran (+03:30)
+  const afterMidnight = Date.UTC(2026, 5, 15, 20, 30, 5);
+
+  const day1Key = getTehranDayKey(beforeMidnight);
+  const day2Key = getTehranDayKey(afterMidnight);
+  assert.equal(day1Key, '2026-06-15');
+  assert.equal(day2Key, '2026-06-16');
+
+  const day1Missions = getDailyMissionsForDay(day1Key);
+  const day2Missions = getDailyMissionsForDay(day2Key);
+  assert.equal(day1Missions.length, 6);
+  assert.equal(day2Missions.length, 6);
+  assert.notDeepEqual(
+    day1Missions.map((m) => m.id),
+    day2Missions.map((m) => m.id),
+  );
+
+  // Countdown right before Tehran midnight is ~10 seconds
+  const msLeft = getMsUntilNextTehranMidnight(beforeMidnight);
+  assert.ok(msLeft >= 9000 && msLeft <= 11000);
+  assert.equal(formatCountdownFa((5 * 3600 + 23 * 60 + 10) * 1000), '۰۵:۲۳:۱۰');
+
+  // Same Tehran day preserves progress (refresh/reopen never rerolls)
+  let state = getDefaultCosmeticState(beforeMidnight);
+  state = recordMissionProgress(state, 'kills', 4, beforeMidnight);
+  const sameDayReload = sanitizeCosmeticState(state, beforeMidnight + 5000);
+  assert.equal(sameDayReload.missionDayKey, day1Key);
+  assert.equal(sameDayReload.missions[day1Missions[0].id].progress, 4);
+  assert.equal(ensureDailyMissionsCurrent(sameDayReload, beforeMidnight + 5000).changed, false);
+
+  // Crossing Tehran 00:00 resets progress and switches to new day's set
+  const rollover = ensureDailyMissionsCurrent(sameDayReload, afterMidnight);
+  assert.equal(rollover.changed, true);
+  assert.equal(rollover.state.missionDayKey, day2Key);
+  assert.equal(rollover.state.missions[day2Missions[0].id].progress, 0);
+  assert.equal(rollover.state.missions[day2Missions[0].id].claimed, false);
+
+  // Also test sanitizeCosmeticState directly across midnight
+  const sanitizedAfter = sanitizeCosmeticState(sameDayReload, afterMidnight);
+  assert.equal(sanitizedAfter.missionDayKey, day2Key);
+  assert.equal(sanitizedAfter.missions[day2Missions[0].id].progress, 0);
+});
+

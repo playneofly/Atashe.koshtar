@@ -80,10 +80,6 @@ export function EmberDragonModal({
   const allCollected = remaining.length === 0 || spinCost === null;
 
   const inspectedSkin: CosmeticSkinDef = SKIN_MAP[selectedSkinId] ?? SKIN_MAP.m4a1s_ember_dragon;
-  const m4Item = useMemo(() => getItem('m4a1s'), []);
-  const deagleItem = useMemo(() => getItem('deagle'), []);
-  const emberM4Skin = SKIN_MAP.m4a1s_ember_dragon;
-  const phoenixDeagleSkin = SKIN_MAP.deagle_phoenix;
 
   const finishSpinReveal = (wonSkin: CosmeticSkinDef, winnerSlot: number) => {
     if (timerRef.current !== null) {
@@ -112,14 +108,40 @@ export function EmberDragonModal({
     finishSpinReveal(pending.skin, pending.slotIndex);
   };
 
-  const renderPreviewTarget = (skin: CosmeticSkinDef, className = 'w-full h-32 lg:h-44 shrink-0') => {
+  const renderPreviewTarget = (
+    skin: CosmeticSkinDef,
+    className = 'w-full h-40 sm:h-48 lg:h-56 shrink-0',
+  ) => {
     if (skin.targetType === 'character') {
-      return <WeaponPreview3D character={CHARACTER_MAP[skin.targetId]} className={className} />;
+      return (
+        <WeaponPreview3D
+          key={skin.id}
+          character={CHARACTER_MAP[skin.targetId]}
+          transparentBg
+          className={className}
+        />
+      );
     }
     if (skin.targetType === 'knife') {
-      return <WeaponPreview3D knife={KNIFE_MAP[skin.targetId]} skin={skin} className={className} />;
+      return (
+        <WeaponPreview3D
+          key={skin.id}
+          knife={KNIFE_MAP[skin.targetId]}
+          skin={skin}
+          transparentBg
+          className={className}
+        />
+      );
     }
-    return <WeaponPreview3D item={getItem(skin.targetId)} skin={skin} className={className} />;
+    return (
+      <WeaponPreview3D
+        key={skin.id}
+        item={getItem(skin.targetId)}
+        skin={skin}
+        transparentBg
+        className={className}
+      />
+    );
   };
 
   const handleSpin = () => {
@@ -467,36 +489,24 @@ export function EmberDragonModal({
             </div>
           </div>
 
-          {/* Right Spotlight Preview: Large M4A1-S Ember Dragon + Desert Eagle Phoenix beside it */}
-          <div className="bg-[#1f0705]/95 rounded-2xl border-2 border-[#FF9F43]/60 p-2 lg:p-3 flex flex-col gap-1.5">
+          {/* Right Spotlight Preview: Single large 3D model of the currently selected item */}
+          <div className="bg-[#1f0705]/95 rounded-2xl border-2 border-[#FF9F43]/60 p-2 lg:p-3 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-sm sm:text-base font-black text-[#FFFDF2]">{inspectedSkin.nameFa}</div>
-                <div className="text-[10px] font-bold text-[#FFD6A5]" dir="ltr">{inspectedSkin.codeName}</div>
+              <div className="min-w-0">
+                <div className="text-sm sm:text-base font-black text-[#FFFDF2] truncate">{inspectedSkin.nameFa}</div>
+                <div className="text-[10px] font-bold text-[#FFD6A5] truncate" dir="ltr">{inspectedSkin.codeName}</div>
               </div>
               <span
-                className="px-2 py-0.5 rounded-lg text-[10px] font-black text-white border border-[#1A1820]"
+                className="px-2 py-0.5 rounded-lg text-[10px] font-black text-white border border-[#1A1820] shrink-0"
                 style={{ backgroundColor: TIER_META[inspectedSkin.tier].badgeBg }}
               >
                 {TIER_META[inspectedSkin.tier].labelFa}
               </span>
             </div>
 
-            {inspectedSkin.id === 'm4a1s_ember_dragon' && m4Item && deagleItem ? (
-              <div className="grid grid-cols-[1.45fr_1fr] gap-1.5 items-stretch">
-                <div className="rounded-xl overflow-hidden bg-black/25 border border-[#FF6D00]/45">
-                  <WeaponPreview3D item={m4Item} skin={emberM4Skin} transparentBg className="w-full h-28 lg:h-44" />
-                </div>
-                <div className="rounded-xl overflow-hidden bg-black/25 border border-[#FFD54F]/40 flex flex-col">
-                  <WeaponPreview3D item={deagleItem} skin={phoenixDeagleSkin} transparentBg className="w-full flex-1 min-h-[84px]" />
-                  <div className="text-[9px] text-center font-black text-[#FFD54F] py-0.5 bg-black/45">
-                    Desert Eagle Phoenix
-                  </div>
-                </div>
-              </div>
-            ) : (
-              renderPreviewTarget(inspectedSkin)
-            )}
+            <div className="rounded-xl overflow-hidden bg-black/30 border border-[#FF6D00]/45 flex items-center justify-center">
+              {renderPreviewTarget(inspectedSkin)}
+            </div>
 
             <div className="rounded-xl bg-white/5 border border-white/15 p-2 text-[11px] font-bold text-[#FFD6A5] leading-relaxed">
               {inspectedSkin.emberDragon

@@ -25,6 +25,7 @@ export interface CloudUserDoc {
   };
   stats: Omit<ProfileStats, 'coins'>;
   dailyMissions: Record<string, DailyMissionProgress>;
+  missionDayKey?: string;
   createdAt?: number;
   updatedAt: number;
 }
@@ -85,6 +86,7 @@ export function buildCloudPayload(params: {
           : {},
     },
     dailyMissions: cleanCosmetics.missions,
+    missionDayKey: cleanCosmetics.missionDayKey,
     updatedAt: Date.now(),
   };
 
@@ -140,6 +142,8 @@ export function parseCloudPayload(
       ? (raw.dailyMissions as Record<string, DailyMissionProgress>)
       : undefined;
 
+  const rawMissionDayKey = typeof raw.missionDayKey === 'string' ? raw.missionDayKey : undefined;
+
   const cosmetics = sanitizeCosmeticState({
     ownedKnifeIds: rawSkins.ownedKnifeIds,
     ownedSkinIds: rawSkins.ownedSkinIds,
@@ -149,6 +153,7 @@ export function parseCloudPayload(
     luckyDraw2WonIds: rawSkins.luckyDraw2WonIds,
     equippedKnifeId: rawLoadout.equippedKnifeId,
     equippedCharacterId: rawLoadout.equippedCharacterId,
+    missionDayKey: rawMissionDayKey,
     missions: rawMissions,
   });
 
