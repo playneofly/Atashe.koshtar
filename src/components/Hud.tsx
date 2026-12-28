@@ -723,7 +723,7 @@ export function Hud({
             onClick={onLockPointer}
             className="hidden lg:inline-flex pointer-events-auto px-2 py-[1px] rounded bg-[#0D1117]/65 text-white/80 text-[9px] font-bold cursor-pointer"
           >
-            قفل ماوس: کلیک · خرید: B · سوئیچ: Q · بازرسی: I · بمب: E
+            قفل ماوس: کلیک · خرید: B · سوئیچ: Q · بازرسی: F · بمب: E
           </button>
         )}
       </div>

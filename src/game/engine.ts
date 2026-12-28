@@ -2376,20 +2376,13 @@ export class FpsEngine {
         if (this.roundPhase === 'live') this.crouching = true;
       }
       if (code === 'KeyR') this.triggerReload();
-      if (code === 'KeyI') this.triggerInspect();
+      if (code === 'KeyF' || code === 'KeyI') this.triggerInspect();
       if (code === 'Digit1') this.selectSlot(1);
       if (code === 'Digit2') this.selectSlot(2);
       if (code === 'Digit3') this.selectSlot(3);
       if (code === 'Digit4') this.selectSlot(4);
       if (code === 'Digit5') this.selectSlot(5);
       if (code === 'KeyQ') this.quickSwitchSlot();
-      if (code === 'KeyF') {
-        if (this.activeSlot === 3) {
-          if (this.alive && this.roundPhase === 'live' && this.fireCooldown <= 0) this.firePlayerKnife(true);
-        } else {
-          this.toggleScope();
-        }
-      }
       if (code === 'KeyE') {
         if (this.roundPhase === 'live') this.defuseHeld = true;
       }

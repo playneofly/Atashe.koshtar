@@ -266,6 +266,45 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
               {settings.muted ? 'بی‌صدا' : 'روشن'}
             </button>
           </div>
+
+          {/* Desktop Key Bindings */}
+          <div
+            data-testid="settings-keybindings"
+            className="rounded-2xl border-2 border-[#1A1820]/25 bg-[#F5F0E1] p-3 flex flex-col gap-2 text-xs"
+          >
+            <div className="text-[12px] font-black text-[#2D3436]">کلیدهای کنترل دسکتاپ</div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+              {[
+                { key: 'WASD', label: 'حرکت' },
+                { key: 'Space', label: 'پرش' },
+                { key: 'Shift', label: 'دویدن' },
+                { key: 'C / Ctrl', label: 'نشستن و اسلاید' },
+                { key: 'کلیک چپ', label: 'شلیک / ضربه' },
+                { key: 'کلیک راست', label: 'نشونه‌گیری / اسکوپ' },
+                { key: 'R', label: 'تعویض خشاب' },
+                { key: 'F', label: 'بازرسی سلاح' },
+                { key: 'E', label: 'کارگذاری / خنثی بمب' },
+                { key: 'Q', label: 'سلاح قبلی' },
+                { key: '۱ تا ۵', label: 'انتخاب سلاح' },
+                { key: 'B', label: 'منوی خرید' },
+                { key: 'Tab', label: 'جدول امتیازات' },
+                { key: 'Esc / P', label: 'توقف بازی' },
+              ].map((b) => (
+                <div
+                  key={b.key}
+                  className="flex items-center justify-between gap-1.5 border-b border-[#1A1820]/10 pb-1"
+                >
+                  <span className="font-bold text-[#2D3436] truncate">{b.label}</span>
+                  <kbd
+                    dir="ltr"
+                    className="px-1.5 py-0.5 rounded-md bg-[#FFFDF2] border border-[#1A1820]/30 text-[10px] font-black text-[#1A1820] shrink-0 whitespace-nowrap"
+                  >
+                    {b.key}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="px-4 sm:px-5 pb-4 pt-2 border-t-2 border-[#1A1820]/15">

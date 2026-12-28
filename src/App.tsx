@@ -82,6 +82,9 @@ import {
 } from './game/types';
 
 const BuyMenu = lazy(() => import('./components/BuyMenu').then((m) => ({ default: m.BuyMenu })));
+const CoinShopModal = lazy(() =>
+  import('./components/CoinShopModal').then((m) => ({ default: m.CoinShopModal })),
+);
 const EmberDragonModal = lazy(() =>
   import('./components/EmberDragonModal').then((m) => ({ default: m.EmberDragonModal })),
 );
@@ -122,6 +125,8 @@ const RedeemModal = lazy(() => import('./components/RedeemModal').then((m) => ({
 const TouchControls = lazy(() =>
   import('./components/TouchControls').then((m) => ({ default: m.TouchControls })),
 );
+
+const ONLINE_FEATURE_ENABLED = false;
 
 function readInitialBootState() {
   const settings = loadSettings();
@@ -325,18 +330,33 @@ export default function App() {
   const [emberDragonOpen, setEmberDragonOpen] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [coinShopOpen, setCoinShopOpen] = useState(false);
   const [redeemOpen, setRedeemOpen] = useState(false);
   const [buyMenuOpen, setBuyMenuOpen] = useState(false);
   const [scoreboardOpen, setScoreboardOpen] = useState(false);
   const [tabHeld, setTabHeld] = useState(false);
+  const [onlineSoonToast, setOnlineSoonToast] = useState(false);
+  const onlineSoonTimerRef = useRef<number | null>(null);
 
   // Online P2P Multiplayer state (lazy-loaded on demand)
   const [onlineModalOpen, setOnlineModalOpen] = useState(false);
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineErrorFa, setOnlineErrorFa] = useState<string | null>(null);
-  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() =>
-    typeof window !== 'undefined' ? parseLobbyCodeFromUrl(window.location.href) : null,
-  );
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const code = parseLobbyCodeFromUrl(window.location.href);
+    if (!ONLINE_FEATURE_ENABLED) {
+      if (code) {
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('lobby');
+          window.history.replaceState({}, '', url.toString());
+        } catch {}
+      }
+      return null;
+    }
+    return code;
+  });
   const [lobby, setLobby] = useState<LobbyData | null>(null);
   const [lobbyChat, setLobbyChat] = useState<LobbyChatMessage[]>([]);
   const [onlineNotice, setOnlineNotice] = useState<{ text: string; kind: 'info' | 'warn' | 'error' } | null>(null);
@@ -362,6 +382,7 @@ export default function App() {
     emberDragonOpen ||
     missionsOpen ||
     profileOpen ||
+    coinShopOpen ||
     redeemOpen ||
     onlineModalOpen ||
     logoutConfirmOpen ||
@@ -697,6 +718,7 @@ export default function App() {
     setEmberDragonOpen(false);
     setMissionsOpen(false);
     setProfileOpen(false);
+    setCoinShopOpen(false);
     setRedeemOpen(false);
     setOnlineModalOpen(false);
     setLogoutConfirmOpen(false);
@@ -1101,8 +1123,20 @@ export default function App() {
     });
   }, []);
 
+  const showOnlineSoonToast = useCallback(() => {
+    setOnlineSoonToast(true);
+    if (onlineSoonTimerRef.current !== null) window.clearTimeout(onlineSoonTimerRef.current);
+    onlineSoonTimerRef.current = window.setTimeout(() => {
+      onlineSoonTimerRef.current = null;
+      setOnlineSoonToast(false);
+    }, 2600);
+  }, []);
+
   // Lazy-load OnlineNetManager only when online mode is needed (keeps startup fast & edge-proxied)
   const ensureOnlineNet = useCallback(async (): Promise<OnlineNetManager> => {
+    if (!ONLINE_FEATURE_ENABLED) {
+      throw new Error('حالت آنلاین به زودی!');
+    }
     if (netRef.current) return netRef.current;
     if (!netInitPromiseRef.current) {
       netInitPromiseRef.current = (async () => {
@@ -1154,6 +1188,7 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (onlineNoticeTimerRef.current !== null) window.clearTimeout(onlineNoticeTimerRef.current);
+      if (onlineSoonTimerRef.current !== null) window.clearTimeout(onlineSoonTimerRef.current);
       netRef.current?.dispose();
       netRef.current = null;
       netInitPromiseRef.current = null;
@@ -1173,6 +1208,7 @@ export default function App() {
 
   // Auto-open lobby from invite link (?lobby=123456) right after Google/Email sign-in
   useEffect(() => {
+    if (!ONLINE_FEATURE_ENABLED) return;
     if (
       authStatus !== 'signed_in' ||
       !authUser ||
@@ -1280,6 +1316,10 @@ export default function App() {
   }, [lobby?.code, lobby?.status, authUser]);
 
   const handleCreateLobby = async () => {
+    if (!ONLINE_FEATURE_ENABLED) {
+      showOnlineSoonToast();
+      return;
+    }
     if (!authUser) return;
     if (authUser.provider === 'guest') {
       setOnlineErrorFa('برای بازی آنلاین، لطفاً ابتدا با ایمیل یا حساب گوگل وارد شوید.');
@@ -1302,6 +1342,10 @@ export default function App() {
   };
 
   const handleJoinLobby = async (code: string) => {
+    if (!ONLINE_FEATURE_ENABLED) {
+      showOnlineSoonToast();
+      return;
+    }
     if (!authUser) return;
     if (authUser.provider === 'guest') {
       setOnlineErrorFa('برای بازی آنلاین، لطفاً ابتدا با ایمیل یا حساب گوگل وارد شوید.');
@@ -1405,6 +1449,7 @@ export default function App() {
         !galaxyDrawOpen &&
         !missionsOpen &&
         !profileOpen &&
+        !coinShopOpen &&
         !redeemOpen
       ) {
         e.preventDefault();
@@ -1706,13 +1751,14 @@ export default function App() {
                 </span>
                 <button
                   type="button"
-                  data-testid="btn-open-redeem"
-                  aria-label="وارد کردن کد هدیه سکه"
-                  onClick={() => setRedeemOpen(true)}
+                  data-testid="btn-open-coin-shop"
+                  aria-label="فروشگاه سکه"
+                  onClick={() => setCoinShopOpen(true)}
                   style={{ touchAction: 'manipulation' }}
-                  className="comic-btn w-7 h-7 rounded-xl bg-[#2ED573] hover:bg-[#3BE682] text-white flex items-center justify-center font-black cursor-pointer shrink-0"
+                  className="comic-btn h-7 px-2 rounded-xl bg-[#FFD54F] hover:bg-[#FFE082] text-[#1A1820] flex items-center justify-center gap-1 text-[10px] sm:text-xs font-black cursor-pointer shrink-0 whitespace-nowrap"
                 >
-                  <Plus className="w-4 h-4 stroke-[3]" />
+                  <Plus className="w-3.5 h-3.5 stroke-[3] shrink-0" />
+                  <span>فروشگاه سکه</span>
                 </button>
               </div>
             </div>
@@ -1731,6 +1777,17 @@ export default function App() {
           >
             <ArenaTitleEmblem />
           </div>
+
+          {onlineSoonToast && (
+            <div
+              role="status"
+              data-testid="online-soon-toast"
+              className="fixed z-40 left-1/2 -translate-x-1/2 comic-box bg-[#2D3436] text-[#FFD54F] text-xs sm:text-sm font-black px-4 py-2 rounded-2xl shadow-lg pointer-events-none whitespace-nowrap"
+              style={{ top: 'max(64px, calc(env(safe-area-inset-top) + 56px))' }}
+            >
+              حالت آنلاین به زودی!
+            </div>
+          )}
 
           {cloudNoticeFa && (
             <div
@@ -1789,14 +1846,30 @@ export default function App() {
             <button
               type="button"
               data-testid="btn-open-online"
+              aria-disabled={!ONLINE_FEATURE_ENABLED}
               onClick={() => {
+                if (!ONLINE_FEATURE_ENABLED) {
+                  showOnlineSoonToast();
+                  return;
+                }
                 setOnlineErrorFa(null);
                 setOnlineModalOpen(true);
               }}
-              className="comic-btn w-full py-2.5 sm:py-3 px-4 rounded-2xl bg-[#6C5CE7] hover:bg-[#7E70F0] text-white text-sm sm:text-base font-black comic-outline-sm flex items-center justify-center gap-2 cursor-pointer"
+              className={
+                ONLINE_FEATURE_ENABLED
+                  ? 'comic-btn w-full py-2.5 sm:py-3 px-4 rounded-2xl bg-[#6C5CE7] hover:bg-[#7E70F0] text-white text-sm sm:text-base font-black comic-outline-sm flex items-center justify-center gap-2 cursor-pointer'
+                  : 'comic-btn w-full py-2.5 sm:py-3 px-3 rounded-2xl bg-[#94A3B8] hover:bg-[#94A3B8] text-[#1E293B] text-sm sm:text-base font-black flex items-center justify-between gap-1.5 cursor-pointer opacity-90'
+              }
             >
-              <Users className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-              <span>آنلاین (بتا)</span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <Users className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                <span>آنلاین</span>
+              </span>
+              {!ONLINE_FEATURE_ENABLED && (
+                <span className="px-2 py-0.5 rounded-lg bg-[#E2E8F0] border border-[#1A1820]/30 text-[10px] font-black text-[#334155] whitespace-nowrap shrink-0">
+                  به زودی
+                </span>
+              )}
             </button>
 
             <button
@@ -1851,7 +1924,7 @@ export default function App() {
               className="fixed left-1/2 -translate-x-1/2 z-20 pointer-events-none text-[11px] font-black text-[#FFFDF2] bg-[#1A1820]/65 px-3 py-1 rounded-lg text-center whitespace-nowrap"
               style={{ bottom: 'max(8px, env(safe-area-inset-bottom))' }}
             >
-              حرکت: WASD · خرید: B · پرش: Space · نشستن/اسلاید: C · خشاب: R · بازرسی: I · ADS: کلیک راست / F · بمب: E
+              حرکت: WASD · خرید: B · پرش: Space · نشستن/اسلاید: C · خشاب: R · بازرسی: F · ADS: کلیک راست · بمب: E
             </p>
           )}
         </div>
@@ -2067,6 +2140,14 @@ export default function App() {
           />
         )}
 
+        {coinShopOpen && (
+          <CoinShopModal
+            coins={profile.coins}
+            onOpenRedeem={() => setRedeemOpen(true)}
+            onClose={() => setCoinShopOpen(false)}
+          />
+        )}
+
         {redeemOpen && (
           <RedeemModal
             coins={profile.coins}
@@ -2083,7 +2164,7 @@ export default function App() {
           />
         )}
 
-        {onlineModalOpen && authStatus === 'signed_in' && (
+        {ONLINE_FEATURE_ENABLED && onlineModalOpen && authStatus === 'signed_in' && (
           <OnlineModal
             initialJoinCode={pendingInviteCode}
             busy={onlineBusy}
@@ -2097,7 +2178,7 @@ export default function App() {
           />
         )}
 
-        {authStatus === 'signed_in' && authUser && lobby && lobby.status !== 'playing' && (
+        {ONLINE_FEATURE_ENABLED && authStatus === 'signed_in' && authUser && lobby && lobby.status !== 'playing' && (
           <OnlineLobbyView
             lobby={lobby}
             myUid={authUser.uid}
