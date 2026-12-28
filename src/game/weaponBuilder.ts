@@ -55,8 +55,16 @@ export interface WeaponRig {
   cylinderMesh: THREE.Object3D | null;
   dualAltLeft: DualAltRig | null;
   saturnRingsGroup: THREE.Group | null;
+  saturnPlanetsGroup: THREE.Group | null;
+  saturnSunMesh: THREE.Mesh | null;
+  saturnStarsGroup: THREE.Group | null;
   galaxyCoreGroup: THREE.Group | null;
   auraDotsGroup: THREE.Group | null;
+  dragonGroup: THREE.Group | null;
+  dragonJawMesh: THREE.Object3D | null;
+  dragonEyesMesh: THREE.Mesh | null;
+  dragonGlowMats: THREE.MeshStandardMaterial[];
+  emberGroup: THREE.Group | null;
   animatedNebulaTex: THREE.Texture | null;
   adsLocalPos: THREE.Vector3;
   hipLocalPos: THREE.Vector3;
@@ -139,6 +147,28 @@ export function updateWeaponRigEffects(rig: WeaponRig, time: number, dt: number)
       const cy = Math.sin(a + o.tilt) * o.ry + Math.sin(time * 1.8 + o.phase) * o.bobAmp;
       dot.position.set(cx, cy, cz);
     }
+  }
+  if (rig.emberGroup) {
+    const children = rig.emberGroup.children;
+    for (let i = 0; i < children.length; i++) {
+      const em = children[i];
+      const e = em.userData.ember as
+        | { phase: number; radius: number; speed: number; zOffset: number; bob: number }
+        | undefined;
+      if (!e) continue;
+      const a = e.phase + time * e.speed;
+      const rise = ((time * 0.55 + e.phase) % 1) * e.bob;
+      em.position.set(
+        Math.cos(a) * e.radius,
+        Math.sin(a * 1.4) * (e.radius * 0.55) + rise,
+        e.zOffset + Math.sin(time * 0.9 + e.phase) * 0.025,
+      );
+      em.rotation.y += dt * 2.4;
+      em.rotation.x += dt * 1.7;
+    }
+  }
+  if (rig.saturnPlanetsGroup) {
+    rig.saturnPlanetsGroup.rotation.y += dt * 0.55;
   }
 }
 
@@ -235,8 +265,16 @@ export function buildWeaponRig(
   let heroResult: HeroBuildResult | null = null;
   let catalogResult: CatalogWeaponResult | null = null;
   let saturnRingsGroup: THREE.Group | null = null;
+  let saturnPlanetsGroup: THREE.Group | null = null;
+  let saturnSunMesh: THREE.Mesh | null = null;
+  let saturnStarsGroup: THREE.Group | null = null;
   let galaxyCoreGroup: THREE.Group | null = null;
   let auraDotsGroup: THREE.Group | null = null;
+  let dragonGroup: THREE.Group | null = null;
+  let dragonJawMesh: THREE.Object3D | null = null;
+  let dragonEyesMesh: THREE.Mesh | null = null;
+  let dragonGlowMats: THREE.MeshStandardMaterial[] = [];
+  let emberGroup: THREE.Group | null = null;
 
   // ==================== HERO 5 & SPECIAL EQUIPMENT ====================
   if (HERO_WEAPON_IDS.has(item.id)) {
@@ -254,7 +292,16 @@ export function buildWeaponRig(
       muzzlePoint.position.set(...heroResult.muzzlePos);
       ejectPoint.position.set(...heroResult.ejectPos);
       galaxyCoreGroup = heroResult.galaxyCoreGroup ?? null;
+      saturnRingsGroup = heroResult.saturnRingGroup ?? saturnRingsGroup;
+      saturnPlanetsGroup = heroResult.saturnPlanetsGroup ?? null;
+      saturnSunMesh = heroResult.saturnSunMesh ?? null;
+      saturnStarsGroup = heroResult.saturnStarsGroup ?? null;
       animatedNebulaTex = heroResult.animatedNebulaTex ?? null;
+      dragonGroup = heroResult.dragonGroup ?? null;
+      dragonJawMesh = heroResult.dragonJawMesh ?? null;
+      dragonEyesMesh = heroResult.dragonEyesMesh ?? null;
+      dragonGlowMats = heroResult.dragonGlowMats ?? [];
+      emberGroup = heroResult.emberGroup ?? null;
       const fSize = item.silenced
         ? 0.16
         : item.subType === 'sniper'
@@ -433,7 +480,7 @@ export function buildWeaponRig(
   animatedSet.add(muzzlePoint);
   animatedSet.add(ejectPoint);
 
-  if (skin?.saturnRings) {
+  if (skin?.saturnRings && !saturnRingsGroup) {
     // Rotating Saturn Rings cleanly centered AROUND the telescopic scope tube (outside 0.036 scope radius, never blocking aim!)
     const scopeCenterY = heroResult ? sightHeightY : ms.optic === 'scope' ? ms.bodyH * 0.54 + 0.056 : sightHeightY;
     const scopeCenterZ = heroResult ? -0.185 : -0.28;
@@ -546,8 +593,16 @@ export function buildWeaponRig(
     cylinderMesh,
     dualAltLeft,
     saturnRingsGroup,
+    saturnPlanetsGroup,
+    saturnSunMesh,
+    saturnStarsGroup,
     galaxyCoreGroup,
     auraDotsGroup,
+    dragonGroup,
+    dragonJawMesh,
+    dragonEyesMesh,
+    dragonGlowMats,
+    emberGroup,
     animatedNebulaTex,
     adsLocalPos,
     hipLocalPos,
@@ -655,6 +710,30 @@ export function buildKnifeRig(
     markAnimated(auraDotsGroup, animatedSet);
   }
 
+  let emberGroup: THREE.Group | null = null;
+  if (skin?.emberParticles) {
+    emberGroup = new THREE.Group();
+    emberGroup.position.set(0, 0.018, -0.22);
+    const eGeo = new THREE.OctahedronGeometry(0.0046, 0);
+    const eMatHot = new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.9, depthWrite: false });
+    const eMatRed = new THREE.MeshBasicMaterial({ color: 0xff5722, transparent: true, opacity: 0.82, depthWrite: false });
+    for (let i = 0; i < 10; i++) {
+      const p = (i / 10) * Math.PI * 2;
+      const m = new THREE.Mesh(eGeo, i % 2 === 0 ? eMatHot : eMatRed);
+      m.userData.ember = {
+        phase: p,
+        radius: 0.032 + (i % 3) * 0.014,
+        speed: 1.1 + (i % 3) * 0.25,
+        zOffset: -0.18 + (i / 9) * 0.34,
+        bob: 0.03,
+      };
+      m.position.set(Math.cos(p) * 0.038, Math.sin(p) * 0.02, -0.18 + (i / 9) * 0.34);
+      emberGroup.add(m);
+    }
+    weaponPivot.add(emberGroup);
+    markAnimated(emberGroup, animatedSet);
+  }
+
   const staticGroup = new THREE.Group();
   mergeStaticByMaterial(weaponPivot, animatedSet, staticGroup);
   if (staticGroup.children.length > 0) {
@@ -685,8 +764,16 @@ export function buildKnifeRig(
     cylinderMesh: null,
     dualAltLeft: null,
     saturnRingsGroup: null,
+    saturnPlanetsGroup: null,
+    saturnSunMesh: null,
+    saturnStarsGroup: null,
     galaxyCoreGroup: null,
     auraDotsGroup,
+    dragonGroup: null,
+    dragonJawMesh: null,
+    dragonEyesMesh: null,
+    dragonGlowMats: [],
+    emberGroup,
     animatedNebulaTex: null,
     adsLocalPos: new THREE.Vector3(0.08, -0.12, -0.24),
     hipLocalPos: new THREE.Vector3(0.18, -0.14, -0.29),

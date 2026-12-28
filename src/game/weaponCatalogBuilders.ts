@@ -944,6 +944,77 @@ export function buildDetailedKnifeModel(
         addPart(g, beveledBoxGeo(0.0022, 0.005, 0.115, 0.0005), goldTrimMat, bx, 0.02, -0.145);
       });
     }
+  } else if (knife.style === 'katana') {
+    const isMagmaKatana = skin?.id === 'knife_katana_magma';
+    // Curved single-edged katana blade (shinogi-zukuri profile with kissaki tip)
+    const katPts: [number, number][] = [
+      [0.0, -0.011],
+      [0.14, -0.008],
+      [0.27, 0.004],
+      [0.36, 0.02],
+      [0.405, 0.036],
+      [0.35, 0.034],
+      [0.26, 0.02],
+      [0.13, 0.01],
+      [0.0, 0.012],
+    ];
+    addPart(
+      g,
+      extrudeSideProfile(katPts, 0.006, { bevelThickness: 0.0018, bevelSize: 0.0014, bevelSegments: 2 }),
+      isMagmaKatana ? darkSteelMat : bladeMat,
+      0,
+      0.006,
+      -0.068,
+    );
+    // Habaki brass blade collar
+    addPart(g, beveledBoxGeo(0.012, 0.028, 0.022, 0.002), accentMat, 0, 0.006, -0.072);
+    // Circular sculpted Tsuba handguard
+    addPart(g, new THREE.CylinderGeometry(0.036, 0.036, 0.0065, 20), isMagmaKatana ? accentMat : darkSteelMat, 0, 0.006, -0.056, Math.PI / 2);
+    addPart(g, new THREE.TorusGeometry(0.035, 0.0025, 6, 20), accentMat, 0, 0.006, -0.056);
+    // Long wrapped Tsuka handle with diamond ito-wrap bands
+    addPart(g, beveledBoxGeo(0.02, 0.028, 0.165, 0.004), handleMat, 0, 0.004, 0.028);
+    for (let w = 0; w < 7; w++) {
+      addPart(
+        g,
+        beveledBoxGeo(0.0225, 0.016, 0.009, 0.0012),
+        isMagmaKatana ? darkSteelMat : accentMat,
+        0,
+        0.004,
+        -0.036 + w * 0.021,
+        0.45,
+      );
+    }
+    // Kashira pommel cap
+    addPart(g, beveledBoxGeo(0.023, 0.031, 0.016, 0.003), accentMat, 0, 0.004, 0.114);
+
+    if (isMagmaKatana) {
+      const lavaGlowMat = new THREE.MeshStandardMaterial({
+        color: 0xffb74d,
+        emissive: 0xff3d00,
+        emissiveIntensity: 1.55,
+        roughness: 0.2,
+        metalness: 0.25,
+      });
+      // Glowing lava crack hamon along the curved blade edge
+      const cracks: [number, number, number, number][] = [
+        [0.002, -0.145, 0.003, 0.095],
+        [0.008, -0.235, 0.016, 0.095],
+        [0.02, -0.325, 0.029, 0.095],
+        [0.033, -0.405, 0.039, 0.07],
+      ];
+      for (const [cy, cz, tilt, len] of cracks) {
+        addPart(g, beveledBoxGeo(0.0085, 0.0032, len, 0.0006), lavaGlowMat, 0, cy, cz, tilt);
+        addPart(g, beveledBoxGeo(0.0092, 0.002, len * 0.45, 0.0005), lavaGlowMat, 0, cy + 0.008, cz + 0.006, tilt + 0.18);
+      }
+      // Faint flame edge aura along spine
+      const flameMat = new THREE.MeshBasicMaterial({
+        color: 0xff6d00,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      });
+      addPart(g, beveledBoxGeo(0.004, 0.018, 0.28, 0.001), flameMat, 0, 0.024, -0.26, 0.085);
+    }
   } else {
     // Tactical Clip-Point Combat Knife with fuller groove, jimping, crossguard & G10 grip
     const bladePts: [number, number][] = [

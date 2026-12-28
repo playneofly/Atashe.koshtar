@@ -1331,6 +1331,10 @@ export default function App() {
             setLoadoutOpen(false);
             setGalaxyDrawOpen(true);
           }}
+          onOpenEmberDragonDraw={() => {
+            setLoadoutOpen(false);
+            setEmberDragonOpen(true);
+          }}
           onClose={() => setLoadoutOpen(false)}
         />
       )}
@@ -1344,6 +1348,23 @@ export default function App() {
           onSoundTick={(step) => engineRef.current?.playDrawTick(step)}
           onSoundWin={(tier) => engineRef.current?.playDrawWin(tier)}
           onClose={() => setGalaxyDrawOpen(false)}
+        />
+      )}
+
+      {emberDragonOpen && (
+        <EmberDragonModal
+          coins={profile.coins}
+          cosmetics={cosmetics}
+          onSpinComplete={handleEmberDragonSpinComplete}
+          onEquipWonSkin={handleEquipWonSkin}
+          onOpenInventory={() => {
+            setEmberDragonOpen(false);
+            setLoadoutOpen(true);
+          }}
+          onSoundTick={(step) => engineRef.current?.playDrawTick(step)}
+          onSoundWin={(tier) => engineRef.current?.playDrawWin(tier)}
+          onMythicFlyThrough={() => engineRef.current?.playDragonFlyThrough()}
+          onClose={() => setEmberDragonOpen(false)}
         />
       )}
 

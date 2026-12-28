@@ -32,8 +32,14 @@ export interface FpsTextures {
   kvPersianTileTex: THREE.CanvasTexture;
   kvCarvedDoorTex: THREE.CanvasTexture;
   kvAwningTex: THREE.CanvasTexture;
-  skinTextures: Record<'solid' | 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'crimson' | 'gold', THREE.CanvasTexture>;
-  skinRoughTextures: Record<'solid' | 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'crimson' | 'gold', THREE.CanvasTexture>;
+  skinTextures: Record<
+    'solid' | 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'crimson' | 'gold' | 'dragon' | 'phoenix' | 'magma' | 'lava' | 'ember',
+    THREE.CanvasTexture
+  >;
+  skinRoughTextures: Record<
+    'solid' | 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'crimson' | 'gold' | 'dragon' | 'phoenix' | 'magma' | 'lava' | 'ember',
+    THREE.CanvasTexture
+  >;
   dispose: () => void;
 }
 
@@ -863,6 +869,163 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   }
   const saturnConstellationTex = finalizeColor(scC, 1, 1, maxAniso);
 
+  // 8. Dragon Scale + Molten Lava Cracks (Mythic M4A1-S Ember Dragon)
+  const [dragonTex, dragonRoughTex] = makeSkinPair((ctx, rCtx) => {
+    const dGrad = ctx.createLinearGradient(0, 0, 256, 256);
+    dGrad.addColorStop(0, '#1C0503');
+    dGrad.addColorStop(0.5, '#3F0E07');
+    dGrad.addColorStop(1, '#120302');
+    ctx.fillStyle = dGrad;
+    ctx.fillRect(0, 0, 256, 256);
+    // Overlapping obsidian dragon scales
+    for (let row = 0; row < 10; row++) {
+      const y = row * 26;
+      const ox = (row % 2) * 14;
+      for (let col = -1; col < 10; col++) {
+        const x = col * 28 + ox;
+        ctx.fillStyle = row % 2 === 0 ? '#280A06' : '#330D08';
+        ctx.beginPath();
+        ctx.arc(x, y, 14, 0, Math.PI, false);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 110, 40, 0.25)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        rCtx.fillStyle = '#383838';
+        rCtx.beginPath();
+        rCtx.arc(x, y, 12, 0, Math.PI, false);
+        rCtx.fill();
+      }
+    }
+    // Glowing molten magma veins
+    ctx.strokeStyle = '#FF5722';
+    ctx.lineWidth = 3.5;
+    rCtx.strokeStyle = '#141414';
+    rCtx.lineWidth = 4;
+    const cracks: [number, number][][] = [
+      [[0, 40], [56, 62], [110, 48], [176, 86], [256, 70]],
+      [[0, 148], [68, 126], [134, 162], [198, 138], [256, 174]],
+      [[38, 0], [56, 62], [44, 120], [68, 198], [92, 256]],
+      [[182, 0], [176, 86], [198, 138], [186, 212], [204, 256]],
+    ];
+    for (const path of cracks) {
+      ctx.beginPath();
+      rCtx.beginPath();
+      path.forEach(([px, py], i) => {
+        if (i === 0) {
+          ctx.moveTo(px, py);
+          rCtx.moveTo(px, py);
+        } else {
+          ctx.lineTo(px, py);
+          rCtx.lineTo(px, py);
+        }
+      });
+      ctx.stroke();
+      rCtx.stroke();
+      ctx.strokeStyle = '#FFD54F';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.strokeStyle = '#FF5722';
+      ctx.lineWidth = 3.5;
+    }
+  }, 103, 'rgba(255, 165, 70, 0.72)');
+
+  // 9. Phoenix Gold-Red Feathers (Legendary Deagle Phoenix)
+  const [phoenixTex, phoenixRoughTex] = makeSkinPair((ctx, rCtx) => {
+    const pGrad = ctx.createLinearGradient(0, 0, 256, 256);
+    pGrad.addColorStop(0, '#4E0E06');
+    pGrad.addColorStop(0.5, '#9A220B');
+    pGrad.addColorStop(1, '#2D0904');
+    ctx.fillStyle = pGrad;
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = -32; i < 288; i += 24) {
+      ctx.strokeStyle = i % 48 === 0 ? '#FFD54F' : '#FF7043';
+      ctx.lineWidth = i % 48 === 0 ? 3 : 2;
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.quadraticCurveTo(i + 48, 128, i - 16, 256);
+      ctx.stroke();
+      rCtx.strokeStyle = '#202020';
+      rCtx.lineWidth = 3;
+      rCtx.beginPath();
+      rCtx.moveTo(i, 0);
+      rCtx.quadraticCurveTo(i + 48, 128, i - 16, 256);
+      rCtx.stroke();
+    }
+  }, 113, 'rgba(255, 213, 79, 0.85)');
+
+  // 10. Magma Obsidian Blade (Legendary Katana Magma)
+  const [magmaTex, magmaRoughTex] = makeSkinPair((ctx, rCtx) => {
+    ctx.fillStyle = '#141111';
+    ctx.fillRect(0, 0, 256, 256);
+    const veins: [number, number][][] = [
+      [[0, 200], [64, 178], [120, 194], [190, 148], [256, 160]],
+      [[0, 96], [84, 118], [148, 72], [218, 96], [256, 68]],
+      [[90, 0], [84, 118], [120, 194], [134, 256]],
+    ];
+    for (const v of veins) {
+      ctx.strokeStyle = '#FF3D00';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      v.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+      ctx.stroke();
+      ctx.strokeStyle = '#FFB74D';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      rCtx.strokeStyle = '#101010';
+      rCtx.lineWidth = 5;
+      rCtx.beginPath();
+      v.forEach(([px, py], i) => (i === 0 ? rCtx.moveTo(px, py) : rCtx.lineTo(px, py)));
+      rCtx.stroke();
+    }
+  }, 127, 'rgba(255, 112, 67, 0.8)');
+
+  // 11. Flowing Volcanic Lava (Epic AK-47 Lava & Fire Smoke)
+  const [lavaTex, lavaRoughTex] = makeSkinPair((ctx, rCtx) => {
+    ctx.fillStyle = '#250805';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 32) {
+      const lGrad = ctx.createLinearGradient(0, y, 256, y + 32);
+      lGrad.addColorStop(0, '#BF360C');
+      lGrad.addColorStop(0.5, '#FF6D00');
+      lGrad.addColorStop(1, '#3E0D08');
+      ctx.fillStyle = lGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, y + 8);
+      for (let x = 0; x <= 256; x += 32) {
+        ctx.lineTo(x, y + 10 + Math.sin(x * 0.05 + y) * 9);
+      }
+      ctx.lineTo(256, y + 26);
+      ctx.lineTo(0, y + 26);
+      ctx.closePath();
+      ctx.fill();
+      rCtx.fillStyle = '#282828';
+      rCtx.fillRect(0, y + 8, 256, 14);
+    }
+  }, 137, 'rgba(255, 159, 67, 0.68)');
+
+  // 12. Charcoal Ember (Uncommon MP7, Glock-18, Charm, Spray)
+  const [emberTex, emberRoughTex] = makeSkinPair((ctx, rCtx) => {
+    const emGrad = ctx.createLinearGradient(0, 0, 256, 256);
+    emGrad.addColorStop(0, '#2B1109');
+    emGrad.addColorStop(0.5, '#5E1E0F');
+    emGrad.addColorStop(1, '#1A0B07');
+    ctx.fillStyle = emGrad;
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 48; i++) {
+      const ex = pseudoNoise(i, 401) * 256;
+      const ey = pseudoNoise(i, 409) * 256;
+      const r = 1.5 + pseudoNoise(i, 419) * 3.5;
+      ctx.fillStyle = i % 3 === 0 ? '#FFD54F' : '#FF7043';
+      ctx.beginPath();
+      ctx.arc(ex, ey, r, 0, Math.PI * 2);
+      ctx.fill();
+      rCtx.fillStyle = '#242424';
+      rCtx.beginPath();
+      rCtx.arc(ex, ey, r, 0, Math.PI * 2);
+      rCtx.fill();
+    }
+  }, 149, 'rgba(255, 159, 67, 0.5)');
+
   const skinTextures = {
     solid: solidTex,
     saturn: saturnTex,
@@ -872,6 +1035,11 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
     emerald: emeraldTex,
     crimson: crimsonTex,
     gold: goldFiligreeTex,
+    dragon: dragonTex,
+    phoenix: phoenixTex,
+    magma: magmaTex,
+    lava: lavaTex,
+    ember: emberTex,
   };
   const skinRoughTextures = {
     solid: solidRoughTex,
@@ -882,6 +1050,11 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
     emerald: emeraldRoughTex,
     crimson: crimsonRoughTex,
     gold: goldRoughTex,
+    dragon: dragonRoughTex,
+    phoenix: phoenixRoughTex,
+    magma: magmaRoughTex,
+    lava: lavaRoughTex,
+    ember: emberRoughTex,
   };
 
   // ==================== KARVANSARA DESERT ARCHITECTURE TEXTURES ====================

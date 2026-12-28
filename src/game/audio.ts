@@ -572,6 +572,110 @@ export class FpsAudio {
     });
   }
 
+  public playEmberDragonShot(volumeScale = 1, pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    const v = Math.max(0.1, volumeScale);
+    // Deep dragon chest thump + metallic silenced crack + subtle fiery hiss
+    this.toneOut(ctx, out, t, 'sawtooth', 145, 38, 0.19, 0.34 * v);
+    this.toneOut(ctx, out, t, 'sine', 96, 30, 0.22, 0.42 * v);
+    this.noiseOut(ctx, out, t, 0.14, 920, 0.75, 0.28 * v);
+    this.noiseOut(ctx, out, t + 0.02, 0.18, 2200, 1.3, 0.1 * v);
+  }
+
+  public playDragonRoar(volumeScale = 1, pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    const v = Math.max(0.1, volumeScale);
+    this.toneOut(ctx, out, t, 'sawtooth', 165, 58, 0.85, 0.24 * v);
+    this.toneOut(ctx, out, t + 0.05, 'triangle', 220, 74, 0.78, 0.16 * v);
+    this.noiseOut(ctx, out, t, 0.92, 640, 0.65, 0.3 * v);
+    this.noiseOut(ctx, out, t + 0.14, 0.68, 1280, 0.95, 0.18 * v);
+  }
+
+  public playFireBreath(volumeScale = 1): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+    const v = Math.max(0.1, volumeScale);
+    this.noiseOut(ctx, out, t, 0.75, 860, 0.6, 0.22 * v);
+    this.noiseOut(ctx, out, t + 0.08, 0.55, 1950, 1.1, 0.12 * v);
+    this.toneOut(ctx, out, t, 'sawtooth', 130, 52, 0.52, 0.12 * v);
+  }
+
+  public playMoltenOrbReload(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+    // Ash crumble + fiery whoosh + crystalline magma lock-in
+    this.noiseOut(ctx, out, t, 0.24, 1800, 1.2, 0.15);
+    this.toneOut(ctx, out, t + 0.32, 'sine', 280, 620, 0.22, 0.14);
+    this.toneOut(ctx, out, t + 0.55, 'triangle', 520, 260, 0.14, 0.16);
+  }
+
+  public playSaturnInspect(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+    [220, 330, 440, 659].forEach((hz, i) => {
+      this.toneOut(ctx, out, t + i * 0.18, 'sine', hz, hz * 1.03, 0.9, 0.075);
+    });
+    this.toneOut(ctx, out, t + 0.85, 'triangle', 880, 1320, 0.45, 0.06);
+  }
+
+  public playSaturnVoxelReload(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+    // Voxel shatter
+    [980, 1320, 1760, 740].forEach((hz, i) => {
+      this.toneOut(ctx, out, t + i * 0.04, 'square', hz, hz * 0.6, 0.06, 0.065);
+    });
+    // Voxel assemble chime
+    [523, 659, 987, 1318].forEach((hz, i) => {
+      this.toneOut(ctx, out, t + 0.52 + i * 0.055, 'sine', hz, hz * 1.02, 0.14, 0.085);
+    });
+  }
+
+  public playPhoenixBurst(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+    this.noiseOut(ctx, out, t, 0.42, 1450, 0.8, 0.24);
+    this.toneOut(ctx, out, t, 'triangle', 587, 1174, 0.34, 0.14);
+    this.toneOut(ctx, out, t + 0.08, 'sine', 880, 1760, 0.28, 0.1);
+  }
+
+  public playMagmaSlash(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+    this.noiseOut(ctx, out, t, 0.26, 2200, 0.9, 0.22);
+    this.toneOut(ctx, out, t, 'sawtooth', 320, 95, 0.2, 0.16);
+  }
+
+  public playDragonFlyThrough(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+    this.noiseOut(ctx, out, t, 0.95, 720, 0.65, 0.28);
+    this.toneOut(ctx, out, t + 0.12, 'sawtooth', 140, 52, 0.82, 0.2);
+    [440, 587, 880, 1174].forEach((hz, i) => {
+      this.toneOut(ctx, out, t + 0.2 + i * 0.09, 'triangle', hz, hz * 1.03, 0.36, 0.13);
+    });
+  }
+
   private toneOut(
     ctx: AudioContext,
     dest: AudioNode,

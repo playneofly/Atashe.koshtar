@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Coins, Shield, Sparkles, Star, Swords, User, X } from 'lucide-react';
+import { Check, Coins, Flame, Shield, Sparkles, Star, Swords, User, X } from 'lucide-react';
 import { ARSENAL, ArsenalItem, WeaponCategory } from '../game/arsenal';
 import {
   CHARACTER_SKINS,
@@ -30,6 +30,7 @@ interface EquipmentModalProps {
   onEquipSkin: (targetId: string, skinId: string | null) => void;
   onBuySkin: (skin: CosmeticSkinDef) => void;
   onOpenGalaxyDraw: () => void;
+  onOpenEmberDragonDraw?: () => void;
   onClose: () => void;
 }
 
@@ -53,6 +54,7 @@ export function EquipmentModal({
   onEquipSkin,
   onBuySkin,
   onOpenGalaxyDraw,
+  onOpenEmberDragonDraw,
   onClose,
 }: EquipmentModalProps) {
   const [tab, setTab] = useState<EquipTab>('weapons');
@@ -253,6 +255,19 @@ export function EquipmentModal({
               ? `خرید و تجهیز (${formatCoinsFa(activePreviewSkin.shopPriceCoins)})`
               : `سکه کافی نیست (${formatCoinsFa(activePreviewSkin.shopPriceCoins)})`}
           </span>
+        </button>
+      );
+    }
+
+    if (activePreviewSkin.drawPool === 'ember_dragon' && onOpenEmberDragonDraw) {
+      return (
+        <button
+          type="button"
+          onClick={onOpenEmberDragonDraw}
+          className="comic-btn flex-1 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#BF360C] text-[#FFE082] text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <Flame className="w-4 h-4 text-[#FFD54F] shrink-0" />
+          <span className="truncate">دریافت از قرعه‌کشی اژدهای آتشین</span>
         </button>
       );
     }

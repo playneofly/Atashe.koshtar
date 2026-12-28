@@ -23,7 +23,7 @@ export function EmberDragonBanner({ onClick }: EmberDragonBannerProps) {
         left: 'max(8px, env(safe-area-inset-left))',
         top: 'max(116px, calc(env(safe-area-inset-top) + 108px))',
         background:
-          'linear-gradient(155deg, #2b0c0c p0%, #4d1510 54%, #1a0604 100%)',
+          'linear-gradient(155deg, #2b0c0c 0%, #4d1510 54%, #1a0604 100%)',
       }}
     >
       <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">

@@ -1,6 +1,19 @@
 export type SkinTier = 'default' | 'uncommon' | 'epic' | 'legendary' | 'mythic';
 export type CosmeticTargetType = 'weapon' | 'knife' | 'grenade' | 'character';
-export type SkinPatternKind = 'solid' | 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'crimson' | 'gold';
+export type SkinPatternKind =
+  | 'solid'
+  | 'saturn'
+  | 'starlight'
+  | 'galaxy'
+  | 'nebula'
+  | 'emerald'
+  | 'crimson'
+  | 'gold'
+  | 'dragon'
+  | 'phoenix'
+  | 'magma'
+  | 'lava'
+  | 'ember';
 
 export interface CosmeticSkinDef {
   id: string;
@@ -18,9 +31,13 @@ export interface CosmeticSkinDef {
   roughness: number;
   pattern: SkinPatternKind;
   tracerColor?: number;
-  killEffect?: 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald';
+  killEffect?: 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'ember_dragon' | 'phoenix' | 'magma' | 'lava';
   saturnRings?: boolean;
   purpleAura?: boolean;
+  emberDragon?: boolean;
+  emberParticles?: boolean;
+  dragonEyes?: boolean;
+  drawPool?: 'galaxy' | 'ember_dragon';
   shopPriceCoins?: number; // optional direct unlock in Equipment
   drawOnly?: boolean;
 }
@@ -30,7 +47,7 @@ export interface KnifeDef {
   nameFa: string;
   shortFa: string;
   codeName: string;
-  style: 'tactical' | 'karambit' | 'butterfly' | 'bayonet';
+  style: 'tactical' | 'karambit' | 'butterfly' | 'bayonet' | 'katana';
   slashDamage: number;
   stabDamage: number;
   backstabDamage: number;
@@ -212,7 +229,7 @@ export const KNIVES: KnifeDef[] = [
     nameFa: 'کاتانای سامورایی',
     shortFa: 'کاتانا',
     codeName: 'Katana',
-    style: 'tactical',
+    style: 'katana',
     slashDamage: 62,
     stabDamage: 105,
     backstabDamage: 190,
@@ -609,6 +626,202 @@ export const COSMETIC_SKINS: CosmeticSkinDef[] = [
     tracerColor: 0xe040fb,
     shopPriceCoins: 750,
   },
+
+  // ==================== EMBER DRAGON LUCKY DRAW (10 UNIQUE ITEMS, NO AWP) ====================
+  {
+    id: 'm4a1s_ember_dragon',
+    targetType: 'weapon',
+    targetId: 'm4a1s',
+    nameFa: 'اژدهای آتشین (Ember Dragon)',
+    codeName: 'M4A1-S Ember Dragon',
+    tier: 'mythic',
+    primaryColor: 0x260906,
+    secondaryColor: 0x160503,
+    accentColor: 0xff6b2b,
+    emissiveColor: 0xff4500,
+    emissiveIntensity: 0.65,
+    metalness: 0.88,
+    roughness: 0.22,
+    pattern: 'dragon',
+    tracerColor: 0xff6b2b,
+    killEffect: 'ember_dragon',
+    emberDragon: true,
+    emberParticles: true,
+    dragonEyes: true,
+    drawPool: 'ember_dragon',
+    drawOnly: true,
+  },
+  {
+    id: 'deagle_phoenix',
+    targetType: 'weapon',
+    targetId: 'deagle',
+    nameFa: 'ققنوس (Phoenix)',
+    codeName: 'Deagle Phoenix',
+    tier: 'legendary',
+    primaryColor: 0x8b1e0b,
+    secondaryColor: 0x260b07,
+    accentColor: 0xffd54f,
+    emissiveColor: 0xff7b29,
+    emissiveIntensity: 0.48,
+    metalness: 0.94,
+    roughness: 0.16,
+    pattern: 'phoenix',
+    tracerColor: 0xff7b29,
+    killEffect: 'phoenix',
+    emberParticles: true,
+    drawPool: 'ember_dragon',
+    drawOnly: true,
+  },
+  {
+    id: 'knife_katana_magma',
+    targetType: 'knife',
+    targetId: 'knife_katana',
+    nameFa: 'کاتانا ماگما (Magma)',
+    codeName: 'Katana Magma',
+    tier: 'legendary',
+    primaryColor: 0x181414,
+    secondaryColor: 0x4a0e0a,
+    accentColor: 0xff6b2b,
+    emissiveColor: 0xff4500,
+    emissiveIntensity: 0.56,
+    metalness: 0.92,
+    roughness: 0.18,
+    pattern: 'magma',
+    killEffect: 'magma',
+    emberParticles: true,
+    drawPool: 'ember_dragon',
+    drawOnly: true,
+  },
+  {
+    id: 'ak47_lava',
+    targetType: 'weapon',
+    targetId: 'ak47',
+    nameFa: 'گدازه (Lava)',
+    codeName: 'AK-47 Lava',
+    tier: 'epic',
+    primaryColor: 0x3b0e0a,
+    secondaryColor: 0x1a0705,
+    accentColor: 0xff5252,
+    emissiveColor: 0xff3d00,
+    emissiveIntensity: 0.36,
+    metalness: 0.84,
+    roughness: 0.28,
+    pattern: 'lava',
+    tracerColor: 0xff5252,
+    killEffect: 'lava',
+    drawPool: 'ember_dragon',
+    drawOnly: true,
+  },
+  {
+    id: 'skin_char_ronin',
+    targetType: 'character',
+    targetId: 'char_ronin',
+    nameFa: 'رونین آتشین',
+    codeName: 'Ronin',
+    tier: 'epic',
+    primaryColor: 0x8b0000,
+    secondaryColor: 0x1f0a0a,
+    accentColor: 0xff9f43,
+    emissiveColor: 0xff5252,
+    emissiveIntensity: 0.28,
+    metalness: 0.58,
+    roughness: 0.36,
+    pattern: 'dragon',
+    drawPool: 'ember_dragon',
+    drawOnly: true,
+  },
+  {
+    id: 'smoke_fire',
+    targetType: 'grenade',
+    targetId: 'smoke',
+    nameFa: 'دود آتشین (Fire Smoke)',
+    codeName: 'Fire Smoke',
+    tier: 'epic',
+    primaryColor: 0x8e2408,
+    secondaryColor: 0x260c05,
+    accentColor: 0xff7043,
+    emissiveColor: 0xff5722,
+    emissiveIntensity: 0.35,
+    metalness: 0.72,
+    roughness: 0.34,
+    pattern: 'lava',
+    drawPool: 'ember_dragon',
+    drawOnly: true,
+  },
+  {
+    id: 'mp7_ember',
+    targetType: 'weapon',
+    targetId: 'mp7',
+    nameFa: 'اخگر (Ember)',
+    codeName: 'MP7 Ember',
+    tier: 'uncommon',
+    primaryColor: 0x4f1e10,
+    secondaryColor: 0x1f1410,
+    accentColor: 0xff9f43,
+    emissiveColor: 0xff6b2b,
+    emissiveIntensity: 0.16,
+    metalness: 0.76,
+    roughness: 0.34,
+    pattern: 'ember',
+    tracerColor: 0xff9f43,
+    drawPool: 'ember_dragon',
+    drawOnly: true,
+  },
+  {
+    id: 'glock18_ember',
+    targetType: 'weapon',
+    targetId: 'glock18',
+    nameFa: 'اخگر (Ember)',
+    codeName: 'Glock-18 Ember',
+    tier: 'uncommon',
+    primaryColor: 0x4f1e10,
+    secondaryColor: 0x1c1412,
+    accentColor: 0xff9f43,
+    emissiveColor: 0xff6b2b,
+    emissiveIntensity: 0.16,
+    metalness: 0.74,
+    roughness: 0.36,
+    pattern: 'ember',
+    tracerColor: 0xff9f43,
+    drawPool: 'ember_dragon',
+    drawOnly: true,
+  },
+  {
+    id: 'charm_dragon',
+    targetType: 'grenade',
+    targetId: 'flashbang',
+    nameFa: 'آویز اژدها (Dragon Charm)',
+    codeName: 'Dragon Charm',
+    tier: 'uncommon',
+    primaryColor: 0x5e190b,
+    secondaryColor: 0x1f0b06,
+    accentColor: 0xffd54f,
+    emissiveColor: 0xff9f43,
+    emissiveIntensity: 0.24,
+    metalness: 0.82,
+    roughness: 0.28,
+    pattern: 'dragon',
+    drawPool: 'ember_dragon',
+    drawOnly: true,
+  },
+  {
+    id: 'spray_flame',
+    targetType: 'grenade',
+    targetId: 'he_grenade',
+    nameFa: 'اسپری شعله (Flame Spray)',
+    codeName: 'Flame Spray',
+    tier: 'uncommon',
+    primaryColor: 0x6e1f0a,
+    secondaryColor: 0x220a05,
+    accentColor: 0xff7043,
+    emissiveColor: 0xff5722,
+    emissiveIntensity: 0.22,
+    metalness: 0.72,
+    roughness: 0.34,
+    pattern: 'ember',
+    drawPool: 'ember_dragon',
+    drawOnly: true,
+  },
 ];
 
 export const SKIN_MAP: Record<string, CosmeticSkinDef> = Object.fromEntries(
@@ -635,6 +848,21 @@ export const GALAXY_DRAW_POOL: GalaxyDrawSlot[] = [
   { slotIndex: 9, skinId: 'he_nova', weight: 20, tier: 'uncommon' },
 ];
 
+export const EMBER_DRAGON_DRAW_PRICES = [500, 800, 1200, 1600, 2200, 3000, 4000, 5500, 7500, 10000] as const;
+
+export const EMBER_DRAGON_DRAW_POOL: GalaxyDrawSlot[] = [
+  { slotIndex: 0, skinId: 'm4a1s_ember_dragon', weight: 1, tier: 'mythic' },
+  { slotIndex: 1, skinId: 'deagle_phoenix', weight: 3, tier: 'legendary' },
+  { slotIndex: 2, skinId: 'knife_katana_magma', weight: 3, tier: 'legendary' },
+  { slotIndex: 3, skinId: 'ak47_lava', weight: 9, tier: 'epic' },
+  { slotIndex: 4, skinId: 'skin_char_ronin', weight: 9, tier: 'epic' },
+  { slotIndex: 5, skinId: 'smoke_fire', weight: 9, tier: 'epic' },
+  { slotIndex: 6, skinId: 'mp7_ember', weight: 16.5, tier: 'uncommon' },
+  { slotIndex: 7, skinId: 'glock18_ember', weight: 16.5, tier: 'uncommon' },
+  { slotIndex: 8, skinId: 'charm_dragon', weight: 16.5, tier: 'uncommon' },
+  { slotIndex: 9, skinId: 'spray_flame', weight: 16.5, tier: 'uncommon' },
+];
+
 export const DAILY_MISSIONS: DailyMissionDef[] = [
   { id: 'm_kills', titleFa: '۱۰ دشمن را حذف کن', metric: 'kills', target: 10, rewardCoins: 300 },
   { id: 'm_headshots', titleFa: '۳ هدشات دقیق بزن', metric: 'headshots', target: 3, rewardCoins: 350 },
@@ -659,6 +887,7 @@ export function getDefaultCosmeticState(): CosmeticSaveState {
     equippedCharacterId: 'char_classic',
     equippedSkins: {},
     luckyDrawWonIds: [],
+    luckyDraw2WonIds: [],
     missions,
   };
 }
@@ -678,6 +907,9 @@ export function sanitizeCosmeticState(rawInput: Partial<CosmeticSaveState> | nul
     : [];
   const luckyDrawWonIds = Array.isArray(p.luckyDrawWonIds)
     ? Array.from(new Set(p.luckyDrawWonIds.filter((id) => GALAXY_DRAW_POOL.some((s) => s.skinId === id))))
+    : [];
+  const luckyDraw2WonIds = Array.isArray(p.luckyDraw2WonIds)
+    ? Array.from(new Set(p.luckyDraw2WonIds.filter((id) => EMBER_DRAGON_DRAW_POOL.some((s) => s.skinId === id))))
     : [];
   const equippedKnifeId =
     typeof p.equippedKnifeId === 'string' && ownedKnifeIds.includes(p.equippedKnifeId)
@@ -715,6 +947,7 @@ export function sanitizeCosmeticState(rawInput: Partial<CosmeticSaveState> | nul
     equippedCharacterId,
     equippedSkins,
     luckyDrawWonIds,
+    luckyDraw2WonIds,
     missions,
   };
 }
@@ -867,6 +1100,85 @@ export function performGalaxyDrawSpin(
   nextState = {
     ...nextState,
     luckyDrawWonIds: [...nextState.luckyDrawWonIds, chosen.skinId],
+  };
+
+  return {
+    ok: true,
+    wonSlot: chosen,
+    wonSkin: SKIN_MAP[chosen.skinId],
+    cost: price,
+    nextCoins: coins - price,
+    nextState,
+  };
+}
+
+export function getEmberDragonDrawSpinPrice(wonCount: number): number | null {
+  if (wonCount < 0 || wonCount >= EMBER_DRAGON_DRAW_PRICES.length) return null;
+  return EMBER_DRAGON_DRAW_PRICES[wonCount];
+}
+
+export function getRemainingEmberDragonPool(state: CosmeticSaveState): GalaxyDrawSlot[] {
+  const won = new Set(state.luckyDraw2WonIds);
+  return EMBER_DRAGON_DRAW_POOL.filter((slot) => !won.has(slot.skinId));
+}
+
+export function getEmberDragonSlotOddsPct(slot: GalaxyDrawSlot, remaining: GalaxyDrawSlot[]): number {
+  if (!remaining.some((r) => r.skinId === slot.skinId)) return 0;
+  const totalW = remaining.reduce((sum, s) => sum + s.weight, 0);
+  if (totalW <= 0) return 0;
+  return (slot.weight / totalW) * 100;
+}
+
+export function performEmberDragonDrawSpin(
+  state: CosmeticSaveState,
+  coins: number,
+  rand = Math.random(),
+): {
+  ok: boolean;
+  reasonFa?: string;
+  wonSlot?: GalaxyDrawSlot;
+  wonSkin?: CosmeticSkinDef;
+  cost: number;
+  nextCoins: number;
+  nextState: CosmeticSaveState;
+} {
+  const remaining = getRemainingEmberDragonPool(state);
+  const price = getEmberDragonDrawSpinPrice(state.luckyDraw2WonIds.length);
+  if (remaining.length === 0 || price === null) {
+    return {
+      ok: false,
+      reasonFa: 'همه جوایز قرعه‌کشی اژدهای آتشین دریافت شده‌اند!',
+      cost: 0,
+      nextCoins: coins,
+      nextState: state,
+    };
+  }
+  if (coins < price) {
+    const missingFa = String(price - coins).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+    return {
+      ok: false,
+      reasonFa: `به ${missingFa} سکه بیشتر نیاز داری!`,
+      cost: price,
+      nextCoins: coins,
+      nextState: state,
+    };
+  }
+
+  const totalWeight = remaining.reduce((acc, s) => acc + s.weight, 0);
+  let pick = Math.max(0, Math.min(0.999999, rand)) * totalWeight;
+  let chosen = remaining[remaining.length - 1];
+  for (const item of remaining) {
+    pick -= item.weight;
+    if (pick <= 0) {
+      chosen = item;
+      break;
+    }
+  }
+
+  let nextState = grantCosmeticUnlock(state, chosen.skinId);
+  nextState = {
+    ...nextState,
+    luckyDraw2WonIds: [...nextState.luckyDraw2WonIds, chosen.skinId],
   };
 
   return {

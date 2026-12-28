@@ -7,15 +7,22 @@ import {
   BOT_DIFFICULTY_CONFIG,
   BotAiState,
   BotPersonality,
+  BotStuckState,
   canHearSound,
+  computeObstacleAvoidanceSteer,
+  createBotStuckState,
   findWaypointPath,
   isInVisionCone,
   nearestWaypointId,
   normalizeAngle,
+  pickCombatStrafeDir,
   pickCoverSpot,
   pickFlankWaypoint,
+  pickRecoveryWaypoint,
   planBotBuy,
   sampleReactionDelaySec,
+  slideVelocityAlongWalls,
+  updateBotStuckState,
 } from './botAi';
 import { BotDeathVariant } from './characterAnim';
 import {
@@ -99,6 +106,7 @@ import {
   OnlineAuthoritativeSnapshot,
 } from './onlineTypes';
 import { buildKnifeRig, buildWeaponRig, updateWeaponRigEffects, WeaponRig } from './weaponBuilder';
+import { SATURN_KILL_FX_CONFIG, updateSaturnInspectPose } from './weaponHeroBuilders';
 
 interface RemotePlayerRig {
   uid: string;
@@ -208,6 +216,7 @@ interface BotEntity {
   stuckCheckX: number;
   stuckCheckZ: number;
   stuckTimer: number;
+  stuckState: BotStuckState;
   escapeTimer: number;
   escapeYaw: number;
   targetBombSiteId: 'A' | 'B';
@@ -523,6 +532,19 @@ export class FpsEngine {
   private pumpTimer = 0;
   private switchAnim = 0;
   private inspectTimer = 0;
+  private inspectDuration = 1.9;
+  private dragonJawTimer = 0;
+  private dragonFireBreathPlayed = false;
+  private dragonRoarInspectPlayed = false;
+  private fireSmokeMat: THREE.MeshStandardMaterial | null = null;
+  private burnMarks: { active: boolean; life: number; maxLife: number; mesh: THREE.Mesh }[] = [];
+  private burnMarkCursor = 0;
+  private dragonSpirals: { active: boolean; life: number; maxLife: number; baseX: number; baseY: number; baseZ: number; group: THREE.Group }[] = [];
+  private dragonSpiralCursor = 0;
+  private mythicFxGroup: THREE.Group | null = null;
+  private voxelPieces: { mesh: THREE.Mesh; dirX: number; dirY: number; dirZ: number }[] = [];
+  private moltenOrbMesh: THREE.Mesh | null = null;
+  private fireBreathGroup: THREE.Group | null = null;
   private meleeAnimTimer = 0;
   private meleeAnimDuration = 0.28;
   private meleeAnimHeavy = false;
@@ -749,6 +771,99 @@ export class FpsEngine {
       this.skinHalos.push({ active: false, life: 0, maxLife: 0.52, mesh: hm });
     }
 
+    // Red-orange Fire Smoke material for smoke_fire skin
+    this.fireSmokeMat = new THREE.MeshStandardMaterial({
+      color: 0xff5722,
+      emissive: 0xbf360c,
+      emissiveIntensity: 0.35,
+      transparent: true,
+      opacity: 0.78,
+      roughness: 0.9,
+      depthWrite: false,
+    });
+
+    // Pooled 2.0s orange burn marks for Ember Dragon shots & kills
+    const burnGeo = new THREE.CircleGeometry(0.16, 12);
+    for (let i = 0; i < 20; i++) {
+      const bm = new THREE.Mesh(
+        burnGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xff6d00,
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      bm.visible = false;
+      this.scene.add(bm);
+      this.burnMarks.push({ active: false, life: 0, maxLife: 2.0, mesh: bm });
+    }
+
+    // Pooled 1.5s medium spiraling fire dragons for Ember Dragon kill effect
+    const segGeo = new THREE.OctahedronGeometry(0.14, 0);
+    const segHotMat = new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.92, depthWrite: false });
+    const segFireMat = new THREE.MeshBasicMaterial({ color: 0xff4500, transparent: true, opacity: 0.86, depthWrite: false });
+    for (let d = 0; d < 2; d++) {
+      const grp = new THREE.Group();
+      for (let s = 0; s < 10; s++) {
+        const sm = new THREE.Mesh(segGeo, s === 9 || s % 3 === 0 ? segHotMat : segFireMat);
+        sm.scale.setScalar(s === 9 ? 1.45 : 0.75 + (s / 10) * 0.45);
+        grp.add(sm);
+      }
+      grp.visible = false;
+      this.scene.add(grp);
+      this.dragonSpirals.push({ active: false, life: 0, maxLife: 1.5, baseX: 0, baseY: 0, baseZ: 0, group: grp });
+    }
+
+    // ViewModel-local pooled FX (Saturn voxel mag squares, Ember Dragon molten orb & fire breath)
+    this.mythicFxGroup = new THREE.Group();
+    const voxGeo = new THREE.BoxGeometry(0.014, 0.014, 0.014);
+    for (let v = 0; v < 12; v++) {
+      const vm = new THREE.Mesh(
+        voxGeo,
+        new THREE.MeshBasicMaterial({
+          color: v % 3 === 0 ? 0xffd54f : v % 2 === 0 ? 0xe879f9 : 0xa855f7,
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+        }),
+      );
+      vm.visible = false;
+      this.mythicFxGroup.add(vm);
+      const ang = (v / 12) * Math.PI * 2;
+      this.voxelPieces.push({
+        mesh: vm,
+        dirX: Math.cos(ang) * (0.09 + (v % 3) * 0.03),
+        dirY: -0.04 + Math.sin(ang * 1.7) * 0.08,
+        dirZ: Math.sin(ang) * (0.07 + (v % 2) * 0.03),
+      });
+    }
+    this.moltenOrbMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.024, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffab00, transparent: true, opacity: 0.95, depthWrite: false }),
+    );
+    this.moltenOrbMesh.visible = false;
+    this.mythicFxGroup.add(this.moltenOrbMesh);
+
+    this.fireBreathGroup = new THREE.Group();
+    const fbGeo = new THREE.OctahedronGeometry(0.018, 0);
+    for (let f = 0; f < 8; f++) {
+      const fm = new THREE.Mesh(
+        fbGeo,
+        new THREE.MeshBasicMaterial({
+          color: f % 2 === 0 ? 0xffd54f : 0xff5722,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }),
+      );
+      this.fireBreathGroup.add(fm);
+    }
+    this.fireBreathGroup.visible = false;
+    this.mythicFxGroup.add(this.fireBreathGroup);
+    this.viewModelAnchor.add(this.mythicFxGroup);
+
     // Create 4 Blue ally bots + 5 Red enemy bots (5v5 CS-style team match!)
     const bluePersonalities: BotPersonality[] = ['rusher', 'support', 'sniper', 'rusher'];
     const redPersonalities: BotPersonality[] = ['rusher', 'sniper', 'support', 'rusher', 'support'];
@@ -780,7 +895,7 @@ export class FpsEngine {
         coverX: 0, coverZ: 0, coverTimer: 0,
         reactionTimer: 0.35, hadTarget: false, burstRemaining: 3, burstPauseTimer: 0,
         aimErrorYaw: 0, aimErrorTimer: 0, recoilBloom: 0,
-        stuckCheckX: 0, stuckCheckZ: 0, stuckTimer: 0, escapeTimer: 0, escapeYaw: 0,
+        stuckCheckX: 0, stuckCheckZ: 0, stuckTimer: 0, stuckState: createBotStuckState(0, 0), escapeTimer: 0, escapeYaw: 0,
         targetBombSiteId: idx % 2 === 0 ? 'A' : 'B',
         rig,
       });
@@ -813,7 +928,7 @@ export class FpsEngine {
         coverX: 0, coverZ: 0, coverTimer: 0,
         reactionTimer: 0.35, hadTarget: false, burstRemaining: 3, burstPauseTimer: 0,
         aimErrorYaw: 0, aimErrorTimer: 0, recoilBloom: 0,
-        stuckCheckX: 0, stuckCheckZ: 0, stuckTimer: 0, escapeTimer: 0, escapeYaw: 0,
+        stuckCheckX: 0, stuckCheckZ: 0, stuckTimer: 0, stuckState: createBotStuckState(0, 0), escapeTimer: 0, escapeYaw: 0,
         targetBombSiteId: idx % 2 === 0 ? 'A' : 'B',
         rig,
       });
@@ -1235,6 +1350,11 @@ export class FpsEngine {
   public playDrawWin(tier: SkinTier): void {
     this.audio.unlock();
     this.audio.playDrawWin(tier);
+  }
+
+  public playDragonFlyThrough(): void {
+    this.audio.unlock();
+    this.audio.playDragonFlyThrough();
   }
 
   private getOrCreateViewModel(itemId: string): WeaponRig {
@@ -3666,6 +3786,10 @@ export class FpsEngine {
     }
     const spec = getItem(this.getActiveItemId());
     if (spec.subType === 'grenade' || spec.subType === 'taser') return;
+    // Cancel inspect instantly on aim/scope
+    this.inspectTimer = 0;
+    this.dragonFireBreathPlayed = false;
+    this.dragonRoarInspectPlayed = false;
     if (spec.scopeLevels === 2) {
       this.scopeZoomLevel = ((this.scopeZoomLevel + 1) % 3) as 0 | 1 | 2;
     } else {
@@ -3677,9 +3801,23 @@ export class FpsEngine {
 
   public triggerInspect(): void {
     if (this.mode !== 'playing' || !this.alive || this.reloading) return;
-    this.inspectTimer = 1.9;
+    const activeId = this.getActiveItemId();
+    const isKnife = this.activeSlot === 3;
+    const eqSkin = !isKnife ? getEquippedSkinForTarget(activeId, this.cosmetics) : null;
+    const isSaturn = !isKnife && activeId === 'awp' && eqSkin?.id === 'awp_saturn';
+    const isEmberDragon = !isKnife && activeId === 'm4a1s' && eqSkin?.id === 'm4a1s_ember_dragon';
+    this.inspectDuration = isSaturn || isEmberDragon ? 4.0 : 1.9;
+    this.inspectTimer = this.inspectDuration;
+    this.dragonFireBreathPlayed = false;
+    this.dragonRoarInspectPlayed = false;
     this.scopeZoomLevel = 0;
-    this.audio.playInspect();
+    if (isSaturn) {
+      this.audio.playSaturnInspect();
+    } else if (isEmberDragon) {
+      this.audio.playInspect();
+    } else {
+      this.audio.playInspect();
+    }
   }
 
   public selectSlot(slot: ActiveSlot): void {
@@ -3749,7 +3887,14 @@ export class FpsEngine {
     this.reloadTimer = spec.reloadTime;
     this.reloadMagInPlayed = false;
     this.reloadSlidePlayed = false;
-    this.audio.playMagOut();
+    const eqSkin = getEquippedSkinForTarget(id, this.cosmetics);
+    if (id === 'awp' && eqSkin?.id === 'awp_saturn') {
+      this.audio.playSaturnVoxelReload();
+    } else if (id === 'm4a1s' && eqSkin?.id === 'm4a1s_ember_dragon') {
+      this.audio.playMoltenOrbReload();
+    } else {
+      this.audio.playMagOut();
+    }
     this.emitHud(true);
   }
 
@@ -4575,6 +4720,7 @@ export class FpsEngine {
     this.triggerAnim = Math.max(0, this.triggerAnim - dt * 14);
     this.switchAnim = Math.max(0, this.switchAnim - dt * 4.8);
     this.inspectTimer = Math.max(0, this.inspectTimer - dt);
+    this.dragonJawTimer = Math.max(0, this.dragonJawTimer - dt);
     this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
 
     if (this.reloading && !isKnife) {
@@ -4713,7 +4859,14 @@ export class FpsEngine {
       rig.muzzleFlash.visible = true;
       rig.muzzleFlash.material.rotation = Math.random() * Math.PI * 2;
     }
-    this.audio.playShoot(spec, 1, useLeftDual ? -0.14 : spec.model.dualWield ? 0.14 : 0);
+    const activeEqSkin = getEquippedSkinForTarget(spec.id, this.cosmetics);
+    const isEmberDragonM4 = spec.id === 'm4a1s' && activeEqSkin?.id === 'm4a1s_ember_dragon';
+    if (isEmberDragonM4) {
+      this.dragonJawTimer = 0.22;
+      this.audio.playEmberDragonShot(1, 0);
+    } else {
+      this.audio.playShoot(spec, 1, useLeftDual ? -0.14 : spec.model.dualWield ? 0.14 : 0);
+    }
     this.reportSound(this.px, this.py + this.eyeY, this.pz, spec.id === 'm4a1s' || spec.id === 'usps' ? 18 : 36, 'blue');
 
     // Brass shell ejection!
@@ -4805,7 +4958,10 @@ export class FpsEngine {
           ts: Date.now(),
         });
         if (bestDist < spec.range - 0.1 && !hitBot && !hitRemote) {
-          this.spawnParticles(endX, endY, endZ, 3, 0xfff3c4, 3.8);
+          this.spawnParticles(endX, endY, endZ, 3, eqSkin?.id === 'm4a1s_ember_dragon' ? 0xff7043 : 0xfff3c4, 3.8);
+          if (eqSkin?.id === 'm4a1s_ember_dragon') {
+            this.spawnBurnMark(endX, endY, endZ, false);
+          }
         }
         continue;
       }
@@ -4888,7 +5044,10 @@ export class FpsEngine {
         }
         this.spawnParticles(endX, endY, endZ, hitHead ? 9 : 5, hitHead ? 0xffd54f : 0xff5252, 5.5);
       } else if (bestDist < spec.range - 0.1) {
-        this.spawnParticles(endX, endY, endZ, 3, 0xfff3c4, 3.8);
+        this.spawnParticles(endX, endY, endZ, 3, eqSkin?.id === 'm4a1s_ember_dragon' ? 0xff7043 : 0xfff3c4, 3.8);
+        if (eqSkin?.id === 'm4a1s_ember_dragon') {
+          this.spawnBurnMark(endX, endY, endZ, false);
+        }
       }
     }
 
@@ -5129,7 +5288,11 @@ export class FpsEngine {
         this.flashBlind = Math.min(1, 0.95 * (1 - pd / 22));
       }
     } else if (g.kind === 'smoke') {
-      const m = new THREE.Mesh(this.sharedSmokeGeo, this.sharedSmokeMat);
+      const useFireSmoke =
+        g.ownerIsPlayer &&
+        this.fireSmokeMat &&
+        getEquippedSkinForTarget('smoke', this.cosmetics)?.id === 'smoke_fire';
+      const m = new THREE.Mesh(this.sharedSmokeGeo, useFireSmoke ? this.fireSmokeMat! : this.sharedSmokeMat);
       m.position.set(g.x, g.y + 1.8, g.z);
       this.scene.add(m);
       this.activeHazards.push({ kind: 'smoke', x: g.x, y: g.y, z: g.z, radius: 4.0, life: 9.0, pulseTimer: 0, ownerTeam: g.ownerTeam, mesh: m });
@@ -5241,7 +5404,8 @@ export class FpsEngine {
           this.onMissionEvent?.('melee_pistol_kills', 1);
         }
 
-        const killSkin = getEquippedSkinForTarget(spec.id, this.cosmetics);
+        const killTargetId = spec.subType === 'knife' ? this.cosmetics.equippedKnifeId : spec.id;
+        const killSkin = getEquippedSkinForTarget(killTargetId, this.cosmetics);
         if (killSkin?.killEffect) {
           this.spawnSkinKillEffect(bot.x, bot.y + 1.15, bot.z, killSkin.killEffect);
         }
@@ -5344,9 +5508,18 @@ export class FpsEngine {
       } else {
         const nx = dx / d;
         const nz = dz / d;
-        b.vx = nx * speed;
-        b.vz = nz * speed;
-        const dYaw = normalizeAngle(Math.atan2(-nx, -nz) - b.yaw);
+        const steer = computeObstacleAvoidanceSteer(
+          b.x,
+          b.y,
+          b.z,
+          nx,
+          nz,
+          this.map.solids,
+          FPS_CONSTANTS.BOT_RADIUS,
+        );
+        b.vx = steer.steerX * speed;
+        b.vz = steer.steerZ * speed;
+        const dYaw = normalizeAngle(Math.atan2(-steer.steerX, -steer.steerZ) - b.yaw);
         b.yaw += dYaw * Math.min(1, dt * 7.2);
       }
     };
@@ -5623,6 +5796,16 @@ export class FpsEngine {
           b.strafeTimer = (b.personality === 'sniper' ? 1.15 : 0.65) + Math.random() * 0.85;
           b.strafeDir = b.strafeDir === 1 ? -1 : 1;
         }
+        b.strafeDir = pickCombatStrafeDir(
+          b.x,
+          b.y,
+          b.z,
+          targetX,
+          targetZ,
+          b.strafeDir,
+          this.map.solids,
+          FPS_CONSTANTS.BOT_RADIUS,
+        ) >= 0 ? 1 : -1;
         const rx = Math.cos(b.yaw), rz = -Math.sin(b.yaw);
         const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw);
         const idealMin = b.personality === 'sniper' ? 18 : b.personality === 'rusher' ? 5 : 10;
@@ -5719,36 +5902,48 @@ export class FpsEngine {
         followPathToward(b, baseSpeed);
       }
 
-      // Apply horizontal movement & collision
+      // Apply horizontal movement with smooth wall sliding & collision
       const prevX = b.x;
       const prevZ = b.z;
-      const nextX = THREE.MathUtils.clamp(b.x + b.vx * dt, -this.map.halfSize + 1, this.map.halfSize - 1);
-      const nextZ = THREE.MathUtils.clamp(b.z + b.vz * dt, -this.map.halfSize + 1, this.map.halfSize - 1);
+      const slid = slideVelocityAlongWalls(
+        b.x,
+        b.y,
+        b.z,
+        b.vx,
+        b.vz,
+        dt,
+        this.map.solids,
+        FPS_CONSTANTS.BOT_RADIUS,
+      );
+      const nextX = THREE.MathUtils.clamp(b.x + slid.vx * dt, -this.map.halfSize + 1, this.map.halfSize - 1);
+      const nextZ = THREE.MathUtils.clamp(b.z + slid.vz * dt, -this.map.halfSize + 1, this.map.halfSize - 1);
       const res = resolveHorizontalCollisions(nextX, b.y, nextZ, FPS_CONSTANTS.BOT_RADIUS, FPS_CONSTANTS.BOT_HEIGHT, this.map.solids);
       b.x = res.x;
       b.z = res.z;
 
-      // Stuck detector: if intending to move and progress < 0.25m over 0.55s, escape & repath
-      const wantsMove = Math.hypot(b.vx, b.vz) > 1.2;
-      if (wantsMove && b.escapeTimer <= 0) {
-        b.stuckTimer += dt;
-        if (b.stuckTimer >= 0.55) {
-          const moved = Math.hypot(b.x - b.stuckCheckX, b.z - b.stuckCheckZ);
-          if (moved < 0.28) {
-            b.escapeYaw = b.yaw + (Math.random() < 0.5 ? Math.PI * 0.6 : -Math.PI * 0.6);
-            b.escapeTimer = 0.48;
-            const curWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
-            const randomGoal = this.map.waypoints[Math.floor(Math.random() * this.map.waypoints.length)].id;
-            b.path = findWaypointPath(this.map.waypoints, curWp, randomGoal);
-          }
-          b.stuckCheckX = b.x;
-          b.stuckCheckZ = b.z;
-          b.stuckTimer = 0;
+      // Smart stuck detector & obstacle-aware recovery waypoint
+      const desiredSpeed = Math.hypot(b.vx, b.vz);
+      if (desiredSpeed > 1.2 && b.escapeTimer <= 0) {
+        const stuckRes = updateBotStuckState(b.stuckState, b.x, b.z, desiredSpeed, dt);
+        if (stuckRes.isStuck && stuckRes.shouldRepath) {
+          b.escapeYaw = b.yaw + stuckRes.recoveryYawOffset;
+          b.escapeTimer = 0.52;
+          const curWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
+          const norm = Math.max(0.001, desiredSpeed);
+          const recoveryGoal = pickRecoveryWaypoint(
+            this.map.waypoints,
+            b.x,
+            b.z,
+            b.vx / norm,
+            b.vz / norm,
+          );
+          b.goalWaypointId = recoveryGoal;
+          b.path = findWaypointPath(this.map.waypoints, curWp, recoveryGoal);
         }
       } else {
-        b.stuckCheckX = b.x;
-        b.stuckCheckZ = b.z;
-        b.stuckTimer = 0;
+        b.stuckState.lastX = b.x;
+        b.stuckState.lastZ = b.z;
+        b.stuckState.stuckTimer = 0;
       }
 
       const fl = sampleFloorHeight(b.x, b.y, b.z, FPS_CONSTANTS.BOT_RADIUS, this.map);
@@ -5856,15 +6051,43 @@ export class FpsEngine {
     const iy = THREE.MathUtils.lerp(rig.hipLocalPos.y, rig.adsLocalPos.y, this.adsBlend);
     const iz = THREE.MathUtils.lerp(rig.hipLocalPos.z, rig.adsLocalPos.z, this.adsBlend);
 
+    const equippedSkin = !isKnife ? getEquippedSkinForTarget(activeId, this.cosmetics) : null;
+    const isSaturnAwp = !isKnife && activeId === 'awp' && equippedSkin?.id === 'awp_saturn';
+    const isEmberDragonM4 = !isKnife && activeId === 'm4a1s' && equippedSkin?.id === 'm4a1s_ember_dragon';
+
+    // Kill-streak glow scaling on Ember Dragon M4A1-S
+    if (isEmberDragonM4 && rig.dragonGlowMats.length > 0) {
+      const streakBoost = 1 + Math.min(4, this.roundKillStreak) * 0.42;
+      const fireFlash = this.dragonJawTimer > 0 ? 1.35 : 0;
+      rig.dragonGlowMats[0].emissiveIntensity = 1.45 * streakBoost + fireFlash;
+      if (rig.dragonGlowMats[1]) {
+        rig.dragonGlowMats[1].emissiveIntensity = 2.1 * streakBoost + fireFlash * 1.4;
+      }
+    }
+
+    // Default reset for mythic FX before pose computation
+    if (this.moltenOrbMesh) this.moltenOrbMesh.visible = false;
+    if (this.fireBreathGroup) this.fireBreathGroup.visible = false;
+    for (let i = 0; i < this.voxelPieces.length; i++) {
+      this.voxelPieces[i].mesh.visible = false;
+    }
+
     // Inspect & melee swing animations
     let insYaw = 0;
+    let insPitch = 0;
     let insRoll = 0;
     let insLift = 0;
+    let insCenterX = 0;
     let meleeFwd = 0;
     let meleeLeft = 0;
     let meleePitch = 0;
     let meleeYaw = 0;
     let meleeRoll = 0;
+
+    if (rig.dragonGroup) {
+      rig.dragonGroup.position.set(0, 0.026, -0.45);
+      rig.dragonGroup.rotation.set(0, 0, 0);
+    }
 
     if (this.meleeAnimTimer > 0) {
       const p = 1 - this.meleeAnimTimer / Math.max(0.05, this.meleeAnimDuration);
@@ -5881,12 +6104,77 @@ export class FpsEngine {
         meleeRoll = -0.68 * wave;
       }
     } else if (this.inspectTimer > 0) {
-      const p = 1 - this.inspectTimer / 1.9;
+      const p = 1 - this.inspectTimer / Math.max(0.1, this.inspectDuration);
       const env = Math.sin(p * Math.PI);
       if (isKnife) {
         insYaw = p * Math.PI * 2;
         insRoll = -0.55 * env;
         insLift = 0.06 * env;
+      } else if (isSaturnAwp) {
+        const saturnPose = updateSaturnInspectPose(
+          {
+            group: rig.root,
+            galaxyCoreGroup: rig.galaxyCoreGroup ?? undefined,
+            saturnRingGroup: rig.saturnRingsGroup ?? undefined,
+            saturnPlanetsGroup: rig.saturnPlanetsGroup ?? undefined,
+            animatedNebulaTex: rig.animatedNebulaTex ?? undefined,
+          } as unknown as Parameters<typeof updateSaturnInspectPose>[0],
+          p,
+          this.titleTime,
+        );
+        insLift = saturnPose.floatY + env * 0.04;
+        insYaw = saturnPose.rotY + Math.sin(p * Math.PI * 2) * 0.25;
+        insPitch = saturnPose.rotX;
+        insRoll = saturnPose.rotZ;
+        insCenterX = -0.08 * env;
+        if (rig.saturnSunMesh) {
+          rig.saturnSunMesh.scale.setScalar(0.35 + env * 1.15);
+        }
+        if (rig.saturnStarsGroup) {
+          rig.saturnStarsGroup.rotation.y += dt * 1.8;
+          rig.saturnStarsGroup.scale.setScalar(0.4 + env * 0.9);
+        }
+      } else if (isEmberDragonM4 && rig.dragonGroup) {
+        // ~4s inspect: dragon uncoils, flies one circle around gun, roars & breathes fire along barrel, then coils back!
+        const orbitEnv = Math.sin(Math.min(1, p / 0.85) * Math.PI);
+        const orbitAng = p * Math.PI * 2;
+        insLift = env * 0.055;
+        insRoll = -0.24 * env;
+        insYaw = Math.sin(p * Math.PI * 2) * 0.32;
+        insCenterX = -0.05 * env;
+
+        rig.dragonGroup.position.set(
+          Math.sin(orbitAng) * 0.22 * orbitEnv,
+          0.026 + Math.abs(Math.sin(orbitAng * 2)) * 0.08 * orbitEnv,
+          -0.45 + Math.cos(orbitAng) * 0.14 * orbitEnv,
+        );
+        rig.dragonGroup.rotation.y = orbitAng * 0.38 * orbitEnv;
+        rig.dragonGroup.rotation.z = Math.sin(orbitAng) * 0.22 * orbitEnv;
+
+        if (p >= 0.38 && !this.dragonRoarInspectPlayed) {
+          this.dragonRoarInspectPlayed = true;
+          this.audio.playDragonRoar(0.65);
+        }
+        if (p >= 0.48 && p <= 0.78) {
+          if (!this.dragonFireBreathPlayed) {
+            this.dragonFireBreathPlayed = true;
+            this.audio.playFireBreath(0.8);
+          }
+          if (this.fireBreathGroup) {
+            this.fireBreathGroup.visible = true;
+            const kids = this.fireBreathGroup.children;
+            for (let i = 0; i < kids.length; i++) {
+              const fm = kids[i];
+              const fp = ((this.titleTime * 4.5 + i / kids.length) % 1);
+              fm.position.set(
+                Math.sin(fp * 10 + i) * 0.018,
+                -0.02 + fp * 0.05,
+                -0.78 + fp * 0.56,
+              );
+              fm.scale.setScalar(0.55 + fp * 1.15);
+            }
+          }
+        }
       } else {
         insYaw = Math.sin(p * Math.PI * 2) * 0.62;
         insRoll = -0.52 * env;
@@ -5894,26 +6182,117 @@ export class FpsEngine {
       }
     }
 
+    // Dragon articulated lower jaw opens on shot, roar inspect, or molten-orb reload
+    if (rig.dragonJawMesh) {
+      let jawOpen = this.dragonJawTimer > 0 ? Math.sin((this.dragonJawTimer / 0.22) * Math.PI) * 0.58 : 0;
+      if (isEmberDragonM4 && this.inspectTimer > 0) {
+        const ip = 1 - this.inspectTimer / Math.max(0.1, this.inspectDuration);
+        if (ip >= 0.42 && ip <= 0.8) jawOpen = Math.max(jawOpen, 0.55);
+      }
+      if (isEmberDragonM4 && this.reloading) {
+        const rp = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
+        if (rp >= 0.25 && rp <= 0.68) jawOpen = Math.max(jawOpen, 0.65);
+      }
+      rig.dragonJawMesh.rotation.x = jawOpen;
+    }
+
+    // Mythic reload pose (never blocks center screen!)
+    let mythicReloadLift = 0;
+    let mythicReloadPitch = 0;
+    let mythicReloadYaw = 0;
+    let mythicReloadRoll = 0;
+    if (isSaturnAwp && this.reloading) {
+      const rp = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
+      const rEnv = Math.sin(rp * Math.PI);
+      mythicReloadLift = rEnv * 0.08;
+      mythicReloadPitch = rEnv * 0.22;
+      mythicReloadYaw = Math.sin(rp * Math.PI * 2) * 0.2;
+      mythicReloadRoll = rEnv * 0.24;
+    } else if (isEmberDragonM4 && this.reloading) {
+      const rp = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
+      const rEnv = Math.sin(rp * Math.PI);
+      mythicReloadLift = rEnv * 0.04;
+      mythicReloadRoll = -0.28 * rEnv;
+      mythicReloadPitch = 0.14 * rEnv;
+    }
+
+    const effectiveReloadDip = (isSaturnAwp || isEmberDragonM4) && this.reloading ? reloadDip * 0.25 : reloadDip;
+
     this.viewModelAnchor.position.set(
-      ix + bobX + meleeLeft,
-      iy - bobY - reloadDip - switchDip + insLift,
+      ix + bobX + meleeLeft + insCenterX,
+      iy - bobY - effectiveReloadDip - switchDip + insLift + mythicReloadLift,
       iz + this.recoilKick * 0.11 + meleeFwd,
     );
     this.viewModelAnchor.rotation.set(
-      this.recoilKick * 0.11 - reloadDip * 1.15 - switchDip * 1.4 + meleePitch,
-      (this.sprinting ? 0.14 : 0) + insYaw + meleeYaw,
-      (this.sliding ? 0.22 : this.reloading && !isKnife ? -0.32 : 0) + insRoll + meleeRoll,
+      this.recoilKick * 0.11 - effectiveReloadDip * 1.15 - switchDip * 1.4 + meleePitch + insPitch + mythicReloadPitch,
+      (this.sprinting ? 0.14 : 0) + insYaw + meleeYaw + mythicReloadYaw,
+      (this.sliding ? 0.22 : this.reloading && !isKnife && !isSaturnAwp ? -0.32 : 0) + insRoll + meleeRoll + mythicReloadRoll,
     );
 
     if (isKnife) return;
 
-    // Reload mag animation
+    // Reload mag animation (visual only — reloadDuration unchanged!)
     if (this.reloading) {
-      const p = 1 - this.reloadTimer / this.reloadDuration;
+      const p = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
       const drop = p < 0.5 ? p * 2 : (1 - p) * 2;
-      rig.magMesh.position.y = rig.magRestY - drop * 0.16;
+      if (isSaturnAwp) {
+        // Phase 1: old mag glows purple & shatters into squares; Phase 2: new mag assembles from squares!
+        const scatter = p < 0.5 ? p * 2 : (1 - p) * 2;
+        rig.magMesh.visible = p < 0.18 || p > 0.82;
+        rig.magMesh.position.y = rig.magRestY - scatter * 0.06;
+        rig.magMesh.rotation.y = p * Math.PI * 1.2;
+        rig.magMesh.rotation.z = scatter * 0.22;
+        for (let i = 0; i < this.voxelPieces.length; i++) {
+          const vp = this.voxelPieces[i];
+          vp.mesh.visible = p >= 0.12 && p <= 0.88;
+          vp.mesh.position.set(
+            vp.dirX * scatter,
+            rig.magRestY - 0.12 + vp.dirY * scatter,
+            -0.2 + vp.dirZ * scatter,
+          );
+          vp.mesh.rotation.set(p * 6 + i, p * 4, 0);
+          vp.mesh.scale.setScalar(0.65 + (1 - Math.abs(p - 0.5) * 2) * 0.75);
+        }
+      } else if (isEmberDragonM4) {
+        // Old mag burns into ash & embers; dragon spits molten orb into magwell -> hardens into new mag!
+        rig.magMesh.visible = p < 0.3 || p > 0.68;
+        const magScale = p < 0.3 ? Math.max(0.15, 1 - p / 0.3) : Math.min(1, (p - 0.68) / 0.25);
+        rig.magMesh.scale.setScalar(Math.max(0.05, magScale));
+        rig.magMesh.position.y = rig.magRestY;
+        if (this.moltenOrbMesh && p >= 0.26 && p <= 0.72) {
+          const op = (p - 0.26) / 0.46;
+          this.moltenOrbMesh.visible = true;
+          this.moltenOrbMesh.position.set(
+            0,
+            THREE.MathUtils.lerp(0.03, rig.magRestY - 0.03, op) + Math.sin(op * Math.PI) * 0.04,
+            THREE.MathUtils.lerp(-0.68, -0.195, op),
+          );
+          this.moltenOrbMesh.scale.setScalar(0.75 + Math.sin(op * Math.PI) * 0.45);
+        }
+        for (let i = 0; i < 8; i++) {
+          const vp = this.voxelPieces[i];
+          vp.mesh.visible = p >= 0.08 && p <= 0.48;
+          const ap = Math.max(0, (p - 0.08) / 0.4);
+          vp.mesh.position.set(
+            vp.dirX * ap * 0.7,
+            rig.magRestY - 0.06 + ap * 0.14,
+            -0.2 + vp.dirZ * ap * 0.6,
+          );
+          vp.mesh.scale.setScalar(Math.max(0.1, (1 - ap) * 0.75));
+        }
+      } else {
+        rig.magMesh.visible = true;
+        rig.magMesh.scale.setScalar(1);
+        rig.magMesh.position.y = rig.magRestY - drop * 0.16;
+        rig.magMesh.rotation.y = 0;
+        rig.magMesh.rotation.z = 0;
+      }
     } else {
+      rig.magMesh.visible = true;
+      rig.magMesh.scale.setScalar(1);
       rig.magMesh.position.y = rig.magRestY;
+      rig.magMesh.rotation.y = 0;
+      rig.magMesh.rotation.z = 0;
     }
 
     // Bolt/slide blowback, shotgun pump rack, hammer snap, trigger pull, & dual-wield left pistol!
@@ -6038,11 +6417,42 @@ export class FpsEngine {
     if (dirty) this.shellMesh.instanceMatrix.needsUpdate = true;
   }
 
+  private spawnBurnMark(x: number, y: number, z: number, onFloor: boolean): void {
+    const slot = this.burnMarks[this.burnMarkCursor];
+    this.burnMarkCursor = (this.burnMarkCursor + 1) % this.burnMarks.length;
+    slot.active = true;
+    slot.maxLife = 2.0;
+    slot.life = 2.0;
+    slot.mesh.position.set(x, onFloor ? y + 0.04 : y, z);
+    if (onFloor) {
+      slot.mesh.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI);
+      slot.mesh.scale.setScalar(2.6);
+    } else {
+      slot.mesh.lookAt(this.camera.position);
+      slot.mesh.scale.setScalar(1.0);
+    }
+    (slot.mesh.material as THREE.MeshBasicMaterial).opacity = 0.85;
+    slot.mesh.visible = true;
+  }
+
+  private spawnDragonSpiral(x: number, y: number, z: number): void {
+    const slot = this.dragonSpirals[this.dragonSpiralCursor];
+    this.dragonSpiralCursor = (this.dragonSpiralCursor + 1) % this.dragonSpirals.length;
+    slot.active = true;
+    slot.maxLife = 1.5;
+    slot.life = 1.5;
+    slot.baseX = x;
+    slot.baseY = y - 0.85;
+    slot.baseZ = z;
+    slot.group.position.set(x, slot.baseY, z);
+    slot.group.visible = true;
+  }
+
   private spawnSkinKillEffect(
     x: number,
     y: number,
     z: number,
-    kind: 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald',
+    kind: 'saturn' | 'starlight' | 'galaxy' | 'nebula' | 'emerald' | 'ember_dragon' | 'phoenix' | 'magma' | 'lava',
   ): void {
     const colorMap: Record<typeof kind, [number, number]> = {
       saturn: [0xff3838, 0xffd54f],
@@ -6050,6 +6460,10 @@ export class FpsEngine {
       galaxy: [0x00e5ff, 0x9b59b6],
       nebula: [0xc084fc, 0x7e22ce],
       emerald: [0x2ed573, 0x55efc4],
+      ember_dragon: [0xff4500, 0xffd54f],
+      phoenix: [0xff6d00, 0xffe082],
+      magma: [0xff3d00, 0xff9f43],
+      lava: [0xe65100, 0xff7043],
     };
     const [primary, secondary] = colorMap[kind];
     this.spawnParticles(x, y, z, 22, primary, 9.2);
@@ -6060,24 +6474,68 @@ export class FpsEngine {
     halo.maxLife = kind === 'saturn' ? 0.68 : 0.48;
     halo.life = halo.maxLife;
     halo.mesh.position.set(x, y, z);
-    halo.mesh.rotation.set(Math.PI / 2 + (kind === 'saturn' ? 0.35 : 0), 0, 0);
+    halo.mesh.rotation.set(Math.PI / 2 + (kind === 'saturn' ? 0.35 : kind === 'magma' ? 0.72 : 0), 0, 0);
     halo.mesh.scale.setScalar(0.5);
     (halo.mesh.material as THREE.MeshBasicMaterial).color.setHex(secondary);
     (halo.mesh.material as THREE.MeshBasicMaterial).opacity = 0.94;
     halo.mesh.visible = true;
 
+    if (kind === 'ember_dragon') {
+      this.spawnDragonSpiral(x, y, z);
+      this.spawnBurnMark(x, y - 1.15, z, true);
+      this.audio.playDragonRoar(0.85, computeStereoPan(this.px, this.pz, this.yaw, x, z));
+    } else if (kind === 'phoenix') {
+      this.spawnParticles(x, y + 0.4, z, 24, 0xffd54f, 11.2);
+      this.spawnBurnMark(x, y - 1.15, z, true);
+      this.audio.playPhoenixBurst();
+    } else if (kind === 'magma') {
+      this.spawnParticles(x, y + 0.25, z, 20, 0xff5722, 10.5);
+      this.audio.playMagmaSlash();
+    } else if (kind === 'lava') {
+      this.spawnParticles(x, y + 0.1, z, 16, 0xff6d00, 8.6);
+    }
+
     if (kind === 'saturn') {
-      const halo2 = this.skinHalos[this.skinHaloCursor];
-      this.skinHaloCursor = (this.skinHaloCursor + 1) % this.skinHalos.length;
-      halo2.active = true;
-      halo2.maxLife = 0.58;
-      halo2.life = 0.58;
-      halo2.mesh.position.set(x, y, z);
-      halo2.mesh.rotation.set(Math.PI / 2 - 0.38, 0.25, 0);
-      halo2.mesh.scale.setScalar(0.35);
-      (halo2.mesh.material as THREE.MeshBasicMaterial).color.setHex(primary);
-      (halo2.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9;
-      halo2.mesh.visible = true;
+      this.spawnParticles(x, y, z, SATURN_KILL_FX_CONFIG.starBurstCount, SATURN_KILL_FX_CONFIG.starColor, 11.5);
+      this.spawnParticles(x, y + 0.2, z, 18, SATURN_KILL_FX_CONFIG.nebulaColor, 8.8);
+      this.spawnParticles(x, y + 0.1, z, 14, SATURN_KILL_FX_CONFIG.coreColor, 6.2);
+      const ringSpecs: Array<{ tiltX: number; tiltY: number; color: number; scale: number; life: number }> = [
+        {
+          tiltX: Math.PI / 2 + 0.36,
+          tiltY: 0,
+          color: SATURN_KILL_FX_CONFIG.ringColor,
+          scale: SATURN_KILL_FX_CONFIG.ringStartRadius * 2.2,
+          life: SATURN_KILL_FX_CONFIG.durationSec * 0.72,
+        },
+        {
+          tiltX: Math.PI / 2 - 0.42,
+          tiltY: 0.28,
+          color: SATURN_KILL_FX_CONFIG.nebulaColor,
+          scale: SATURN_KILL_FX_CONFIG.ringStartRadius * 1.8,
+          life: SATURN_KILL_FX_CONFIG.durationSec * 0.62,
+        },
+        {
+          tiltX: Math.PI / 2 + 0.08,
+          tiltY: -0.35,
+          color: SATURN_KILL_FX_CONFIG.coreColor,
+          scale: SATURN_KILL_FX_CONFIG.ringStartRadius * 1.35,
+          life: SATURN_KILL_FX_CONFIG.durationSec * 0.5,
+        },
+      ];
+      for (const spec of ringSpecs) {
+        const ring = this.skinHalos[this.skinHaloCursor];
+        this.skinHaloCursor = (this.skinHaloCursor + 1) % this.skinHalos.length;
+        ring.active = true;
+        ring.maxLife = spec.life;
+        ring.life = spec.life;
+        ring.mesh.position.set(x, y, z);
+        ring.mesh.rotation.set(spec.tiltX, spec.tiltY, 0);
+        ring.mesh.scale.setScalar(spec.scale);
+        (ring.mesh.material as THREE.MeshBasicMaterial).color.setHex(spec.color);
+        (ring.mesh.material as THREE.MeshBasicMaterial).opacity = 0.96;
+        ring.mesh.visible = true;
+      }
+      this.spawnCartoonBurst(x, y + 0.15, z, true);
     }
   }
 
@@ -6094,6 +6552,33 @@ export class FpsEngine {
       h.mesh.scale.setScalar(0.5 + p * 3.8);
       h.mesh.rotation.z += dt * 3.2;
       (h.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 * (1 - p));
+    }
+    for (const bm of this.burnMarks) {
+      if (!bm.active) continue;
+      bm.life -= dt;
+      if (bm.life <= 0) {
+        bm.active = false;
+        bm.mesh.visible = false;
+        continue;
+      }
+      (bm.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (bm.life / bm.maxLife) * 0.85);
+    }
+    for (const ds of this.dragonSpirals) {
+      if (!ds.active) continue;
+      ds.life -= dt;
+      if (ds.life <= 0) {
+        ds.active = false;
+        ds.group.visible = false;
+        continue;
+      }
+      const p = 1 - ds.life / ds.maxLife;
+      ds.group.position.set(ds.baseX, ds.baseY + p * 2.8, ds.baseZ);
+      const kids = ds.group.children;
+      for (let i = 0; i < kids.length; i++) {
+        const ang = p * Math.PI * 5 - i * 0.52;
+        const r = 0.42 + Math.sin(p * Math.PI) * 0.25;
+        kids[i].position.set(Math.cos(ang) * r, i * 0.14, Math.sin(ang) * r);
+      }
     }
   }
 

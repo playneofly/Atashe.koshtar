@@ -35,7 +35,15 @@ export interface HeroBuildResult {
   galaxyCoreGroup?: THREE.Group | null;
   saturnRingGroup?: THREE.Group | null;
   saturnPlanetsGroup?: THREE.Group | null;
+  saturnSunMesh?: THREE.Mesh | null;
+  saturnStarsGroup?: THREE.Group | null;
   animatedNebulaTex?: THREE.Texture | null;
+  /** Optional M4A1-S Ember Dragon / Deagle Phoenix dynamic parts */
+  dragonGroup?: THREE.Group | null;
+  dragonJawMesh?: THREE.Object3D | null;
+  dragonEyesMesh?: THREE.Mesh | null;
+  dragonGlowMats?: THREE.MeshStandardMaterial[];
+  emberGroup?: THREE.Group | null;
 }
 
 export const SATURN_KILL_FX_CONFIG = {
@@ -396,7 +404,9 @@ export function buildM4A1SHero(
   mats: WeaponMaterialPalette,
   animatedSet: Set<THREE.Object3D>,
   hasSkin = false,
+  skin?: CosmeticSkinDef | null,
 ): HeroBuildResult {
+  const isEmberDragon = Boolean(skin?.emberDragon || skin?.id === 'm4a1s_ember_dragon');
   const bW = 0.045;
   // Forged AR-15 Lower Receiver + flared magwell
   const lowerPts: [number, number][] = [
@@ -521,6 +531,157 @@ export function buildM4A1SHero(
   addPart(parent, new THREE.PlaneGeometry(0.034, 0.032), mats.glassMat, 0, sightHeightY, opticZ);
   addPart(parent, new THREE.SphereGeometry(0.0022, 8, 8), mats.redDotMat, 0, sightHeightY, opticZ);
 
+  let dragonGroup: THREE.Group | null = null;
+  let dragonJawMesh: THREE.Object3D | null = null;
+  let dragonEyesMesh: THREE.Mesh | null = null;
+  let dragonGlowMats: THREE.MeshStandardMaterial[] = [];
+  let emberGroup: THREE.Group | null = null;
+
+  if (isEmberDragon) {
+    const scaleMat = new THREE.MeshPhysicalMaterial({
+      color: 0x2a0906,
+      metalness: 0.78,
+      roughness: 0.28,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.16,
+      emissive: 0x450d06,
+      emissiveIntensity: 0.35,
+    });
+    const hornMat = new THREE.MeshStandardMaterial({
+      color: 0xd4a359,
+      metalness: 0.82,
+      roughness: 0.26,
+      emissive: 0x5c2c04,
+      emissiveIntensity: 0.22,
+    });
+    const lavaGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xffb74d,
+      emissive: 0xff3d00,
+      emissiveIntensity: 1.55,
+      roughness: 0.18,
+      metalness: 0.22,
+    });
+    const eyeGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xfff176,
+      emissive: 0xff6d00,
+      emissiveIntensity: 2.2,
+      roughness: 0.1,
+      metalness: 0.1,
+    });
+    dragonGlowMats = [lavaGlowMat, eyeGlowMat];
+
+    // Glowing molten core magazine inlay
+    addPart(magGroup, beveledBoxGeo(0.0265, 0.095, 0.028, 0.002), lavaGlowMat, 0, -0.002, 0.002, 0.04);
+    addPart(magGroup, new THREE.OctahedronGeometry(0.015, 0), eyeGlowMat, 0, -0.016, 0.002);
+
+    // Animated lava crack strips along receiver & suppressor collar
+    [-bW * 0.52, bW * 0.52].forEach((sx) => {
+      addPart(parent, beveledBoxGeo(0.0038, 0.006, 0.16, 0.001), lavaGlowMat, sx, 0.026, -0.14, 0.08);
+      addPart(parent, beveledBoxGeo(0.0038, 0.005, 0.11, 0.001), lavaGlowMat, sx, 0.002, -0.2, -0.12);
+    });
+    addPart(parent, new THREE.TorusGeometry(0.0235, 0.0028, 8, 18), lavaGlowMat, 0, 0.026, -0.618);
+    addPart(parent, new THREE.TorusGeometry(0.0225, 0.0022, 6, 18), lavaGlowMat, 0, 0.026, -0.78);
+
+    // Folded dragon wings sweeping along both sides of the buttstock
+    const wingPts: [number, number][] = [
+      [0, 0],
+      [-0.08, 0.046],
+      [-0.17, 0.036],
+      [-0.19, 0.006],
+      [-0.12, -0.014],
+      [-0.04, -0.008],
+    ];
+    const wingGeo = extrudeSideProfile(wingPts, 0.006, { bevelThickness: 0.0016, bevelSize: 0.0012 });
+    [-0.026, 0.026].forEach((wx) => {
+      const wing = new THREE.Mesh(wingGeo, scaleMat);
+      wing.position.set(wx, 0.028, 0.075);
+      wing.rotation.y = wx < 0 ? 0.16 : -0.16;
+      wing.rotation.z = wx < 0 ? 0.14 : -0.14;
+      parent.add(wing);
+      // Glowing wing vein highlight
+      addPart(parent, beveledBoxGeo(0.004, 0.0045, 0.115, 0.0008), lavaGlowMat, wx + (wx < 0 ? -0.006 : 0.006), 0.045, 0.155, 0.12, wx < 0 ? -0.14 : 0.14);
+    });
+
+    // Articulated Coiled 3D Dragon Group (uncoils & orbits around gun during ~4s inspect!)
+    dragonGroup = new THREE.Group();
+    dragonGroup.position.set(0, 0.026, -0.45);
+    const bodySegments = 10;
+    for (let i = 0; i < bodySegments; i++) {
+      const t = i / (bodySegments - 1);
+      const ang = t * Math.PI * 2.4 + 0.5;
+      const rad = 0.036 + Math.sin(t * Math.PI) * 0.008;
+      const sz = 0.24 - t * 0.44;
+      const segSize = 0.018 + (1 - t * 0.35) * 0.009;
+      const sx = Math.cos(ang) * rad;
+      const sy = Math.sin(ang) * rad;
+      const seg = addPart(dragonGroup, beveledBoxGeo(segSize, segSize * 0.85, 0.056, 0.004), i % 3 === 1 ? lavaGlowMat : scaleMat, sx, sy, sz, 0, -ang * 0.15, ang * 0.3);
+      seg.rotation.z = ang;
+      // Dorsal spine crest spike
+      addPart(dragonGroup, new THREE.ConeGeometry(0.0055, 0.022, 5), hornMat, sx * 1.38, sy * 1.38 + 0.006, sz, -0.35, 0, ang);
+    }
+
+    // Dragon Head poised at the muzzle end of the suppressor
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 0.022, -0.255);
+    const snoutPts: [number, number][] = [
+      [-0.03, -0.012],
+      [0.032, -0.01],
+      [0.095, -0.002],
+      [0.088, 0.016],
+      [0.026, 0.026],
+      [-0.034, 0.02],
+    ];
+    addPart(headPivot, extrudeSideProfile(snoutPts, 0.044, { bevelThickness: 0.004, bevelSize: 0.003, bevelSegments: 2 }), scaleMat, 0, 0.008, 0);
+    // Glowing nostril magma slit
+    addPart(headPivot, beveledBoxGeo(0.047, 0.005, 0.024, 0.001), lavaGlowMat, 0, 0.01, -0.072);
+    // Swept dual horns curving back over the suppressor
+    [-0.018, 0.018].forEach((hx) => {
+      addPart(headPivot, new THREE.ConeGeometry(0.0065, 0.068, 6), hornMat, hx, 0.038, 0.042, 0.92, 0, hx < 0 ? 0.25 : -0.25);
+    });
+    // Glowing Eyes (both sides merged visually via shared dragonEyesMesh handle)
+    const eyesGeo = new THREE.BoxGeometry(0.051, 0.007, 0.014);
+    dragonEyesMesh = new THREE.Mesh(eyesGeo, eyeGlowMat);
+    dragonEyesMesh.position.set(0, 0.021, -0.026);
+    headPivot.add(dragonEyesMesh);
+
+    // Articulated Hinged Lower Jaw (opens when firing / roaring / spitting molten orb!)
+    dragonJawMesh = new THREE.Group();
+    dragonJawMesh.position.set(0, -0.006, 0.012);
+    addPart(dragonJawMesh, beveledBoxGeo(0.036, 0.012, 0.088, 0.0025), scaleMat, 0, -0.005, -0.048);
+    addPart(dragonJawMesh, beveledBoxGeo(0.024, 0.005, 0.065, 0.001), lavaGlowMat, 0, 0.002, -0.046);
+    // Twin glowing fangs
+    [-0.012, 0.012].forEach((fx) => {
+      addPart(dragonJawMesh!, new THREE.ConeGeometry(0.003, 0.014, 4), hornMat, fx, 0.006, -0.078);
+    });
+    headPivot.add(dragonJawMesh);
+    dragonGroup.add(headPivot);
+
+    parent.add(dragonGroup);
+    markAnimated(dragonGroup, animatedSet);
+
+    // Pooled orbiting ember sparks around barrel & receiver
+    emberGroup = new THREE.Group();
+    emberGroup.position.set(0, 0.03, -0.35);
+    const emberGeo = new THREE.OctahedronGeometry(0.0052, 0);
+    const emberHotMat = new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.9, depthWrite: false });
+    const emberRedMat = new THREE.MeshBasicMaterial({ color: 0xff5722, transparent: true, opacity: 0.82, depthWrite: false });
+    for (let e = 0; e < 14; e++) {
+      const m = new THREE.Mesh(emberGeo, e % 2 === 0 ? emberHotMat : emberRedMat);
+      const phase = (e / 14) * Math.PI * 2;
+      m.userData.ember = {
+        phase,
+        radius: 0.06 + (e % 3) * 0.022,
+        speed: 0.95 + (e % 4) * 0.28,
+        zOffset: -0.32 + (e / 13) * 0.56,
+        bob: 0.035 + (e % 3) * 0.016,
+      };
+      m.position.set(Math.cos(phase) * 0.075, Math.sin(phase) * 0.04, -0.32 + (e / 13) * 0.56);
+      emberGroup.add(m);
+    }
+    parent.add(emberGroup);
+    markAnimated(emberGroup, animatedSet);
+  }
+
   return {
     magMesh,
     magRestY,
@@ -541,6 +702,11 @@ export function buildM4A1SHero(
       leftArmStart: [-0.145, -0.245, -0.01],
       leftPose: 'rifle_left',
     },
+    dragonGroup,
+    dragonJawMesh,
+    dragonEyesMesh,
+    dragonGlowMats,
+    emberGroup,
   };
 }
 
@@ -995,11 +1161,38 @@ export function buildAWPHero(
     parent.add(saturnRingGroup);
     markAnimated(saturnRingGroup, animatedSet);
 
-    // Miniature orbiting planets solar-system group (deploys wide on inspect!)
+    // Miniature orbiting planets solar-system group + glowing sun + star halo (deploys wide on inspect!)
     saturnPlanetsGroup = new THREE.Group();
     saturnPlanetsGroup.position.set(0, 0.04, -0.22);
+
+    const sunMat = new THREE.MeshBasicMaterial({
+      color: 0xffe082,
+      transparent: true,
+      opacity: 0.96,
+    });
+    const saturnSunMesh = new THREE.Mesh(new THREE.SphereGeometry(0.024, 14, 12), sunMat);
+    saturnSunMesh.position.set(0, 0.055, 0);
+    saturnSunMesh.add(
+      new THREE.Mesh(
+        new THREE.SphereGeometry(0.034, 12, 10),
+        new THREE.MeshBasicMaterial({ color: 0xffa726, transparent: true, opacity: 0.3, depthWrite: false }),
+      ),
+    );
+    saturnPlanetsGroup.add(saturnSunMesh);
+
+    const saturnStarsGroup = new THREE.Group();
+    const starGeo = new THREE.OctahedronGeometry(0.0042, 0);
+    for (let s = 0; s < 16; s++) {
+      const a = (s / 16) * Math.PI * 2;
+      const sr = 0.2 + (s % 3) * 0.032;
+      const st = new THREE.Mesh(starGeo, s % 2 === 0 ? miniStarMat : cosmicGlowCyan);
+      st.position.set(Math.cos(a) * sr, Math.sin(a * 2.2) * 0.065 + 0.03, Math.sin(a) * sr);
+      saturnStarsGroup.add(st);
+    }
+    saturnPlanetsGroup.add(saturnStarsGroup);
+
     const planetSpecs: { r: number; orbitR: number; ang: number; y: number; color: number; emissive: number; hasRing?: boolean }[] = [
-      { r: 0.014, orbitR: 0.165, ang: 0.4, y: 0.025, color: 0xfde047, emissive: 0xd97706, hasRing: true },
+      { r: 0.015, orbitR: 0.165, ang: 0.4, y: 0.025, color: 0xfde047, emissive: 0xd97706, hasRing: true },
       { r: 0.009, orbitR: 0.138, ang: 2.1, y: -0.022, color: 0x67e8f9, emissive: 0x0891b2 },
       { r: 0.011, orbitR: 0.182, ang: 3.7, y: 0.038, color: 0xd8b4fe, emissive: 0x9333ea },
       { r: 0.0075, orbitR: 0.128, ang: 5.2, y: -0.012, color: 0xfb7185, emissive: 0xe11d48 },
@@ -1045,6 +1238,34 @@ export function buildAWPHero(
     }
     addPart(parent, new THREE.TorusGeometry(0.025, 0.0026, 8, 20), goldRingMat, 0, 0.032, brakeZ - 0.04);
     addPart(parent, new THREE.TorusGeometry(0.019, 0.002, 6, 18), corePlasmaMat, 0, 0.032, brakeZ - 0.068);
+
+    return {
+      magMesh,
+      magRestY,
+      boltMesh,
+      boltRestZ,
+      hammerMesh: null,
+      hammerRestRotX: 0,
+      triggerMesh,
+      triggerRestRotX: 0,
+      muzzlePos: [0, 0.032, -0.97],
+      ejectPos: [0.044, 0.042, -0.14],
+      sightHeightY,
+      handAnchors: {
+        rightWrist: [0.01, -0.06, -0.032],
+        rightArmStart: [0.165, -0.22, 0.22],
+        rightPose: 'rifle_right',
+        leftWrist: [-0.015, -0.056, -0.39],
+        leftArmStart: [-0.145, -0.245, -0.01],
+        leftPose: 'rifle_left',
+      },
+      galaxyCoreGroup,
+      saturnRingGroup,
+      saturnPlanetsGroup,
+      saturnSunMesh,
+      saturnStarsGroup,
+      animatedNebulaTex,
+    };
   }
 
   return {
@@ -1081,7 +1302,9 @@ export function buildDesertEagleHero(
   parent: THREE.Object3D,
   mats: WeaponMaterialPalette,
   animatedSet: Set<THREE.Object3D>,
+  skin?: CosmeticSkinDef | null,
 ): HeroBuildResult {
+  const isPhoenix = skin?.id === 'deagle_phoenix';
   const bW = 0.042;
   // Extended beavertail frame + dust cover under fixed barrel
   const framePts: [number, number][] = [
@@ -1167,6 +1390,47 @@ export function buildDesertEagleHero(
   addPart(parent, beveledBoxGeo(0.006, 0.011, 0.016, 0.001), mats.darkMetalMat, 0, 0.048, -0.25);
   addPart(parent, new THREE.BoxGeometry(0.0034, 0.0034, 0.002), mats.tritiumFrontMat, 0, sightHeightY - 0.003, -0.2415);
 
+  let emberGroup: THREE.Group | null = null;
+  if (isPhoenix) {
+    const goldWingMat = new THREE.MeshStandardMaterial({
+      color: 0xffd54f,
+      emissive: 0xff6d00,
+      emissiveIntensity: 0.78,
+      metalness: 0.94,
+      roughness: 0.18,
+    });
+    const featherMat = new THREE.MeshStandardMaterial({
+      color: 0xff7043,
+      emissive: 0xd84315,
+      emissiveIntensity: 0.6,
+      metalness: 0.75,
+      roughness: 0.25,
+    });
+    // Swept phoenix wing-shaped slide details on rear slide
+    [-bW * 0.56, bW * 0.56].forEach((wx) => {
+      const sign = wx < 0 ? -1 : 1;
+      addPart(slideGroup, beveledBoxGeo(0.006, 0.012, 0.072, 0.0015), goldWingMat, wx, 0.036, -0.022, 0.28, sign * 0.18);
+      addPart(slideGroup, beveledBoxGeo(0.005, 0.009, 0.056, 0.0012), featherMat, wx * 1.06, 0.024, -0.014, 0.22, sign * 0.22);
+      // Feathered barrel engravings
+      addPart(parent, beveledBoxGeo(0.004, 0.005, 0.125, 0.001), goldWingMat, wx * 0.92, 0.028, -0.185, 0.06);
+      addPart(parent, beveledBoxGeo(0.004, 0.004, 0.095, 0.001), featherMat, wx * 0.92, 0.018, -0.195, -0.08);
+    });
+    // Subtle floating phoenix embers
+    emberGroup = new THREE.Group();
+    emberGroup.position.set(0, 0.028, -0.15);
+    const eGeo = new THREE.OctahedronGeometry(0.004, 0);
+    const eMat = new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.85, depthWrite: false });
+    for (let i = 0; i < 8; i++) {
+      const p = (i / 8) * Math.PI * 2;
+      const m = new THREE.Mesh(eGeo, eMat);
+      m.userData.ember = { phase: p, radius: 0.052, speed: 1.05 + (i % 3) * 0.2, zOffset: -0.08 + (i / 7) * 0.18, bob: 0.024 };
+      m.position.set(Math.cos(p) * 0.052, Math.sin(p) * 0.03, -0.08 + (i / 7) * 0.18);
+      emberGroup.add(m);
+    }
+    parent.add(emberGroup);
+    markAnimated(emberGroup, animatedSet);
+  }
+
   return {
     magMesh,
     magRestY,
@@ -1187,6 +1451,7 @@ export function buildDesertEagleHero(
       leftArmStart: [-0.15, -0.23, 0.2],
       leftPose: 'pistol_left',
     },
+    emberGroup,
   };
 }
 
@@ -1473,13 +1738,13 @@ export function buildHeroWeaponById(
     case 'ak47':
       return buildAK47Hero(parent, mats, animatedSet);
     case 'm4a1s':
-      return buildM4A1SHero(parent, mats, animatedSet, Boolean(skin));
+      return buildM4A1SHero(parent, mats, animatedSet, Boolean(skin), skin);
     case 'm4a4':
       return buildM4A4Hero(parent, mats, animatedSet, skin);
     case 'awp':
       return buildAWPHero(parent, mats, animatedSet, textures, skin);
     case 'deagle':
-      return buildDesertEagleHero(parent, mats, animatedSet);
+      return buildDesertEagleHero(parent, mats, animatedSet, skin);
     case 'usps':
       return buildUSPSHero(parent, mats, animatedSet, skin);
     case 'glock18':

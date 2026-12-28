@@ -16,6 +16,7 @@ export interface CloudUserDoc {
     ownedCharacterIds: string[];
     equippedSkins: Record<string, string>;
     luckyDrawWonIds: string[];
+    luckyDraw2WonIds?: string[];
   };
   loadout: {
     favoriteLoadoutId: string;
@@ -61,6 +62,7 @@ export function buildCloudPayload(params: {
       ownedCharacterIds: cleanCosmetics.ownedCharacterIds,
       equippedSkins: cleanCosmetics.equippedSkins,
       luckyDrawWonIds: cleanCosmetics.luckyDrawWonIds,
+      luckyDraw2WonIds: cleanCosmetics.luckyDraw2WonIds,
     },
     loadout: {
       favoriteLoadoutId: params.favoriteLoadoutId || 'ak47',
@@ -144,6 +146,7 @@ export function parseCloudPayload(
     ownedCharacterIds: rawSkins.ownedCharacterIds,
     equippedSkins: rawSkins.equippedSkins,
     luckyDrawWonIds: rawSkins.luckyDrawWonIds,
+    luckyDraw2WonIds: rawSkins.luckyDraw2WonIds,
     equippedKnifeId: rawLoadout.equippedKnifeId,
     equippedCharacterId: rawLoadout.equippedCharacterId,
     missions: rawMissions,
