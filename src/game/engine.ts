@@ -40,6 +40,7 @@ import {
   SkinTier,
 } from './cosmetics';
 import { buildKarvansaraVisuals, KarvansaraBuildResult } from './karvansaraVisuals';
+import { buildNightPortVisuals, NightPortBuildResult } from './nightPortVisuals';
 import { buildArenaMap, getMapCalloutFa } from './map';
 import { BotRig, BotWeaponVisualKind, FpsModelFactory } from './models';
 import {
@@ -341,6 +342,7 @@ export class FpsEngine {
   private map: ArenaMapData;
   private mapGroup = new THREE.Group();
   private karvansaraVisuals: KarvansaraBuildResult | null = null;
+  private nightPortVisuals: NightPortBuildResult | null = null;
   private bombMesh: THREE.Group;
   private bombLedMesh!: THREE.Mesh;
   private bombLedMat!: THREE.MeshBasicMaterial;
@@ -1170,6 +1172,8 @@ export class FpsEngine {
     this.map = mapData;
     this.karvansaraVisuals?.dispose();
     this.karvansaraVisuals = null;
+    this.nightPortVisuals?.dispose();
+    this.nightPortVisuals = null;
     while (this.mapGroup.children.length > 0) {
       const child = this.mapGroup.children[0];
       this.disposeObject3DResources(child);
@@ -1181,13 +1185,24 @@ export class FpsEngine {
 
     const pal = mapData.palette;
     const isKarvansara = mapData.id === 'karvansara';
+    const isNightPort = mapData.id === 'nightport';
+    this.camera.far = isNightPort ? 320 : 230;
+    this.camera.updateProjectionMatrix();
     this.scene.background = new THREE.Color(pal.skyMid);
-    this.scene.fog = new THREE.Fog(pal.fogColor, isKarvansara ? 44 : 46, isKarvansara ? 128 : 130);
+    this.scene.fog = new THREE.Fog(
+      pal.fogColor,
+      isNightPort ? 65 : isKarvansara ? 44 : 46,
+      isNightPort ? 210 : isKarvansara ? 128 : 130,
+    );
     this.hemiLight.color.setHex(pal.hemiSky);
     this.hemiLight.groundColor.setHex(pal.hemiGround);
-    this.hemiLight.intensity = isKarvansara ? 1.15 : 1.08;
+    this.hemiLight.intensity = isNightPort ? 1.28 : isKarvansara ? 1.15 : 1.08;
     this.sunLight.color.setHex(pal.sunColor);
-    if (isKarvansara) {
+    if (isNightPort) {
+      // Crisp cool moonlight bright enough for clear silhouettes & vivid mythic tracers
+      this.sunLight.position.set(42, 48, -32);
+      this.sunLight.intensity = 1.25;
+    } else if (isKarvansara) {
       // Warm low-angle golden sunset light casting dramatic courtyard & arch shadows
       this.sunLight.position.set(-46, 22, 18);
       this.sunLight.intensity = 1.7;
@@ -1200,7 +1215,7 @@ export class FpsEngine {
 
     // Sky dome gradient shader
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(150, 20, 14),
+      new THREE.SphereGeometry(isNightPort ? 240 : 150, 20, 14),
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
@@ -1216,12 +1231,18 @@ export class FpsEngine {
     );
     this.mapGroup.add(skyDome);
 
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(340, 340), new THREE.MeshBasicMaterial({ color: pal.waterOrOuterColor }));
+    const outer = new THREE.Mesh(
+      new THREE.PlaneGeometry(isNightPort ? 520 : 340, isNightPort ? 520 : 340),
+      new THREE.MeshBasicMaterial({ color: pal.waterOrOuterColor }),
+    );
     outer.rotation.x = -Math.PI / 2;
-    outer.position.y = -0.9;
+    outer.position.y = isNightPort ? -1.15 : -0.9;
     this.mapGroup.add(outer);
 
-    if (!isKarvansara) {
+    if (isNightPort) {
+      this.nightPortVisuals = buildNightPortVisuals(mapData, this.textures, this.isSoftwareGl);
+      this.mapGroup.add(this.nightPortVisuals.group);
+    } else if (!isKarvansara) {
       const floor = new THREE.Mesh(
         new THREE.BoxGeometry(S * 2 + 2.4, 1.6, S * 2 + 2.4),
         this.models.toon(pal.floorTint, this.textures.floorTex),
@@ -1340,8 +1361,8 @@ export class FpsEngine {
     makeInst(groups.bollard, new THREE.CylinderGeometry(0.22, 0.28, 0.85, 8), this.models.toon(0xffd13b), 0.425);
     makeInst(groups.bush, new THREE.DodecahedronGeometry(0.95, 0), this.models.toon(0x46b94c), 0.62);
 
-    // Horizon mesas (for non-Karvansara maps; Karvansara builds golden dunes in buildKarvansaraVisuals)
-    if (!isKarvansara) {
+    // Horizon mesas (skip on Karvansara dunes and Night Port open sea horizon)
+    if (!isKarvansara && !isNightPort) {
       [[-58, -56, 28, 20], [62, -52, 32, 24], [-64, 48, 26, 18], [60, 58, 30, 22]].forEach(([x, z, r, h], i) => {
         const m = this.models.addOutlined(
           this.mapGroup,
@@ -1354,8 +1375,8 @@ export class FpsEngine {
       });
     }
 
-    // Clouds (warm sunset peach-gold on Karvansara)
-    const cloudMat = this.models.toon(isKarvansara ? 0xffd3a1 : 0xffffff);
+    // Clouds (warm sunset peach-gold on Karvansara, faint moonlit slate on Night Port)
+    const cloudMat = this.models.toon(isNightPort ? 0x263a57 : isKarvansara ? 0xffd3a1 : 0xffffff);
     for (let i = 0; i < 8; i++) {
       const c = new THREE.Group();
       const s1 = this.models.addOutlined(c, new THREE.SphereGeometry(2.8, 8, 6), cloudMat, 0.14, false);
@@ -2078,6 +2099,8 @@ export class FpsEngine {
     this.clearRemotePlayers();
     this.karvansaraVisuals?.dispose();
     this.karvansaraVisuals = null;
+    this.nightPortVisuals?.dispose();
+    this.nightPortVisuals = null;
     this.disposeObject3DResources(this.mapGroup);
     for (const tex of this.ownedMapTextures) tex.dispose();
     this.ownedMapTextures.length = 0;
@@ -4113,6 +4136,7 @@ export class FpsEngine {
 
     if (this.debugCameraFrozen) {
       this.karvansaraVisuals?.update(dt);
+      this.nightPortVisuals?.update(dt);
       this.renderer.render(this.scene, this.camera);
       this.scheduleNextFrame();
       return;
@@ -4121,8 +4145,11 @@ export class FpsEngine {
     if (this.mode === 'title') {
       const a = this.titleTime * 0.2;
       const isKv = this.map.id === 'karvansara';
-      this.camera.position.set(Math.sin(a) * (isKv ? 31 : 28), isKv ? 16.5 : 12.5, Math.cos(a) * (isKv ? 31 : 28));
-      this.camera.lookAt(0, isKv ? 4.0 : 2.2, 0);
+      const isNp = this.map.id === 'nightport';
+      const orbitDist = isNp ? 46 : isKv ? 31 : 28;
+      const orbitY = isNp ? 22 : isKv ? 16.5 : 12.5;
+      this.camera.position.set(Math.sin(a) * orbitDist, orbitY, Math.cos(a) * orbitDist);
+      this.camera.lookAt(0, isNp ? 3.5 : isKv ? 4.0 : 2.2, 0);
       this.viewModelAnchor.visible = false;
       this.camera.fov = 66;
       this.camera.updateProjectionMatrix();
@@ -4146,6 +4173,7 @@ export class FpsEngine {
     }
 
     this.karvansaraVisuals?.update(dt);
+    this.nightPortVisuals?.update(dt);
     this.updateTracers(dt);
     this.updateParticles(dt);
     this.updateShells(dt);

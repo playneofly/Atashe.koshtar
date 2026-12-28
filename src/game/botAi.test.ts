@@ -20,8 +20,8 @@ import { buildArenaMap } from './map';
 import { hasLineOfSight } from './rules';
 import { MapId } from './types';
 
-test('A* waypoint pathfinding connects all waypoint pairs across all 4 maps', () => {
-  const mapIds: MapId[] = ['harbor', 'desert', 'industrial', 'karvansara'];
+test('A* waypoint pathfinding connects all waypoint pairs across all 5 maps', () => {
+  const mapIds: MapId[] = ['harbor', 'desert', 'industrial', 'karvansara', 'nightport'];
   for (const mapId of mapIds) {
     const map = buildArenaMap(mapId);
     const wps = map.waypoints;

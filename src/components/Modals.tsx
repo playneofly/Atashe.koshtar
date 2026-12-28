@@ -292,6 +292,38 @@ interface MapDifficultyModalProps {
 }
 
 function MapCardPreview({ id }: { id: MapId }) {
+  if (id === 'nightport') {
+    return (
+      <svg viewBox="0 0 160 82" className="w-full h-16 sm:h-[72px] rounded-xl border-2 border-[#1A1820] block" aria-hidden="true">
+        <defs>
+          <linearGradient id="npSky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#09132B" />
+            <stop offset="65%" stopColor="#16294A" />
+            <stop offset="100%" stopColor="#1F3B63" />
+          </linearGradient>
+        </defs>
+        <rect width="160" height="82" fill="url(#npSky)" />
+        <rect y="55" width="160" height="12" fill="#0E2A4A" />
+        <rect y="64" width="160" height="18" fill="#232D3F" />
+        <circle cx="132" cy="18" r="9" fill="#E2F0FF" opacity="0.95" />
+        <circle cx="132" cy="18" r="14" fill="#7DD3FC" opacity="0.18" />
+        {/* Crane silhouette */}
+        <path d="M52 64 V20 L86 24 M52 26 H98 L94 31 H52" stroke="#F59E0B" strokeWidth="2.4" fill="none" />
+        <line x1="88" y1="24" x2="88" y2="42" stroke="#FCD34D" strokeWidth="1" />
+        {/* Cargo Ship */}
+        <path d="M100 58 H152 L148 48 H104 Z" fill="#334155" stroke="#0F172A" strokeWidth="1.2" />
+        <rect x="130" y="34" width="14" height="14" fill="#1E293B" stroke="#38BDF8" strokeWidth="0.9" />
+        {/* Containers & Neon */}
+        <rect x="12" y="46" width="24" height="18" fill="#EA580C" stroke="#0F172A" strokeWidth="1.2" />
+        <rect x="20" y="35" width="22" height="11" fill="#0284C7" stroke="#0F172A" strokeWidth="1.2" />
+        <rect x="58" y="56" width="20" height="8" rx="1" fill="#0EA5E9" opacity="0.9" />
+        <circle cx="48" cy="64" r="2.2" fill="#FDE047" />
+        <circle cx="92" cy="64" r="2.2" fill="#38BDF8" />
+        <rect x="14" y="68" width="18" height="2" fill="#FF6B2B" opacity="0.85" />
+        <rect x="108" y="67" width="24" height="2" fill="#38BDF8" opacity="0.8" />
+      </svg>
+    );
+  }
   if (id === 'karvansara') {
     return (
       <svg viewBox="0 0 160 82" className="w-full h-16 sm:h-[72px] rounded-xl border-2 border-[#1A1820] block" aria-hidden="true">

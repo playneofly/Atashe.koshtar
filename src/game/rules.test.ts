@@ -30,8 +30,8 @@ import {
 import { planBotBuy } from './botAi';
 import { BLUE_BOT_ROSTER, FPS_CONSTANTS, RED_BOT_ROSTER } from './types';
 
-test('all 4 maps build cleanly with 5v5 unobstructed team spawns, two bomb sites A & B, ramps, and connected waypoints', () => {
-  assert.equal(MAP_LIST.length, 4);
+test('all 5 maps build cleanly with 5v5 unobstructed team spawns, two bomb sites A & B, ramps, and connected waypoints', () => {
+  assert.equal(MAP_LIST.length, 5);
   assert.equal(BLUE_BOT_ROSTER.length, 4, 'player + 4 blue bots = 5');
   assert.equal(RED_BOT_ROSTER.length, 5, '5 red bots = 5');
   for (const m of MAP_LIST) {
@@ -308,3 +308,58 @@ test('rayHitWorldWithNormal returns exact outward normals for ground and wall hi
   assert.equal(groundHit.ny, 1);
   assert.equal(groundHit.nz, 0);
 });
+
+test('Night Port (بندر شبانه) is ~2x Karvansara area with valid spawns, sites, upper decks, and Persian callouts', () => {
+  const kv = buildArenaMap('karvansara');
+  const np = buildArenaMap('nightport');
+
+  // 1. Size is ~2x larger than Karvansara (104x104 vs 72x72 = 2.086x)
+  const kvArea = (kv.halfSize * 2) ** 2;
+  const npArea = (np.halfSize * 2) ** 2;
+  assert.equal(np.halfSize, 52);
+  assert.ok(npArea / kvArea >= 1.95 && npArea / kvArea <= 2.25, `expected ~2x area, got ${(npArea / kvArea).toFixed(2)}x`);
+
+  // 2. 5v5 unobstructed spawns with no spawn-to-spawn direct sightline
+  assert.equal(np.blueSpawns.length, 5);
+  assert.equal(np.redSpawns.length, 5);
+  for (const sp of [...np.blueSpawns, ...np.redSpawns]) {
+    const push = resolveHorizontalCollisions(sp.x, sp.y, sp.z, FPS_CONSTANTS.PLAYER_RADIUS, FPS_CONSTANTS.PLAYER_HEIGHT, np.solids);
+    assert.equal(push.x, sp.x, `spawn (${sp.x},${sp.z}) clipped horizontally`);
+    assert.equal(push.z, sp.z, `spawn (${sp.x},${sp.z}) clipped horizontally`);
+  }
+  assert.equal(
+    hasLineOfSight(np.blueSpawns[0].x, 1.5, np.blueSpawns[0].z, np.redSpawns[0].x, 1.5, np.redSpawns[0].z, np.solids),
+    false,
+    'spawns must not have direct spawn-to-spawn sightline',
+  );
+
+  // 3. Bomb Site A (ship deck, y=1.6) and Site B (warehouse, y=0.0) floor heights & clearance
+  const siteA = np.bombSites.find((s) => s.id === 'A')!;
+  const siteB = np.bombSites.find((s) => s.id === 'B')!;
+  assert.equal(sampleFloorHeight(siteA.x, siteA.y + 0.2, siteA.z, FPS_CONSTANTS.PLAYER_RADIUS, np), 1.6);
+  assert.equal(sampleFloorHeight(siteB.x, siteB.y + 0.2, siteB.z, FPS_CONSTANTS.PLAYER_RADIUS, np), 0);
+
+  // 4. Elevated sniper spots & upper positions sample accurately
+  assert.equal(sampleFloorHeight(0, 3.85, 0, FPS_CONSTANTS.PLAYER_RADIUS, np), 3.8); // Crane Catwalk Bridge
+  assert.equal(sampleFloorHeight(32, 3.45, -23, FPS_CONSTANTS.PLAYER_RADIUS, np), 3.4); // Dock Crane Overlook
+  assert.equal(sampleFloorHeight(24.5, 2.85, 27.2, FPS_CONSTANTS.PLAYER_RADIUS, np), 2.8); // Container Stack Upper
+  assert.equal(sampleFloorHeight(-47, 3.45, 0, FPS_CONSTANTS.PLAYER_RADIUS, np), 3.4); // Warehouse Catwalk
+
+  // 5. Side tunnel has clear headroom under ceiling (y=0 floor, clear collision at y=0)
+  assert.equal(sampleFloorHeight(-18, 0.2, 0, FPS_CONSTANTS.PLAYER_RADIUS, np), 0);
+  const tunPush = resolveHorizontalCollisions(-18, 0, 0, FPS_CONSTANTS.PLAYER_RADIUS, FPS_CONSTANTS.PLAYER_HEIGHT, np.solids);
+  assert.equal(tunPush.x, -18);
+  assert.equal(tunPush.z, 0);
+
+  // 6. Persian callouts resolve accurately
+  assert.equal(getMapCalloutFa(np, 0, 0, -45), 'گمرک شمال (مدافعان)');
+  assert.equal(getMapCalloutFa(np, 0, 0, 45), 'پایانه بار جنوب (مهاجمان)');
+  assert.equal(getMapCalloutFa(np, 44.6, 1.6, 0), 'عرشه کشتی (سایت A)');
+  assert.equal(getMapCalloutFa(np, -36.5, 0, 0), 'انبار کالا (سایت B)');
+  assert.equal(getMapCalloutFa(np, 0, 3.8, 0), 'پل جرثقیل');
+  assert.equal(getMapCalloutFa(np, 32, 3.4, -23), 'دیدگاه جرثقیل');
+  assert.equal(getMapCalloutFa(np, 24.5, 2.8, 27.2), 'روی کانتینرها');
+  assert.equal(getMapCalloutFa(np, -18, 0, 0), 'تونل جانبی');
+  assert.equal(getMapCalloutFa(np, -47, 3.4, 0), 'راهروی مرتفع انبار');
+});
+

@@ -51,7 +51,11 @@ export function loadSettings(): GameSettings {
     if (!raw) return defaults;
     const p = JSON.parse(raw) as Partial<GameSettings>;
     const mapId: MapId =
-      p.mapId === 'harbor' || p.mapId === 'desert' || p.mapId === 'industrial' || p.mapId === 'karvansara'
+      p.mapId === 'harbor' ||
+      p.mapId === 'desert' ||
+      p.mapId === 'industrial' ||
+      p.mapId === 'karvansara' ||
+      p.mapId === 'nightport'
         ? p.mapId
         : defaults.mapId;
     const difficulty: BotDifficulty =

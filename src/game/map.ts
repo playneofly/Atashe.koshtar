@@ -27,6 +27,7 @@ function box(
 }
 
 export const MAP_LIST: { id: MapId; nameFa: string; descFa: string; accent: string }[] = [
+  { id: 'nightport', nameFa: 'بندر شبانه', descFa: 'بندر مهتابی بزرگ، عرشه کشتی، انبار کالا، تونل جانبی و پل جرثقیل مرکزی', accent: '#38BDF8' },
   { id: 'karvansara', nameFa: 'کاروانسرا', descFa: 'کاروانسرای کویری با حیاط طبقاتی، بازار ادویه، آب‌انبار ویران و تونل قنات', accent: '#E8A848' },
   { id: 'harbor', nameFa: 'اسکله آفتاب', descFa: 'محوطه ساحلی، پل مرکزی و کانتینرهای رنگی', accent: '#4FC3F7' },
   { id: 'desert', nameFa: 'بازار شن', descFa: 'کوچه‌های سنگی، طاق‌های آفتابی و خط اسنایپ', accent: '#F4A261' },
@@ -34,6 +35,7 @@ export const MAP_LIST: { id: MapId; nameFa: string; descFa: string; accent: stri
 ];
 
 export function buildArenaMap(mapId: MapId = 'harbor'): ArenaMapData {
+  if (mapId === 'nightport') return buildNightPortMap();
   if (mapId === 'karvansara') return buildKarvansaraMap();
   if (mapId === 'desert') return buildDesertMap();
   if (mapId === 'industrial') return buildIndustrialMap();
@@ -674,6 +676,259 @@ function buildKarvansaraMap(): ArenaMapData {
       { minX: -15.5, maxX: -11.5, minZ: 2.0, maxZ: 19.0 },
       { minX: -15.5, maxX: -11.5, minZ: 19.0, maxZ: 26.5 },
     ],
+  };
+}
+
+function buildNightPortMap(): ArenaMapData {
+  const S = 52; // 104x104 = 10,816m² (~2.09x Karvansara's 72x72 = 5,184m²)
+
+  const noBulletBlock = (s: SolidBox): SolidBox => ({ ...s, blocksBullets: false });
+
+  const solids: SolidBox[] = [
+    // Watertight outer perimeter (East edge is open visually to the sea & moored ship, safely blocked from walking/falling)
+    solidSpan('np-wall-n', -(S + 1.6), S + 1.6, -1.0, 7.6, -S - 1.6, -S, 'wall', 0x263242, false),
+    solidSpan('np-wall-s', -(S + 1.6), S + 1.6, -1.0, 7.6, S, S + 1.6, 'wall', 0x263242, false),
+    solidSpan('np-wall-w', -S - 1.6, -S, -1.0, 7.6, -(S + 1.6), S + 1.6, 'wall', 0x263242, false),
+    noBulletBlock(solidSpan('np-wall-e', 51.2, 52.8, -1.0, 7.6, -(S + 1.6), S + 1.6, 'wall', 0x263242, true)),
+
+    // North Customs Gatehouse & Anti-Spawn-LOS Screen (Defenders / Blue)
+    solidSpan('np-gate-n-l', -16.0, -9.0, 0, 5.2, -37.0, -34.0, 'building', 0x334155, false),
+    solidSpan('np-gate-n-r', 9.0, 16.0, 0, 5.2, -37.0, -34.0, 'building', 0x334155, false),
+    solidSpan('np-screen-n', -6.5, 6.5, 0, 4.4, -33.0, -31.4, 'building', 0x3f5066, false),
+    solidSpan('np-n-crate-w', -28.0, -25.2, 0, 1.55, -39.0, -36.8, 'crate', 0x9a5c28, false),
+    solidSpan('np-n-crate-e', 19.5, 22.2, 0, 1.55, -42.5, -40.2, 'crate', 0x9a5c28, false),
+
+    // South Truck Terminal Gate & Anti-Spawn-LOS Screen (Attackers / Red)
+    solidSpan('np-gate-s-l', -16.0, -9.0, 0, 5.0, 34.0, 37.0, 'building', 0x334155, false),
+    solidSpan('np-gate-s-r', 9.0, 16.0, 0, 5.0, 34.0, 37.0, 'building', 0x334155, false),
+    solidSpan('np-screen-s', -6.5, 6.5, 0, 4.4, 31.4, 33.0, 'building', 0x3f5066, false),
+    solidSpan('np-s-crate-w', -28.0, -25.2, 0, 1.55, 36.8, 39.0, 'crate', 0x9a5c28, false),
+    solidSpan('np-s-crate-e', 19.5, 22.2, 0, 1.55, 40.2, 42.5, 'crate', 0x9a5c28, false),
+
+    // Dock edge safety railings (N and S of the moored cargo ship) + tall invisible sea blockers so no one jumps into water
+    solidSpan('np-dock-rail-n', 38.7, 39.5, 0, 1.35, -S, -18.5, 'wall', 0x475569, false),
+    noBulletBlock(solidSpan('np-dock-blk-n', 39.0, 51.4, 0, 7.6, -S, -18.5, 'wall', 0x1e293b, true)),
+    solidSpan('np-dock-rail-s', 38.7, 39.5, 0, 1.35, 18.5, S, 'wall', 0x475569, false),
+    noBulletBlock(solidSpan('np-dock-blk-s', 39.0, 51.4, 0, 7.6, 18.5, S, 'wall', 0x1e293b, true)),
+
+    // Bomb Site A (East): Moored Cargo Ship Playable Deck (y = 1.6) + Steel Bulwarks + Cover
+    groundSlab('np-ship-deck', 39.0, 51.2, -18.5, 18.5, -1.0, 1.6),
+    solidSpan('np-ship-rail-e', 50.7, 51.2, 1.6, 2.8, -18.5, 18.5, 'wall', 0x4b5563, false),
+    solidSpan('np-ship-rail-n', 39.0, 51.2, 1.6, 2.8, -18.5, -18.0, 'wall', 0x4b5563, false),
+    solidSpan('np-ship-rail-s', 39.0, 51.2, 1.6, 2.8, 18.0, 18.5, 'wall', 0x4b5563, false),
+    // Quay-side bulwarks leaving two wide 5m gangway openings at Z in [-12, -7] and [7, 12]
+    solidSpan('np-ship-rail-wn', 39.0, 39.5, 1.6, 2.8, -18.0, -12.0, 'wall', 0x4b5563, false),
+    solidSpan('np-ship-rail-wm', 39.0, 39.5, 1.6, 2.8, -7.0, 7.0, 'wall', 0x4b5563, false),
+    solidSpan('np-ship-rail-ws', 39.0, 39.5, 1.6, 2.8, 12.0, 18.0, 'wall', 0x4b5563, false),
+    // Ship deck containers & tactical plant cover
+    solidSpan('np-ship-cont-1', 46.5, 49.5, 1.6, 4.4, -12.5, -5.0, 'container', 0xc2410c, true),
+    solidSpan('np-ship-cont-2', 46.5, 49.5, 1.6, 4.4, 5.0, 12.5, 'container', 0x0369a1, true),
+    solidSpan('np-ship-crate-mid', 40.6, 42.4, 1.6, 3.05, -2.0, 2.0, 'crate', 0xb45309, false),
+    solidSpan('np-dock-crate-mid', 26.0, 28.0, 0, 1.5, -2.2, 2.2, 'crate', 0xb45309, false),
+
+    // Sniper Spot 1: Dock Crane Overlook (y = 3.4, ramp from North Dock Z = -35..-26.5)
+    // Countered by Central Crane Catwalk Bridge (y = 3.8), north flank rush, and ship deck cover
+    solidSpan('np-overlook-a', 28.0, 36.0, 3.0, 3.4, -26.5, -19.5, 'bridge', 0x475569, true),
+    solidSpan('np-ov-pil-nw', 28.2, 29.0, 0, 3.0, -26.3, -25.5, 'wall', 0x334155, false),
+    solidSpan('np-ov-pil-ne', 35.0, 35.8, 0, 3.0, -26.3, -25.5, 'wall', 0x334155, false),
+    solidSpan('np-ov-pil-sw', 28.2, 29.0, 0, 3.0, -20.5, -19.7, 'wall', 0x334155, false),
+    solidSpan('np-ov-pil-se', 35.0, 35.8, 0, 3.0, -20.5, -19.7, 'wall', 0x334155, false),
+    solidSpan('np-ov-par-s', 28.0, 36.0, 3.4, 4.35, -20.0, -19.5, 'crate', 0xd97706, false),
+    solidSpan('np-ov-par-w', 28.0, 28.5, 3.4, 4.35, -25.0, -20.0, 'crate', 0xd97706, false),
+    solidSpan('np-ov-par-e', 35.5, 36.0, 3.4, 4.35, -25.0, -20.0, 'crate', 0xd97706, false),
+
+    // East Route: Container Yard & Ramp-Accessible Container Stack Upper Deck (y = 2.8)
+    solidSpan('np-cont-se-1', 14.5, 22.5, 0, 2.8, 13.5, 16.7, 'container', 0xb91c1c, true),
+    solidSpan('np-cont-se-2', 25.5, 28.7, 0, 2.8, 14.5, 23.0, 'container', 0x1d4ed8, true),
+    solidSpan('np-cont-se-3', 14.0, 17.2, 0, 2.8, 24.0, 31.5, 'container', 0xd97706, true),
+    solidSpan('np-cont-upper', 20.5, 28.5, 0, 2.8, 25.0, 29.5, 'container', 0x0f766e, true),
+    solidSpan('np-cont-up-par', 20.5, 28.5, 2.8, 3.75, 25.0, 25.45, 'crate', 0xf59e0b, false),
+    solidSpan('np-cont-ne-1', 15.0, 23.0, 0, 2.8, -18.5, -15.3, 'container', 0x0f766e, true),
+    solidSpan('np-cont-ne-2', 15.5, 18.7, 0, 2.8, -29.0, -21.5, 'container', 0xb91c1c, true),
+
+    // Center Route: Central Road under Gantry Crane + Sniper Spot 2 (Crane Catwalk Bridge, y = 3.8)
+    // Countered by Side Tunnel flanks, Dock Crane Overlook, and Container Upper Deck
+    solidSpan('np-mid-bar-n', -6.0, -2.5, 0, 1.4, -16.0, -14.8, 'crate', 0x64748b, false),
+    solidSpan('np-mid-bar-ne', 3.2, 6.2, 0, 1.4, -18.5, -17.3, 'crate', 0x64748b, false),
+    solidSpan('np-mid-bar-s', 2.5, 6.0, 0, 1.4, 14.8, 16.0, 'crate', 0x64748b, false),
+    solidSpan('np-mid-bar-sw', -6.2, -3.2, 0, 1.4, 17.3, 18.5, 'crate', 0x64748b, false),
+    solidSpan('np-crane-bridge', -11.5, 11.5, 3.4, 3.8, -3.2, 3.2, 'bridge', 0x334155, true),
+    solidSpan('np-br-pil-nw', -11.4, -10.2, 0, 3.4, -3.2, -2.0, 'wall', 0x1e293b, false),
+    solidSpan('np-br-pil-ne', 10.2, 11.4, 0, 3.4, -3.2, -2.0, 'wall', 0x1e293b, false),
+    solidSpan('np-br-pil-sw', -11.4, -10.2, 0, 3.4, 2.0, 3.2, 'wall', 0x1e293b, false),
+    solidSpan('np-br-pil-se', 10.2, 11.4, 0, 3.4, 2.0, 3.2, 'wall', 0x1e293b, false),
+    solidSpan('np-br-par-nw', -9.8, -2.8, 3.8, 4.75, -3.2, -2.7, 'crate', 0xea580c, false),
+    solidSpan('np-br-par-ne', 2.8, 9.8, 3.8, 4.75, -3.2, -2.7, 'crate', 0xea580c, false),
+    solidSpan('np-br-par-sw', -9.8, -2.8, 3.8, 4.75, 2.7, 3.2, 'crate', 0xea580c, false),
+    solidSpan('np-br-par-se', 2.8, 9.8, 3.8, 4.75, 2.7, 3.2, 'crate', 0xea580c, false),
+
+    // West Route: Covered Side Tunnel (X in [-21.5, -14.5], 3.3m headroom, connectors to Mid & Warehouse)
+    solidSpan('np-tunnel-ceil', -22.5, -13.5, 3.3, 3.85, -24.0, 24.0, 'bridge', 0x2c3a4f, false),
+    solidSpan('np-tun-e-1', -14.5, -13.5, 0, 3.3, -22.0, -5.0, 'wall', 0x334155, false),
+    solidSpan('np-tun-e-2', -14.5, -13.5, 0, 3.3, 5.0, 22.0, 'wall', 0x334155, false),
+    solidSpan('np-tun-w-1', -22.5, -21.5, 0, 3.3, -22.0, -14.5, 'wall', 0x334155, false),
+    solidSpan('np-tun-w-2', -22.5, -21.5, 0, 3.3, -9.5, -4.5, 'wall', 0x334155, false),
+    solidSpan('np-tun-w-3', -22.5, -21.5, 0, 3.3, 4.5, 9.5, 'wall', 0x334155, false),
+    solidSpan('np-tun-w-4', -22.5, -21.5, 0, 3.3, 14.5, 22.0, 'wall', 0x334155, false),
+    solidSpan('np-tun-crate-n', -18.8, -17.2, 0, 1.4, -12.0, -10.5, 'crate', 0x9a5c28, false),
+    solidSpan('np-tun-crate-s', -18.8, -17.2, 0, 1.4, 10.5, 12.0, 'crate', 0x9a5c28, false),
+
+    // Bomb Site B (West): Cargo Warehouse with Steel Storage Shelves & Interior Catwalk (y = 3.4)
+    solidSpan('np-wh-w', -50.0, -49.0, 0, 6.2, -18.5, 18.5, 'building', 0x2c3b4d, false),
+    solidSpan('np-wh-n-w', -50.0, -41.5, 0, 6.2, -18.5, -17.5, 'building', 0x2c3b4d, false),
+    solidSpan('np-wh-n-e', -34.5, -26.5, 0, 6.2, -18.5, -17.5, 'building', 0x2c3b4d, false),
+    solidSpan('np-wh-s-w', -50.0, -41.5, 0, 6.2, 17.5, 18.5, 'building', 0x2c3b4d, false),
+    solidSpan('np-wh-s-e', -34.5, -26.5, 0, 6.2, 17.5, 18.5, 'building', 0x2c3b4d, false),
+    solidSpan('np-wh-e-1', -27.5, -26.5, 0, 6.2, -18.5, -14.5, 'building', 0x2c3b4d, false),
+    solidSpan('np-wh-e-2', -27.5, -26.5, 0, 6.2, -9.5, -4.5, 'building', 0x2c3b4d, false),
+    solidSpan('np-wh-e-3', -27.5, -26.5, 0, 6.2, 4.5, 9.5, 'building', 0x2c3b4d, false),
+    solidSpan('np-wh-e-4', -27.5, -26.5, 0, 6.2, 14.5, 18.5, 'building', 0x2c3b4d, false),
+    // Interior storage shelf rows (with generous aisles >= 4m)
+    solidSpan('np-shelf-nw', -43.5, -41.5, 0, 3.0, -13.0, -5.5, 'crate', 0x475569, true),
+    solidSpan('np-shelf-sw', -43.5, -41.5, 0, 3.0, 5.5, 13.0, 'crate', 0x475569, true),
+    solidSpan('np-shelf-ne', -34.0, -32.0, 0, 2.8, -12.5, -6.5, 'crate', 0x475569, true),
+    solidSpan('np-shelf-se', -34.0, -32.0, 0, 2.8, 6.5, 12.5, 'crate', 0x475569, true),
+    solidSpan('np-wh-crate-c', -40.2, -38.6, 0, 1.35, -1.2, 1.2, 'crate', 0xb45309, false),
+    // Interior Warehouse Catwalk (y = 3.4)
+    solidSpan('np-catwalk-b', -49.0, -45.0, 3.0, 3.4, -10.0, 10.0, 'bridge', 0x475569, true),
+    solidSpan('np-cw-par-e', -45.45, -45.0, 3.4, 4.35, -8.2, 8.2, 'crate', 0x38bdf8, false),
+  ];
+
+  const ramps: RampDef[] = [
+    // Ship deck gangway ramps (y = 0 -> 1.6)
+    { id: 'np-ramp-ship-n', minX: 33.6, maxX: 39.1, minZ: -12.0, maxZ: -7.0, axis: 'x', yLow: 0, yHigh: 1.6, lowSide: 'min' },
+    { id: 'np-ramp-ship-s', minX: 33.6, maxX: 39.1, minZ: 7.0, maxZ: 12.0, axis: 'x', yLow: 0, yHigh: 1.6, lowSide: 'min' },
+    // Central Crane Catwalk Bridge ramps (y = 0 -> 3.8)
+    { id: 'np-ramp-crane-n', minX: -2.2, maxX: 2.2, minZ: -12.0, maxZ: -3.2, axis: 'z', yLow: 0, yHigh: 3.8, lowSide: 'min' },
+    { id: 'np-ramp-crane-s', minX: -2.2, maxX: 2.2, minZ: 3.2, maxZ: 12.0, axis: 'z', yLow: 0, yHigh: 3.8, lowSide: 'max' },
+    // Dock Crane Overlook ramp (y = 0 -> 3.4)
+    { id: 'np-ramp-overlook-a', minX: 29.8, maxX: 34.2, minZ: -35.0, maxZ: -26.5, axis: 'z', yLow: 0, yHigh: 3.4, lowSide: 'min' },
+    // Container Stack Upper Deck ramp (y = 0 -> 2.8)
+    { id: 'np-ramp-cont', minX: 28.5, maxX: 35.5, minZ: 25.2, maxZ: 29.2, axis: 'x', yLow: 0, yHigh: 2.8, lowSide: 'max' },
+    // Warehouse interior Catwalk ramps (y = 0 -> 3.4)
+    { id: 'np-ramp-wh-n', minX: -48.8, maxX: -45.2, minZ: -17.5, maxZ: -10.0, axis: 'z', yLow: 0, yHigh: 3.4, lowSide: 'min' },
+    { id: 'np-ramp-wh-s', minX: -48.8, maxX: -45.2, minZ: 10.0, maxZ: 17.5, axis: 'z', yLow: 0, yHigh: 3.4, lowSide: 'max' },
+  ];
+
+  // Round 1 Defenders = Blue -> North Customs Gate (-Z)
+  const blueSpawns: SpawnPoint[] = [
+    { x: 0, y: 0, z: -45.5, yaw: Math.PI },
+    { x: -6, y: 0, z: -46.0, yaw: Math.PI },
+    { x: 6, y: 0, z: -46.0, yaw: Math.PI },
+    { x: -12, y: 0, z: -44.5, yaw: Math.PI },
+    { x: 12, y: 0, z: -44.5, yaw: Math.PI },
+  ];
+
+  // Round 1 Attackers = Red -> South Truck Terminal (+Z)
+  const redSpawns: SpawnPoint[] = [
+    { x: 0, y: 0, z: 45.5, yaw: 0 },
+    { x: -6, y: 0, z: 46.0, yaw: 0 },
+    { x: 6, y: 0, z: 46.0, yaw: 0 },
+    { x: 12, y: 0, z: 44.5, yaw: 0 },
+    { x: -12, y: 0, z: 44.5, yaw: 0 },
+  ];
+
+  // Fully bidirectional multi-level waypoint graph covering all 3 routes, connectors, sites & upper decks
+  const waypoints: WaypointNode[] = [
+    { id: 0, x: 0, y: 0, z: -41.5, neighbors: [1, 2, 26] },
+    { id: 1, x: -8.0, y: 0, z: -29.0, neighbors: [0, 2, 3, 19] },
+    { id: 2, x: 8.0, y: 0, z: -29.0, neighbors: [0, 1, 3, 11] },
+    { id: 3, x: 0, y: 0, z: -20.5, neighbors: [1, 2, 4, 11, 19] },
+    { id: 4, x: 0, y: 0, z: -13.0, neighbors: [3, 5] },
+    { id: 5, x: 0, y: 3.8, z: 0, neighbors: [4, 6] },
+    { id: 6, x: 0, y: 0, z: 13.0, neighbors: [5, 7] },
+    { id: 7, x: 0, y: 0, z: 20.5, neighbors: [6, 8, 9, 16, 21] },
+    { id: 8, x: -8.0, y: 0, z: 29.0, neighbors: [7, 9, 10, 21] },
+    { id: 9, x: 8.0, y: 0, z: 29.0, neighbors: [7, 8, 10, 16] },
+    { id: 10, x: 0, y: 0, z: 41.5, neighbors: [8, 9, 18] },
+
+    // East Container Yard, Dock Crane Overlook & Site A Ship Deck
+    { id: 11, x: 23.0, y: 0, z: -24.0, neighbors: [2, 3, 13, 26] },
+    { id: 12, x: 32.0, y: 3.4, z: -23.0, neighbors: [26] },
+    { id: 13, x: 31.5, y: 0, z: -9.5, neighbors: [11, 15, 27] },
+    { id: 14, x: 44.6, y: 1.6, z: 0.0, neighbors: [27, 28] },
+    { id: 15, x: 31.5, y: 0, z: 9.5, neighbors: [13, 16, 28] },
+    { id: 16, x: 21.5, y: 0, z: 20.5, neighbors: [7, 9, 15, 18] },
+    { id: 17, x: 24.5, y: 2.8, z: 27.2, neighbors: [18] },
+    { id: 18, x: 36.5, y: 0, z: 27.2, neighbors: [10, 16, 17] },
+
+    // West Covered Side Tunnel & Warehouse Site B
+    { id: 19, x: -18.0, y: 0, z: -26.0, neighbors: [1, 3, 20, 22] },
+    { id: 20, x: -18.0, y: 0, z: 0.0, neighbors: [19, 21, 23] },
+    { id: 21, x: -18.0, y: 0, z: 26.0, neighbors: [7, 8, 20, 24] },
+    { id: 22, x: -38.0, y: 0, z: -24.0, neighbors: [19, 29] },
+    { id: 23, x: -36.5, y: 0, z: 0.0, neighbors: [20, 29, 30] },
+    { id: 24, x: -38.0, y: 0, z: 24.0, neighbors: [21, 30] },
+    { id: 25, x: -47.0, y: 3.4, z: 0.0, neighbors: [29, 30] },
+
+    // Ramp approaches for smooth multi-level bot navigation
+    { id: 26, x: 32.0, y: 0, z: -37.0, neighbors: [0, 11, 12] },
+    { id: 27, x: 41.5, y: 1.6, z: -9.5, neighbors: [13, 14] },
+    { id: 28, x: 41.5, y: 1.6, z: 9.5, neighbors: [14, 15] },
+    { id: 29, x: -38.0, y: 0, z: -15.5, neighbors: [22, 23, 25] },
+    { id: 30, x: -38.0, y: 0, z: 15.5, neighbors: [23, 24, 25] },
+  ];
+
+  const calloutZones = [
+    { nameFa: 'دیدگاه جرثقیل', minX: 27.5, maxX: 36.5, minZ: -35.5, maxZ: -19.0, minY: 2.2, priority: 4 },
+    { nameFa: 'پل جرثقیل', minX: -12.0, maxX: 12.0, minZ: -3.8, maxZ: 3.8, minY: 2.6, priority: 4 },
+    { nameFa: 'روی کانتینرها', minX: 20.0, maxX: 29.0, minZ: 24.5, maxZ: 30.0, minY: 2.0, priority: 4 },
+    { nameFa: 'راهروی مرتفع انبار', minX: -49.5, maxX: -44.5, minZ: -18.0, maxZ: 18.0, minY: 2.2, priority: 4 },
+    { nameFa: 'عرشه کشتی (سایت A)', minX: 38.5, maxX: 52.0, minZ: -19.0, maxZ: 19.0, minY: 0.9, priority: 3 },
+    { nameFa: 'انبار کالا (سایت B)', minX: -50.5, maxX: -26.5, minZ: -18.5, maxZ: 18.5, priority: 2 },
+    { nameFa: 'تونل جانبی', minX: -22.5, maxX: -13.5, minZ: -24.5, maxZ: 24.5, maxY: 3.4, priority: 3 },
+    { nameFa: 'محوطه کانتینرها', minX: 13.5, maxX: 39.0, minZ: -34.0, maxZ: 34.0, priority: 1 },
+    { nameFa: 'اسکله شرقی', minX: 27.5, maxX: 40.0, minZ: -19.0, maxZ: 19.0, priority: 2 },
+    { nameFa: 'جاده مرکزی زیر جرثقیل', minX: -13.5, maxX: 13.5, minZ: -32.0, maxZ: 32.0, priority: 1 },
+    { nameFa: 'گمرک شمال (مدافعان)', minX: -36.0, maxX: 36.0, minZ: -52.0, maxZ: -32.0, priority: 1 },
+    { nameFa: 'پایانه بار جنوب (مهاجمان)', minX: -36.0, maxX: 36.0, minZ: 32.0, maxZ: 52.0, priority: 1 },
+    { nameFa: 'بندر شبانه', minX: -52.0, maxX: 52.0, minZ: -52.0, maxZ: 52.0, priority: 0 },
+  ];
+
+  return {
+    id: 'nightport',
+    halfSize: S,
+    nameFa: 'بندر شبانه',
+    palette: {
+      skyTop: 0x091326,
+      skyMid: 0x132642,
+      skyHorizon: 0x244266,
+      fogColor: 0x152740,
+      waterOrOuterColor: 0x0b1f36,
+      floorTint: 0x3b4859,
+      wallColor: 0x2c3a4c,
+      buildingA: 0x334155,
+      buildingB: 0x0f766e,
+      sunColor: 0xdbeafe,
+      hemiSky: 0x8bb8f0,
+      hemiGround: 0x2b3a4e,
+    },
+    solids,
+    ramps,
+    spawns: [...blueSpawns, ...redSpawns],
+    blueSpawns,
+    redSpawns,
+    bombSite: { id: 'A', labelFa: 'A', x: 44.6, y: 1.6, z: 0.0, radius: 4.2 },
+    bombSites: [
+      { id: 'A', labelFa: 'A', x: 44.6, y: 1.6, z: 0.0, radius: 4.2 },
+      { id: 'B', labelFa: 'B', x: -36.5, y: 0.0, z: 0.0, radius: 4.2 },
+    ],
+    waypoints,
+    propSpots: [
+      { x: 35.0, y: 0, z: -15.5, kind: 'barrel', rot: 0.3, scale: 1.05 },
+      { x: 35.0, y: 0, z: 15.5, kind: 'barrel', rot: 1.1, scale: 1.05 },
+      { x: -30.5, y: 0, z: -22.5, kind: 'cone', rot: 0, scale: 1.0 },
+      { x: -30.5, y: 0, z: 22.5, kind: 'cone', rot: 0, scale: 1.0 },
+      { x: 10.5, y: 0, z: -24.0, kind: 'cone', rot: 0, scale: 1.0 },
+      { x: -10.5, y: 0, z: 24.0, kind: 'cone', rot: 0, scale: 1.0 },
+      { x: 37.8, y: 0, z: -28.0, kind: 'bollard', rot: 0, scale: 1.1 },
+      { x: 37.8, y: 0, z: -22.0, kind: 'bollard', rot: 0, scale: 1.1 },
+      { x: 37.8, y: 0, z: 22.0, kind: 'bollard', rot: 0, scale: 1.1 },
+      { x: 37.8, y: 0, z: 28.0, kind: 'bollard', rot: 0, scale: 1.1 },
+      { x: 37.8, y: 0, z: 36.0, kind: 'bollard', rot: 0, scale: 1.1 },
+      { x: 37.8, y: 0, z: -36.0, kind: 'bollard', rot: 0, scale: 1.1 },
+    ],
+    calloutZones,
   };
 }
 

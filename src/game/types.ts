@@ -2,7 +2,7 @@ import { ArsenalItem, GrenadeKind, WeaponCategory, WeaponSubType } from './arsen
 
 export type GameMode = 'title' | 'playing' | 'paused' | 'match_end';
 export type RoundPhase = 'buy' | 'live' | 'round_end';
-export type MapId = 'harbor' | 'desert' | 'industrial' | 'karvansara';
+export type MapId = 'harbor' | 'desert' | 'industrial' | 'karvansara' | 'nightport';
 export type BotDifficulty = 'easy' | 'medium' | 'hard' | 'pro';
 export type QualityLevel = 'low' | 'medium' | 'high';
 export type TeamId = 'blue' | 'red';

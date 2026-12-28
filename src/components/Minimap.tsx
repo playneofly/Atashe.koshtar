@@ -40,18 +40,33 @@ export function Minimap({
 
     ctx.clearRect(0, 0, size, size);
     ctx.fillStyle =
-      map.id === 'karvansara'
-        ? '#E7C58D'
-        : map.id === 'desert'
-          ? '#F0D5A8'
-          : map.id === 'industrial'
-            ? '#B0BEC5'
-            : '#E8D5B0';
+      map.id === 'nightport'
+        ? '#1C2636'
+        : map.id === 'karvansara'
+          ? '#E7C58D'
+          : map.id === 'desert'
+            ? '#F0D5A8'
+            : map.id === 'industrial'
+              ? '#B0BEC5'
+              : '#E8D5B0';
     ctx.fillRect(0, 0, size, size);
 
-    ctx.strokeStyle = 'rgba(26,24,32,0.09)';
+    // Night Port ocean apron along east edge behind ship deck
+    if (map.id === 'nightport') {
+      ctx.fillStyle = '#0D223D';
+      ctx.fillRect(toX(38), 0, size - toX(38), size);
+      // Ship hull silhouette around Bomb Site A
+      ctx.fillStyle = '#2A3B4C';
+      ctx.fillRect(toX(39), toY(-24), (map.halfSize - 37) * scale, 48 * scale);
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(toX(39), toY(-22), 12 * scale, 44 * scale);
+    }
+
+    ctx.strokeStyle = map.id === 'nightport' ? 'rgba(148,197,255,0.12)' : 'rgba(26,24,32,0.09)';
     ctx.lineWidth = 1;
-    for (let g = -24; g <= 24; g += 12) {
+    const gridStep = half > 40 ? 18 : 12;
+    for (let g = -Math.floor(half / gridStep) * gridStep; g <= half; g += gridStep) {
       ctx.beginPath();
       ctx.moveTo(toX(g), 0);
       ctx.lineTo(toX(g), size);
@@ -95,11 +110,15 @@ export function Minimap({
       if (b.kind === 'ground') continue;
       if (b.id.startsWith('kv-roof-') && !b.id.includes('par')) {
         ctx.fillStyle = 'rgba(196, 149, 86, 0.42)';
-      } else if (b.kind === 'wall') ctx.fillStyle = '#57606F';
+      } else if (b.id.startsWith('np-tunnel-ceil')) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+      } else if (b.id.startsWith('np-catwalk') || b.id.startsWith('np-crane-bridge') || b.id.startsWith('np-overlook')) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.5)';
+      } else if (b.kind === 'wall') ctx.fillStyle = map.id === 'nightport' ? '#475569' : '#57606F';
       else if (b.kind === 'bridge') ctx.fillStyle = '#2E8B99';
-      else if (b.kind === 'building') ctx.fillStyle = '#D98C3E';
-      else if (b.kind === 'container') ctx.fillStyle = '#C0392B';
-      else ctx.fillStyle = '#B87333';
+      else if (b.kind === 'building') ctx.fillStyle = map.id === 'nightport' ? '#64748B' : '#D98C3E';
+      else if (b.kind === 'container') ctx.fillStyle = map.id === 'nightport' ? '#E65100' : '#C0392B';
+      else ctx.fillStyle = map.id === 'nightport' ? '#94A3B8' : '#B87333';
 
       ctx.fillRect(toX(b.minX), toY(b.minZ), (b.maxX - b.minX) * scale, (b.maxZ - b.minZ) * scale);
     }
