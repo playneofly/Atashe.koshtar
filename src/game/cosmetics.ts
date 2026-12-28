@@ -89,6 +89,7 @@ export interface CosmeticSaveState {
   equippedCharacterId: string;
   equippedSkins: Record<string, string>; // targetId (weaponId / knifeId / grenadeId) -> skinId
   luckyDrawWonIds: string[]; // skinIds already won from Galaxy Draw (max 10, no duplicates)
+  luckyDraw2WonIds: string[]; // skinIds already won from Ember Dragon Draw (max 10, no duplicates)
   missions: Record<string, DailyMissionProgress>;
 }
 
@@ -206,9 +207,41 @@ export const KNIVES: KnifeDef[] = [
     defaultHandle: 0x3e4c3a,
     defaultAccent: 0xffd54f,
   },
+  {
+    id: 'knife_katana',
+    nameFa: 'کاتانای سامورایی',
+    shortFa: 'کاتانا',
+    codeName: 'Katana',
+    style: 'tactical',
+    slashDamage: 62,
+    stabDamage: 105,
+    backstabDamage: 190,
+    range: 2.6,
+    slashCooldown: 0.45,
+    stabCooldown: 0.85,
+    moveSpeedMult: 1.14,
+    unlockCoins: 1500,
+    defaultMetal: 0x2d3436,
+    defaultHandle: 0x8b0000,
+    defaultAccent: 0xff5252,
+  },
 ];
 
 export const CHARACTER_SKINS: CharacterSkinDef[] = [
+  {
+    id: 'char_ronin',
+    nameFa: 'رونین آتشین',
+    descFa: 'سامورایی زره‌پوش با نشان اژدهای آتشین (جایزه قرعه‌کشی اژدهای آتشین)',
+    tier: 'epic',
+    bodyColor: 0x8b0000,
+    trimColor: 0xff9f43,
+    vestColor: 0x1f0a0a,
+    sleeveColor: 0x5a1818,
+    gloveColor: 0x140606,
+    visorColor: 0xff5252,
+    unlockCoins: 0,
+    drawOnly: true,
+  },
   {
     id: 'char_classic',
     nameFa: 'سرباز آبی کلاسیک',

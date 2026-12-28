@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Award, Coins, Crosshair, LogOut, Map, Plus, Settings, Target, Users } from 'lucide-react';
 import { BuyMenu } from './components/BuyMenu';
+import { EmberDragonBanner } from './components/EmberDragonBanner';
+import { EmberDragonModal } from './components/EmberDragonModal';
 import { EquipmentModal } from './components/EquipmentModal';
 import { GalaxyDrawBanner } from './components/GalaxyDrawBanner';
 import { GalaxyDrawModal } from './components/GalaxyDrawModal';
@@ -220,6 +222,7 @@ export default function App() {
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [loadoutOpen, setLoadoutOpen] = useState(false);
   const [galaxyDrawOpen, setGalaxyDrawOpen] = useState(false);
+  const [emberDragonOpen, setEmberDragonOpen] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [redeemOpen, setRedeemOpen] = useState(false);
@@ -255,6 +258,7 @@ export default function App() {
     mapModalOpen ||
     loadoutOpen ||
     galaxyDrawOpen ||
+    emberDragonOpen ||
     missionsOpen ||
     profileOpen ||
     redeemOpen ||
@@ -905,6 +909,15 @@ export default function App() {
     applyCosmeticsUpdate(nextState, nextProfile);
   };
 
+  const handleEmberDragonSpinComplete = (nextState: CosmeticSaveState, nextCoins: number) => {
+    const nextProfile = { ...profile, coins: nextCoins };
+    setProfile(nextProfile);
+    profileRef.current = nextProfile;
+    saveProfile(nextProfile);
+    engineRef.current?.setProfile(nextProfile);
+    applyCosmeticsUpdate(nextState, nextProfile);
+  };
+
   const handleEquipWonSkin = (skin: CosmeticSkinDef) => {
     if (skin.targetType === 'character') {
       applyCosmeticsUpdate({ ...cosmetics, equippedCharacterId: skin.targetId });
@@ -995,6 +1008,7 @@ export default function App() {
         <div className="fixed inset-0 z-20 pointer-events-none flex flex-col items-center justify-between safe-hud-pad py-3 sm:py-8 px-4">
           {/* Top-Left Galaxy Draw Banner with real Mythic AWP Saturn 3D render */}
           <GalaxyDrawBanner onClick={() => setGalaxyDrawOpen(true)} />
+          <EmberDragonBanner onClick={() => setEmberDragonOpen(true)} />
 
           {/* Top-Right Signed-In Google User Card + Logout */}
           {authUser && (
