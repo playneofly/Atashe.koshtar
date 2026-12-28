@@ -47,6 +47,9 @@ import {
   calculateGentleAimAssistYawPitch,
   clampMoney,
   computeMatchWinCoins,
+  computeRefilledStock,
+  computeRoundEndFade,
+  computeRoundEndTimeScale,
   computeRoundReward,
   computeStereoPan,
   computeWeaponDamage,
@@ -62,7 +65,9 @@ import {
   rayHitWorldDistance,
   rayHitWorldWithNormal,
   resolveHorizontalCollisions,
+  RoundMvpCandidate,
   sampleFloorHeight,
+  selectRoundMvp,
 } from './rules';
 import { loadProfile, saveProfile } from './settings';
 import { createFpsTextures, FpsTextures } from './textures';
@@ -82,6 +87,8 @@ import {
   ProfileStats,
   QualityLevel,
   RED_BOT_ROSTER,
+  RoundEndReasonKind,
+  RoundEndSummary,
   RoundPhase,
   ScoreboardEntry,
   StreakBanner,
@@ -348,7 +355,11 @@ export class FpsEngine {
   private bombLedMat!: THREE.MeshBasicMaterial;
   private bombBeaconRing!: THREE.Mesh;
   private explosionShockwave: THREE.Mesh;
+  private explosionFireball!: THREE.Mesh;
+  private explosionCore!: THREE.Mesh;
+  private defuseWave!: THREE.Mesh;
   private explosionShockTimer = 0;
+  private defuseWaveTimer = 0;
 
   private readonly isSoftwareGl: boolean;
   private readonly renderer: THREE.WebGLRenderer;
@@ -449,6 +460,12 @@ export class FpsEngine {
   private roundBannerText: string | null = null;
   private roundBannerTimer = 0;
   private roundBannerWin: boolean | null = null;
+  private roundEndSummary: RoundEndSummary | null = null;
+  private roundEndElapsed = 0;
+  private roundEndFlash = 0;
+  private roundEndFlashWin = true;
+  private roundEndFade = 0;
+  private roundStats: Map<string, RoundMvpCandidate> = new Map();
   private matchRewardCoins = 0;
   private killFeedSeq = 1;
   private killFeed: KillFeedEntry[] = [];
@@ -705,11 +722,34 @@ export class FpsEngine {
     this.scene.add(this.bombMesh);
 
     this.explosionShockwave = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 18, 14),
-      new THREE.MeshBasicMaterial({ color: 0xff9f43, transparent: true, opacity: 0.72, depthWrite: false }),
+      new THREE.RingGeometry(0.72, 1.0, 32),
+      new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
+    this.explosionShockwave.rotation.x = -Math.PI / 2;
     this.explosionShockwave.visible = false;
     this.scene.add(this.explosionShockwave);
+
+    this.explosionFireball = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 18, 14),
+      new THREE.MeshBasicMaterial({ color: 0xff5a1f, transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    this.explosionFireball.visible = false;
+    this.scene.add(this.explosionFireball);
+
+    this.explosionCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.7, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    this.explosionCore.visible = false;
+    this.scene.add(this.explosionCore);
+
+    this.defuseWave = new THREE.Mesh(
+      new THREE.RingGeometry(0.6, 1.0, 32),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    this.defuseWave.rotation.x = -Math.PI / 2;
+    this.defuseWave.visible = false;
+    this.scene.add(this.defuseWave);
 
     this.applyQuality(initialSettings.quality);
     this.renderer.setSize(w, h, false);
@@ -1475,10 +1515,49 @@ export class FpsEngine {
     let s = this.stocks.get(itemId);
     if (!s) {
       const spec = getItem(itemId);
-      s = { mag: spec.magSize, reserve: spec.maxReserve };
+      s = computeRefilledStock(itemId, spec);
       this.stocks.set(itemId, s);
     }
     return s;
+  }
+
+  /** Refill magazine and reserve ammo of every carried weapon without granting free grenades. */
+  private refillCarriedWeaponStocks(): void {
+    const carriedIds: string[] = [];
+    if (this.primaryId) carriedIds.push(this.primaryId);
+    carriedIds.push(this.pistolId);
+    if (this.hasTaser) carriedIds.push('zeus_x27');
+    for (const id of carriedIds) {
+      const spec = getItem(id);
+      this.stocks.set(id, computeRefilledStock(id, spec));
+    }
+    this.reloading = false;
+    this.reloadTimer = 0;
+    this.fireCooldown = 0;
+    this.emptyClickCooldown = 0;
+    this.meleeAnimTimer = 0;
+    this.pumpTimer = 0;
+    this.switchAnim = 0;
+    this.activeGrenadeIdx = Math.min(this.activeGrenadeIdx, Math.max(0, this.grenades.length - 1));
+  }
+
+  private recordRoundStat(
+    id: string,
+    nameFa: string,
+    team: TeamId,
+    delta: { kills?: number; damage?: number; planted?: boolean; defused?: boolean },
+  ): void {
+    let cur = this.roundStats.get(id);
+    if (!cur) {
+      cur = { id, nameFa, team, kills: 0, damage: 0, planted: false, defused: false };
+      this.roundStats.set(id, cur);
+    }
+    cur.nameFa = nameFa;
+    cur.team = team;
+    if (delta.kills) cur.kills += delta.kills;
+    if (delta.damage) cur.damage += delta.damage;
+    if (delta.planted) cur.planted = true;
+    if (delta.defused) cur.defused = true;
   }
 
   private applyActiveViewModelVisibility(): void {
@@ -1516,6 +1595,12 @@ export class FpsEngine {
     this.killFeed = [];
     this.roundBannerText = null;
     this.roundBannerWin = null;
+    this.roundBannerTimer = 0;
+    this.roundEndSummary = null;
+    this.roundEndElapsed = 0;
+    this.roundEndFlash = 0;
+    this.roundEndFade = 0;
+    this.roundStats.clear();
     this.bomberTeam = getBomberTeamForRound(1);
 
     this.primaryId = null;
@@ -1574,20 +1659,31 @@ export class FpsEngine {
     this.bombMesh.visible = false;
     this.bombBeaconRing.visible = false;
     this.explosionShockwave.visible = false;
+    this.explosionFireball.visible = false;
+    this.explosionCore.visible = false;
+    this.defuseWave.visible = false;
     this.explosionShockTimer = 0;
+    this.defuseWaveTimer = 0;
+    this.roundEndSummary = null;
+    this.roundEndElapsed = 0;
+    this.roundEndFlash = 0;
+    this.roundStats.clear();
     this.roundPhase = 'buy';
     this.phaseTimer = FPS_CONSTANTS.BUY_PHASE_TIME;
     if (roleSwap) {
-      const playerIsBomber = this.bomberTeam === 'blue';
+      const playerIsBomber = this.bomberTeam === (this.onlineActive ? this.onlineMyTeam : 'blue');
       this.roundBannerText = playerIsBomber
         ? 'تعویض نقش! شما بمب‌گذار شدید'
         : 'تعویض نقش! شما خنثی‌ساز شدید';
       this.roundBannerWin = null;
+      this.roundBannerTimer = 3.2;
     } else if (!initial && isSuddenDeathRound(this.blueRounds, this.redRounds, this.roundNumber)) {
       this.roundBannerText = 'راند سرنوشت‌ساز ۵-۵! برنده قهرمان می‌شود';
       this.roundBannerWin = null;
+      this.roundBannerTimer = 3.5;
     } else {
-      this.roundBannerText = initial ? null : this.roundBannerText;
+      this.roundBannerText = null;
+      this.roundBannerTimer = 0;
     }
 
     this.damageFlash = 0;
@@ -1666,11 +1762,11 @@ export class FpsEngine {
 
     if (this.primaryId) {
       this.activeSlot = 1;
-      this.ensureStock(this.primaryId);
     } else {
       this.activeSlot = 2;
     }
-    this.ensureStock(this.pistolId);
+    // Refill magazine & reserve ammo of every carried weapon (never gives free grenades)
+    this.refillCarriedWeaponStocks();
     this.applyActiveViewModelVisibility();
 
     // Non-host online clients NEVER run bot AI, auto-buy, or random bomb carrier selection
@@ -1735,7 +1831,9 @@ export class FpsEngine {
         b.fireCooldown = 0.5 + Math.random() * 0.4;
         if (b.alive) this.botAutoBuy(b);
         const wSpec = getItem(b.weaponId);
-        if (b.ammoInMag <= 0) b.ammoInMag = wSpec.magSize;
+        // Always refill every bot's magazine at round start
+        b.ammoInMag = wSpec.magSize;
+        b.reloadTimer = 0;
         b.reloadDuration = wSpec.reloadTime;
         b.rig.setEquippedWeapon(b.weaponId, null);
         b.rig.applyAnim({
@@ -1966,28 +2064,34 @@ export class FpsEngine {
     this.emitHud(true);
   }
 
-  private endRound(winner: TeamId, reasonFa: string): void {
+  private endRound(winner: TeamId, reasonFa: string, reasonKind: RoundEndReasonKind = 'elimination'): void {
     if (this.roundPhase === 'round_end') return;
     if (this.onlineActive && !this.onlineIsHost) return;
     this.roundPhase = 'round_end';
     this.phaseTimer = FPS_CONSTANTS.ROUND_END_TIME;
-    const playerWon = winner === 'blue';
+    this.roundEndElapsed = 0;
+    this.roundEndFade = 0;
+    const myTeam = this.onlineActive ? this.onlineMyTeam : 'blue';
+    const playerWon = winner === myTeam;
+    const blueWon = winner === 'blue';
 
-    if (playerWon) {
+    if (blueWon) {
       this.blueRounds += 1;
       this.blueLossStreak = 0;
       this.redLossStreak += 1;
-      this.profile.roundsWon += 1;
-      this.onMissionEvent?.('rounds_won', 1);
     } else {
       this.redRounds += 1;
       this.redLossStreak = 0;
       this.blueLossStreak += 1;
     }
+    if (playerWon) {
+      this.profile.roundsWon += 1;
+      this.onMissionEvent?.('rounds_won', 1);
+    }
 
-    const blueBonus = computeRoundReward(playerWon, this.blueLossStreak);
-    const redBonus = computeRoundReward(!playerWon, this.redLossStreak);
-    const myBonus = this.onlineMyTeam === 'blue' ? blueBonus : redBonus;
+    const blueBonus = computeRoundReward(blueWon, this.blueLossStreak);
+    const redBonus = computeRoundReward(!blueWon, this.redLossStreak);
+    const myBonus = myTeam === 'blue' ? blueBonus : redBonus;
     this.money = clampMoney(this.money + myBonus);
     this.profile.moneyEarned += myBonus;
     this.saveCurrentProfile(false);
@@ -1995,15 +2099,38 @@ export class FpsEngine {
     this.bots.forEach((b) => {
       b.money = clampMoney(b.money + (b.team === 'blue' ? blueBonus : redBonus));
     });
+
+    const mvp = selectRoundMvp(Array.from(this.roundStats.values()), winner);
+    const summary: RoundEndSummary = {
+      winner,
+      playerWon,
+      reasonFa,
+      reasonKind,
+      blueRounds: this.blueRounds,
+      redRounds: this.redRounds,
+      blueBonus,
+      redBonus,
+      mvpNameFa: mvp.nameFa,
+      mvpTeam: mvp.team,
+      mvpKills: mvp.kills,
+      mvpDamage: mvp.damage,
+      mvpReasonFa: mvp.reasonFa,
+      moneyEarned: myBonus,
+    };
+    this.roundEndSummary = summary;
+    this.roundEndFlash = 0.85;
+    this.roundEndFlashWin = playerWon;
+
     if (this.onlineActive && this.onlineIsHost) {
       this.remotePlayers.forEach((rp) => {
         rp.money = clampMoney(rp.money + (rp.team === 'blue' ? blueBonus : redBonus));
       });
-      this.onOnlineHostAudioEvent?.({ kind: 'round_end', won: playerWon, ts: Date.now() });
+      this.onOnlineHostAudioEvent?.({ kind: 'round_end', won: blueWon, roundEndSummary: summary, ts: Date.now() });
     }
 
     this.roundBannerWin = playerWon;
-    this.roundBannerText = `${playerWon ? 'برد تیم شما!' : 'باخت راند'} · ${reasonFa} (+$${myBonus})`;
+    this.roundBannerText = null;
+    this.roundBannerTimer = 0;
     this.audio.playRoundEnd(playerWon);
     this.emitHud(true);
   }
@@ -2109,6 +2236,9 @@ export class FpsEngine {
     this.bots.forEach((b) => this.disposeObject3DResources(b.rig.root));
     this.disposeObject3DResources(this.bombMesh);
     this.disposeObject3DResources(this.explosionShockwave);
+    this.disposeObject3DResources(this.explosionFireball);
+    this.disposeObject3DResources(this.explosionCore);
+    this.disposeObject3DResources(this.defuseWave);
     if (this.titleParticles) {
       this.disposeObject3DResources(this.titleParticles);
       this.titleParticles = null;
@@ -2641,6 +2771,7 @@ export class FpsEngine {
       this.defuseProgress = migrated.defuseProgress;
       this.roundBannerText = migrated.bannerText;
       this.roundBannerWin = migrated.bannerWin;
+      this.roundEndSummary = migrated.roundEndSummary ?? null;
 
       this.bombMesh.visible = this.bombPlanted || this.bombDropped;
       if (this.bombPlanted || this.bombDropped) {
@@ -2799,6 +2930,9 @@ export class FpsEngine {
       rp.crouching = false;
       rp.fireCooldown = 0;
       rp.muzzleTimer = 0;
+      rp.activeSlot = rp.primaryId ? 1 : 2;
+      rp.weaponId = this.getRemoteActiveWeaponId(rp);
+      rp.rig.setEquippedWeapon(rp.weaponId, rp.skinId);
       rp.interpBuffer.resetTo({ ts: nowPerf, x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw, pitch: 0 });
       rp.rig.root.visible = true;
       rp.rig.root.position.set(rp.x, rp.y, rp.z);
@@ -2945,6 +3079,7 @@ export class FpsEngine {
       damage = res.hpDamage;
       hitKind = hitHead ? 'head' : 'body';
       killed = this.damageBot(hitBot, damage, hitHead, spec, rp.name, false);
+      this.recordRoundStat(rp.uid, rp.name, rp.team, { damage, kills: killed ? 1 : 0 });
       if (killed) {
         rp.kills += 1;
         if (hitHead) rp.headshots += 1;
@@ -2996,6 +3131,7 @@ export class FpsEngine {
         });
         this.onOnlineHostKillEvent?.(kEv);
       }
+      this.recordRoundStat(rp.uid, rp.name, rp.team, { damage, kills: killed ? 1 : 0 });
     } else if (hitRemote) {
       const res = computeWeaponDamage(spec.id, hitHead, bestDist, hitRemote.armor, hitRemote.hasHelmet);
       hitRemote.armor = Math.max(0, hitRemote.armor - res.armorDamage);
@@ -3018,6 +3154,8 @@ export class FpsEngine {
         hitRemote.hasHelmet = false;
         hitRemote.hasDefuseKit = false;
         hitRemote.hasTaser = false;
+        hitRemote.grenadeCount = 0;
+        hitRemote.activeSlot = 2;
         hitRemote.rig.root.visible = false;
         rp.kills += 1;
         if (hitHead) rp.headshots += 1;
@@ -3044,6 +3182,7 @@ export class FpsEngine {
         });
         this.onOnlineHostKillEvent?.(kEv);
       }
+      this.recordRoundStat(rp.uid, rp.name, rp.team, { damage, kills: killed ? 1 : 0 });
     }
 
     const rpSkin = rp.skinId ? SKIN_MAP[rp.skinId] ?? null : null;
@@ -3110,7 +3249,9 @@ export class FpsEngine {
       const h = rayHitTarget(rp.x, rp.y + 1.3, rp.z, ndx, ndy, ndz, b.x, b.y, b.z, meleeRange);
       if (h) {
         const spec = getItem('glock18');
-        if (this.damageBot(b, 55, false, spec, rp.name, false)) {
+        const killed = this.damageBot(b, 55, false, spec, rp.name, false);
+        this.recordRoundStat(rp.uid, rp.name, rp.team, { damage: 55, kills: killed ? 1 : 0 });
+        if (killed) {
           rp.kills += 1;
           rp.money = clampMoney(rp.money + 1500);
         }
@@ -3123,12 +3264,22 @@ export class FpsEngine {
       const h = rayHitTarget(rp.x, rp.y + 1.3, rp.z, ndx, ndy, ndz, other.x, other.y, other.z, meleeRange);
       if (h) {
         other.hp = Math.max(0, other.hp - 55);
-        if (other.hp <= 0) {
+        const killed = other.hp <= 0;
+        this.recordRoundStat(rp.uid, rp.name, rp.team, { damage: 55, kills: killed ? 1 : 0 });
+        if (killed) {
           other.alive = false;
           other.deaths += 1;
+          other.primaryId = null;
+          other.armor = 0;
+          other.hasHelmet = false;
+          other.hasDefuseKit = false;
+          other.hasTaser = false;
+          other.grenadeCount = 0;
+          other.activeSlot = 2;
           other.rig.root.visible = false;
           rp.kills += 1;
           rp.money = clampMoney(rp.money + 1500);
+          this.handleBombCarrierDeath(other.uid, other.x, other.y, other.z);
         }
         return;
       }
@@ -3273,6 +3424,7 @@ export class FpsEngine {
     this.lastAuthSnapshot = snapshot;
 
     const roundChanged = snapshot.roundNumber !== this.roundNumber;
+    const prevPhase = this.roundPhase;
     this.roundNumber = snapshot.roundNumber;
     this.roundPhase = snapshot.phase;
     this.phaseTimer = snapshot.phaseTimer;
@@ -3293,6 +3445,24 @@ export class FpsEngine {
     this.defuseProgress = snapshot.defuseProgress;
     this.roundBannerText = snapshot.bannerText;
     this.roundBannerWin = snapshot.bannerWin;
+    if (snapshot.phase === 'round_end' && snapshot.roundEndSummary) {
+      const s = snapshot.roundEndSummary;
+      const myWon = s.winner === this.onlineMyTeam;
+      this.roundEndSummary = {
+        ...s,
+        playerWon: myWon,
+        moneyEarned: this.onlineMyTeam === 'blue' ? s.blueBonus : s.redBonus,
+      };
+      if (prevPhase !== 'round_end') {
+        this.roundEndElapsed = 0;
+        this.roundEndFlash = 0.85;
+        this.roundEndFlashWin = myWon;
+        this.audio.playRoundEnd(myWon);
+      }
+    } else if (snapshot.phase !== 'round_end') {
+      this.roundEndSummary = null;
+      this.roundEndElapsed = 0;
+    }
 
     this.bombMesh.visible = this.bombPlanted || this.bombDropped;
     if (this.bombPlanted || this.bombDropped) {
@@ -3340,6 +3510,22 @@ export class FpsEngine {
         this.spectating = false;
         this.spectateDelayTimer = 0;
         this.clearBuyFreezeInputs();
+        if (roundChanged) {
+          if (myAuth.grenadeCount < this.grenades.length) {
+            this.grenades.length = Math.max(0, myAuth.grenadeCount);
+          }
+          this.activeSlot = this.primaryId ? 1 : 2;
+          this.clearActiveHazards();
+          this.refillCarriedWeaponStocks();
+          this.roundEndFade = 0;
+          this.explosionShockTimer = 0;
+          this.defuseWaveTimer = 0;
+          this.explosionShockwave.visible = false;
+          this.explosionFireball.visible = false;
+          this.explosionCore.visible = false;
+          this.defuseWave.visible = false;
+          this.applyActiveViewModelVisibility();
+        }
       } else if (myAuth.alive && this.roundPhase === 'live') {
         const spec = getItem(this.getActiveItemId());
         const rec = reconcilePrediction(
@@ -3574,11 +3760,33 @@ export class FpsEngine {
     if (!this.onlineActive || this.onlineIsHost) return;
     if (event.kind === 'round_start') {
       this.clearBuyFreezeInputs();
+      this.roundEndSummary = null;
       this.audio.playRoundStart();
     } else if (event.kind === 'round_end') {
-      this.audio.playRoundEnd(Boolean(event.won));
+      if (event.roundEndSummary) {
+        const s = event.roundEndSummary;
+        const myWon = s.winner === this.onlineMyTeam;
+        this.roundEndSummary = {
+          ...s,
+          playerWon: myWon,
+          moneyEarned: this.onlineMyTeam === 'blue' ? s.blueBonus : s.redBonus,
+        };
+        this.roundEndElapsed = 0;
+        this.roundEndFlash = 0.85;
+        this.roundEndFlashWin = myWon;
+        this.audio.playRoundEnd(myWon);
+      } else {
+        const myWon = Boolean(event.won) === (this.onlineMyTeam === 'blue');
+        this.roundEndElapsed = 0;
+        this.roundEndFlash = 0.85;
+        this.roundEndFlashWin = myWon;
+        this.audio.playRoundEnd(myWon);
+      }
     } else if (event.kind === 'bomb_planted') {
       this.audio.playBombPlanted();
+    } else if (event.kind === 'bomb_defused') {
+      const site = this.map.bombSites.find((s) => s.id === event.siteId) ?? this.map.bombSites[0];
+      this.triggerDefuseEffect(site);
     } else if (event.kind === 'bomb_exploded') {
       const site = this.map.bombSites.find((s) => s.id === event.siteId) ?? this.map.bombSites[0];
       this.triggerBigBombExplosion(site);
@@ -3710,6 +3918,7 @@ export class FpsEngine {
       defuseProgress: this.defuseProgress,
       bannerText: this.roundBannerText,
       bannerWin: this.roundBannerWin,
+      roundEndSummary: this.roundEndSummary,
       players,
       bots,
       ts: Date.now(),
@@ -3840,8 +4049,10 @@ export class FpsEngine {
     this.scopeZoomLevel = 0;
     this.spectateDelayTimer = 2.0;
     this.spectating = false;
-    this.roundBannerText = null;
-    this.roundBannerTimer = 0;
+    if (this.roundPhase !== 'round_end') {
+      this.roundBannerText = null;
+      this.roundBannerTimer = 0;
+    }
     // Dying loses weapons and armor (money is always preserved)
     this.primaryId = null;
     this.hasTaser = false;
@@ -4172,13 +4383,16 @@ export class FpsEngine {
       this.updateMatch(dt);
     }
 
-    this.karvansaraVisuals?.update(dt);
-    this.nightPortVisuals?.update(dt);
-    this.updateTracers(dt);
-    this.updateParticles(dt);
-    this.updateShells(dt);
-    this.updateBursts(dt);
-    this.updateSkinHalos(dt);
+    const fxDt = this.mode === 'playing' && this.roundPhase === 'round_end'
+      ? dt * computeRoundEndTimeScale(this.roundEndElapsed)
+      : dt;
+    this.karvansaraVisuals?.update(fxDt);
+    this.nightPortVisuals?.update(fxDt);
+    this.updateTracers(fxDt);
+    this.updateParticles(fxDt);
+    this.updateShells(fxDt);
+    this.updateBursts(fxDt);
+    this.updateSkinHalos(fxDt);
     this.renderer.render(this.scene, this.camera);
 
     this.hudTimer += dt;
@@ -4205,19 +4419,51 @@ export class FpsEngine {
     this.shellDropCooldown = Math.max(0, this.shellDropCooldown - dt);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.1);
     this.flashBlind = Math.max(0, this.flashBlind - dt * 0.55);
-    this.screenShake = Math.max(0, this.screenShake - dt * 3.2);
+    this.screenShake = Math.max(0, this.screenShake - dt * 2.1);
+    this.roundEndFlash = Math.max(0, this.roundEndFlash - dt * 1.45);
 
     const isSimAuthority = !this.onlineActive || this.onlineIsHost;
-    if (isSimAuthority) {
+    if (isSimAuthority || this.roundPhase === 'round_end') {
       this.phaseTimer = Math.max(0, this.phaseTimer - dt);
     }
 
+    if (this.roundPhase === 'round_end') {
+      this.roundEndElapsed += dt;
+      this.roundEndFade = computeRoundEndFade(this.phaseTimer, 0.65);
+    } else if (this.roundEndFade > 0) {
+      this.roundEndFade = Math.max(0, this.roundEndFade - dt * 2.8);
+    }
+
+    const simDt = this.roundPhase === 'round_end'
+      ? dt * computeRoundEndTimeScale(this.roundEndElapsed)
+      : dt;
+
     if (this.explosionShockTimer > 0) {
-      this.explosionShockTimer -= dt;
-      const p = Math.max(0, 1 - this.explosionShockTimer / 0.85);
-      this.explosionShockwave.scale.setScalar(1 + p * 16);
-      (this.explosionShockwave.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.72 * (1 - p));
-      if (this.explosionShockTimer <= 0) this.explosionShockwave.visible = false;
+      this.explosionShockTimer -= simDt;
+      const p = Math.max(0, 1 - this.explosionShockTimer / 1.15);
+      const eased = 1 - Math.pow(1 - p, 2.2);
+      this.explosionShockwave.scale.setScalar(1 + eased * 24);
+      (this.explosionShockwave.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.88 * (1 - p));
+      this.explosionFireball.scale.setScalar(1.2 + eased * 9.5);
+      this.explosionFireball.position.y = Math.max(1.2, this.explosionShockwave.position.y + 0.6 + eased * 5.2);
+      (this.explosionFireball.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.92 * Math.pow(1 - p, 1.35));
+      this.explosionCore.scale.setScalar(0.9 + eased * 6.5);
+      this.explosionCore.position.y = this.explosionFireball.position.y;
+      (this.explosionCore.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.96 * Math.pow(1 - p, 1.9));
+      if (this.explosionShockTimer <= 0) {
+        this.explosionShockwave.visible = false;
+        this.explosionFireball.visible = false;
+        this.explosionCore.visible = false;
+      }
+    }
+
+    if (this.defuseWaveTimer > 0) {
+      this.defuseWaveTimer -= dt;
+      const p = Math.max(0, 1 - this.defuseWaveTimer / 1.1);
+      const eased = 1 - Math.pow(1 - p, 2.0);
+      this.defuseWave.scale.setScalar(1 + eased * 13);
+      (this.defuseWave.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 * (1 - p));
+      if (this.defuseWaveTimer <= 0) this.defuseWave.visible = false;
     }
 
     if (isSimAuthority) {
@@ -4226,6 +4472,7 @@ export class FpsEngine {
           this.roundPhase = 'live';
           this.phaseTimer = FPS_CONSTANTS.LIVE_ROUND_TIME;
           this.roundBannerText = null;
+          this.roundBannerTimer = 0;
           this.clearBuyFreezeInputs();
           this.audio.playRoundStart();
           if (this.onlineActive && this.onlineIsHost) {
@@ -4253,6 +4500,7 @@ export class FpsEngine {
             this.audio.playSwitch();
             this.roundBannerText = 'شما بمب را برداشتید!';
             this.roundBannerWin = true;
+            this.roundBannerTimer = 2.5;
           } else {
             let pickedByRemote = false;
             if (this.onlineActive) {
@@ -4397,17 +4645,34 @@ export class FpsEngine {
             this.defuseProgress += dt / getDefuseDuration(this.hasDefuseKit);
             if (this.defuseProgress >= 1) {
               this.onMissionEvent?.('bomb_actions', 1);
-              this.endRound(defuserTeam, 'بمب خنثی شد');
+              const myId = this.onlineActive ? this.onlineMyUid : 'player';
+              const myName = this.onlineActive ? this.onlineMyName : 'شما';
+              this.recordRoundStat(myId, myName, this.onlineMyTeam, { defused: true });
+              this.triggerDefuseEffect(site);
+              if (this.onlineActive && this.onlineIsHost) {
+                this.onOnlineHostAudioEvent?.({ kind: 'bomb_defused', siteId: site.id, ts: Date.now() });
+              }
+              this.endRound(defuserTeam, 'بمب خنثی شد', 'bomb_defused');
             }
           } else if (remoteDefuser) {
             this.defuseProgress += dt / getDefuseDuration(remoteDefuser.hasDefuseKit);
             if (this.defuseProgress >= 1) {
-              this.endRound(defuserTeam, `${remoteDefuser.name} بمب را خنثی کرد`);
+              this.recordRoundStat(remoteDefuser.uid, remoteDefuser.name, remoteDefuser.team, { defused: true });
+              this.triggerDefuseEffect(site);
+              if (this.onlineActive && this.onlineIsHost) {
+                this.onOnlineHostAudioEvent?.({ kind: 'bomb_defused', siteId: site.id, ts: Date.now() });
+              }
+              this.endRound(defuserTeam, `${remoteDefuser.name} بمب را خنثی کرد`, 'bomb_defused');
             }
           } else if (defusingBot) {
             this.defuseProgress += dt / getDefuseDuration(defusingBot.hasDefuseKit);
             if (this.defuseProgress >= 1) {
-              this.endRound(defuserTeam, `${defusingBot.nameFa} بمب را خنثی کرد`);
+              this.recordRoundStat(defusingBot.id, defusingBot.nameFa, defusingBot.team, { defused: true });
+              this.triggerDefuseEffect(site);
+              if (this.onlineActive && this.onlineIsHost) {
+                this.onOnlineHostAudioEvent?.({ kind: 'bomb_defused', siteId: site.id, ts: Date.now() });
+              }
+              this.endRound(defuserTeam, `${defusingBot.nameFa} بمب را خنثی کرد`, 'bomb_defused');
             }
           } else {
             this.defuseProgress = 0;
@@ -4418,11 +4683,11 @@ export class FpsEngine {
             if (this.onlineActive && this.onlineIsHost) {
               this.onOnlineHostAudioEvent?.({ kind: 'bomb_exploded', siteId: site.id, ts: Date.now() });
             }
-            this.endRound(this.bomberTeam, 'بمب منفجر شد');
+            this.endRound(this.bomberTeam, 'بمب منفجر شد', 'bomb_exploded');
           }
         } else if (this.phaseTimer <= 0) {
           const defuserTeam: TeamId = this.bomberTeam === 'red' ? 'blue' : 'red';
-          this.endRound(defuserTeam, 'پایان زمان');
+          this.endRound(defuserTeam, 'پایان زمان', 'time_out');
         }
 
         // Team elimination checks (respecting bomber/defuser swap & online remote players!)
@@ -4443,9 +4708,9 @@ export class FpsEngine {
           if (this.onlineActive && this.remotePlayers.size === 0 && !this.onlineFillBots) {
             // Solo test online lobby with bots disabled: keep round live
           } else if (defuserAlive === 0) {
-            this.endRound(this.bomberTeam, defuserTeam === 'red' ? 'حذف تیم حریف' : 'حذف تیم شما');
+            this.endRound(this.bomberTeam, defuserTeam === 'red' ? 'حذف تیم حریف' : 'حذف تیم شما', 'elimination');
           } else if (bomberAlive === 0 && !this.bombPlanted) {
-            this.endRound(defuserTeam, this.bomberTeam === 'red' ? 'حذف تیم بمب‌گذار' : 'حذف تیم شما');
+            this.endRound(defuserTeam, this.bomberTeam === 'red' ? 'حذف تیم بمب‌گذار' : 'حذف تیم شما', 'elimination');
           }
         }
       } else if (this.roundPhase === 'round_end') {
@@ -4465,6 +4730,9 @@ export class FpsEngine {
             document.exitPointerLock?.();
             this.handleBlur();
             this.audio.playMatchEnd(won);
+            this.roundEndFade = 0;
+            this.roundEndFlash = 0;
+            this.roundEndSummary = null;
             this.setMode('match_end');
             return;
           }
@@ -4548,46 +4816,109 @@ export class FpsEngine {
     this.bombBeaconRing.visible = false;
     for (const b of this.bots) b.rig.setCarryingBomb(false);
     this.audio.playBombPlanted();
-    if (planterName === 'شما') this.onMissionEvent?.('bomb_actions', 1);
+    if (planterName === 'شما' || (this.onlineActive && planterName === this.onlineMyName)) {
+      this.onMissionEvent?.('bomb_actions', 1);
+      this.recordRoundStat(this.onlineActive ? this.onlineMyUid : 'player', planterName, this.bomberTeam, { planted: true });
+    } else {
+      const botPlanter = this.bots.find((b) => b.nameFa === planterName && b.team === this.bomberTeam);
+      if (botPlanter) this.recordRoundStat(botPlanter.id, botPlanter.nameFa, botPlanter.team, { planted: true });
+      else {
+        for (const rp of this.remotePlayers.values()) {
+          if (rp.name === planterName && rp.team === this.bomberTeam) {
+            this.recordRoundStat(rp.uid, rp.name, rp.team, { planted: true });
+            break;
+          }
+        }
+      }
+    }
     this.roundBannerText = `${planterName} بمب را در سایت ${site.id} کار گذاشت!`;
-    this.roundBannerWin = this.bomberTeam === 'blue';
+    this.roundBannerWin = this.bomberTeam === (this.onlineActive ? this.onlineMyTeam : 'blue');
+    this.roundBannerTimer = 2.5;
     this.emitHud(true);
+  }
+
+  private triggerDefuseEffect(site: { x: number; y: number; z: number }): void {
+    this.audio.playBombDefused();
+    this.bombMesh.visible = false;
+    this.bombBeaconRing.visible = false;
+    this.bombLedMat.color.setHex(0x38bdf8);
+    this.defuseWave.position.set(site.x, site.y + 0.18, site.z);
+    this.defuseWave.scale.setScalar(1);
+    this.defuseWave.visible = true;
+    this.defuseWaveTimer = 1.1;
+    this.spawnParticles(site.x, site.y + 0.55, site.z, 34, 0x38bdf8, 9.5);
+    this.spawnParticles(site.x, site.y + 0.85, site.z, 22, 0xe0f2fe, 6.5);
   }
 
   private triggerBigBombExplosion(site: { x: number; y: number; z: number }): void {
     const pan = computeStereoPan(this.px, this.pz, this.yaw, site.x, site.z);
     this.audio.playBombExplosion(pan);
     this.bombMesh.visible = false;
-    this.explosionShockwave.position.set(site.x, site.y + 0.5, site.z);
+    this.explosionShockwave.position.set(site.x, site.y + 0.25, site.z);
     this.explosionShockwave.scale.setScalar(1);
     this.explosionShockwave.visible = true;
-    this.explosionShockTimer = 0.85;
-    this.screenShake = 1.0;
+    this.explosionFireball.position.set(site.x, site.y + 1.4, site.z);
+    this.explosionFireball.scale.setScalar(1.2);
+    this.explosionFireball.visible = true;
+    this.explosionCore.position.set(site.x, site.y + 1.4, site.z);
+    this.explosionCore.scale.setScalar(0.9);
+    this.explosionCore.visible = true;
+    this.explosionShockTimer = 1.15;
+    this.screenShake = 1.6;
 
-    // Multi-layered fireball + debris cloud
-    this.spawnParticles(site.x, site.y + 1.0, site.z, 48, 0xff6b35, 16);
-    this.spawnParticles(site.x, site.y + 1.8, site.z, 36, 0xffd54f, 13);
-    this.spawnParticles(site.x, site.y + 2.4, site.z, 32, 0x3d3d3d, 9.5);
-    this.spawnCartoonBurst(site.x, site.y + 2.2, site.z, true);
+    // Multi-layered massive fireball + debris + smoke column
+    this.spawnParticles(site.x, site.y + 1.2, site.z, 56, 0xff5a1f, 20);
+    this.spawnParticles(site.x, site.y + 2.2, site.z, 44, 0xffd54f, 16);
+    this.spawnParticles(site.x, site.y + 3.0, site.z, 38, 0x3d3d3d, 11.5);
+    this.spawnCartoonBurst(site.x, site.y + 2.6, site.z, true);
 
-    const blastSpec = getItem('he_grenade');
-    for (const b of this.bots) {
-      if (!b.alive) continue;
-      const d = Math.hypot(b.x - site.x, b.z - site.z);
-      if (d < 16) {
-        const dmg = Math.round(220 * (1 - d / 17.5));
-        this.damageBot(b, dmg, false, blastSpec, 'بمب C4', false);
+    const isAuthority = !this.onlineActive || this.onlineIsHost;
+    if (isAuthority) {
+      const blastSpec = getItem('he_grenade');
+      for (const b of this.bots) {
+        if (!b.alive) continue;
+        const d = Math.hypot(b.x - site.x, b.z - site.z);
+        if (d < 20) {
+          const dmg = Math.round(240 * (1 - d / 21));
+          this.damageBot(b, dmg, false, blastSpec, 'بمب C4', false);
+        }
+      }
+      if (this.onlineActive && this.onlineIsHost) {
+        this.remotePlayers.forEach((rp) => {
+          if (!rp.alive) return;
+          const d = Math.hypot(rp.x - site.x, rp.z - site.z);
+          if (d < 20) {
+            const dmg = Math.round(220 * (1 - d / 21));
+            rp.hp = Math.max(0, rp.hp - dmg);
+            this.onOnlineHostAudioEvent?.({ kind: 'hurt', targetUid: rp.uid, damage: dmg, ts: Date.now() });
+            if (rp.hp <= 0) {
+              rp.alive = false;
+              rp.deaths += 1;
+              rp.primaryId = null;
+              rp.armor = 0;
+              rp.hasHelmet = false;
+              rp.hasDefuseKit = false;
+              rp.hasTaser = false;
+              rp.grenadeCount = 0;
+              rp.activeSlot = 2;
+            }
+          }
+        });
       }
     }
     if (this.alive) {
       const dp = Math.hypot(this.px - site.x, this.pz - site.z);
-      if (dp < 16) {
-        const pDmg = Math.round(200 * (1 - dp / 17.5));
-        this.hp = Math.max(0, this.hp - pDmg);
-        this.damageFlash = 1.0;
-        if (this.hp <= 0) {
-          this.handlePlayerDeath();
+      if (dp < 20) {
+        if (isAuthority) {
+          const pDmg = Math.round(220 * (1 - dp / 21));
+          this.hp = Math.max(0, this.hp - pDmg);
+          if (this.hp <= 0) {
+            this.handlePlayerDeath();
+          }
         }
+        this.damageFlash = 1.0;
+      } else {
+        this.damageFlash = Math.max(this.damageFlash, 0.45);
       }
     }
   }
@@ -4943,11 +5274,11 @@ export class FpsEngine {
     if (Math.abs(this.reconOffsetY) < 0.002) this.reconOffsetY = 0;
     if (Math.abs(this.reconOffsetZ) < 0.002) this.reconOffsetZ = 0;
 
-    const shakeAmt = this.screenShake * 0.022;
+    const shakeAmt = this.screenShake * (this.screenShake > 0.65 ? 0.048 : 0.022);
     this.camera.position.set(
-      this.px + this.reconOffsetX,
-      this.py + this.eyeY + this.reconOffsetY,
-      this.pz + this.reconOffsetZ,
+      this.px + this.reconOffsetX + (Math.random() - 0.5) * shakeAmt * 2.2,
+      this.py + this.eyeY + this.reconOffsetY + (Math.random() - 0.5) * shakeAmt * 1.6,
+      this.pz + this.reconOffsetZ + (Math.random() - 0.5) * shakeAmt * 2.2,
     );
     this.camera.rotation.set(
       THREE.MathUtils.clamp(this.pitch + this.recoilPitchRecover + (Math.random() - 0.5) * shakeAmt, -1.45, 1.45),
@@ -5181,13 +5512,20 @@ export class FpsEngine {
         hitRemote.armor = Math.max(0, hitRemote.armor - armorDamage);
         hitRemote.hp = Math.max(0, hitRemote.hp - hpDamage);
         totalDamage += hpDamage;
+        const remoteKilled = hitRemote.hp <= 0;
+        this.recordRoundStat(
+          this.onlineActive ? this.onlineMyUid : 'player',
+          this.onlineActive ? this.onlineMyName : 'شما',
+          this.onlineActive ? this.onlineMyTeam : 'blue',
+          { damage: hpDamage, kills: remoteKilled ? 1 : 0 },
+        );
         this.onOnlineHostAudioEvent?.({
           kind: 'hurt',
           targetUid: hitRemote.uid,
           damage: hpDamage,
           ts: Date.now(),
         });
-        if (hitRemote.hp <= 0) {
+        if (remoteKilled) {
           anyKill = true;
           hitRemote.alive = false;
           hitRemote.deaths += 1;
@@ -5196,6 +5534,8 @@ export class FpsEngine {
           hitRemote.hasHelmet = false;
           hitRemote.hasDefuseKit = false;
           hitRemote.hasTaser = false;
+          hitRemote.grenadeCount = 0;
+          hitRemote.activeSlot = 2;
           hitRemote.rig.root.visible = false;
           this.kills += 1;
           if (hitHead) this.headshots += 1;
@@ -5545,6 +5885,16 @@ export class FpsEngine {
   ): boolean {
     if (!bot.alive) return false;
     bot.hp -= dmg;
+    if (killerIsPlayer) {
+      this.recordRoundStat(
+        this.onlineActive ? this.onlineMyUid : 'player',
+        this.onlineActive ? this.onlineMyName : 'شما',
+        this.onlineActive ? this.onlineMyTeam : 'blue',
+        { damage: Math.max(0, dmg) },
+      );
+    } else if (killerBot) {
+      this.recordRoundStat(killerBot.id, killerBot.nameFa, killerBot.team, { damage: Math.max(0, dmg) });
+    }
     bot.flashTimer = 0.08;
     bot.hitReact = 1.0;
     bot.spottedTimer = 3.2;
@@ -5574,6 +5924,12 @@ export class FpsEngine {
       if (killerIsPlayer) {
         this.kills += 1;
         this.roundKillStreak += 1;
+        this.recordRoundStat(
+          this.onlineActive ? this.onlineMyUid : 'player',
+          this.onlineActive ? this.onlineMyName : 'شما',
+          this.onlineActive ? this.onlineMyTeam : 'blue',
+          { kills: 1 },
+        );
         this.money = clampMoney(this.money + spec.killReward);
         this.profile.kills += 1;
         this.profile.moneyEarned += spec.killReward;
@@ -5612,6 +5968,7 @@ export class FpsEngine {
         }
       } else if (killerBot) {
         killerBot.kills += 1;
+        this.recordRoundStat(killerBot.id, killerBot.nameFa, killerBot.team, { kills: 1 });
         killerBot.money = clampMoney(killerBot.money + spec.killReward);
         if (headshot) killerBot.headshots += 1;
       }
@@ -7133,6 +7490,10 @@ export class FpsEngine {
       phaseTimer: this.phaseTimer,
       roundBannerText: this.roundBannerText,
       roundBannerWin: this.roundBannerWin,
+      roundEndSummary: this.roundEndSummary,
+      roundEndFlash: this.roundEndFlash,
+      roundEndFlashWin: this.roundEndFlashWin,
+      roundEndFade: this.roundEndFade,
       money: this.money,
       armor: currentSpectated ? Math.round(currentSpectated.armor) : currentSpecRemote ? Math.round(currentSpecRemote.armor) : Math.round(this.armor),
       hasHelmet: currentSpectated ? currentSpectated.hasHelmet : currentSpecRemote ? currentSpecRemote.hasHelmet : this.hasHelmet,

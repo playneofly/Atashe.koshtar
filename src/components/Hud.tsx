@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, ListOrdered, Pause, Play, Settings, ShoppingCart, Volume2, VolumeX } from 'lucide-react';
+import { Award, Clock, Eye, Flame, ListOrdered, Pause, Play, Settings, ShieldCheck, ShoppingCart, Volume2, VolumeX } from 'lucide-react';
 import { getItem } from '../game/arsenal';
 import { getKnifeDef } from '../game/cosmetics';
 import { formatMoneyFa, formatTimeFa, toFaDigits } from '../game/rules';
@@ -188,6 +188,118 @@ export function Hud({
         />
       )}
 
+      {/* Round-End Winner-Colour Flash */}
+      {hud.roundEndFlash > 0.02 && (
+        <div
+          className="fixed inset-0 z-[36] pointer-events-none"
+          style={{
+            background: hud.roundEndFlashWin
+              ? `radial-gradient(circle at center, rgba(56, 189, 248, ${Math.min(0.45, hud.roundEndFlash * 0.45)}) 0%, rgba(16, 185, 129, ${Math.min(0.55, hud.roundEndFlash * 0.52)}) 100%)`
+              : `radial-gradient(circle at center, rgba(251, 146, 60, ${Math.min(0.4, hud.roundEndFlash * 0.4)}) 0%, rgba(239, 68, 68, ${Math.min(0.55, hud.roundEndFlash * 0.55)}) 100%)`,
+          }}
+        />
+      )}
+
+      {/* Big Persian Round-End Feedback Banner (5s phase) */}
+      {hud.roundPhase === 'round_end' && hud.roundEndSummary && (() => {
+        const s = hud.roundEndSummary;
+        const winColor = s.playerWon ? '#2ED573' : '#FF5252';
+        const teamBg = s.winner === 'blue' ? 'from-[#0C2D48]/95 via-[#0F172A]/95 to-[#0B1E36]/95' : 'from-[#450A0A]/95 via-[#18181B]/95 to-[#3B0A0A]/95';
+        const borderClass = s.winner === 'blue' ? 'border-[#38BDF8]' : 'border-[#FF5252]';
+        const teamLabel = s.winner === 'blue' ? 'برد تیم آبی!' : 'برد تیم قرمز!';
+        const pctLeft = Math.max(0, Math.min(100, (hud.phaseTimer / 5.0) * 100));
+        return (
+          <div
+            data-testid="round-end-banner"
+            className="fixed inset-x-0 top-[14%] sm:top-[17%] z-[42] flex justify-center px-3 pointer-events-none"
+          >
+            <div
+              className={`w-full max-w-[390px] sm:max-w-[440px] rounded-2xl border-2 ${borderClass} bg-gradient-to-br ${teamBg} text-white shadow-[0_18px_50px_rgba(0,0,0,0.68)] overflow-hidden`}
+            >
+              <div className="px-4 pt-3.5 pb-3 flex flex-col items-center text-center gap-1.5">
+                <div
+                  className="px-3 py-0.5 rounded-full text-[11px] font-black tracking-wide"
+                  style={{ backgroundColor: s.playerWon ? 'rgba(46,213,115,0.22)' : 'rgba(255,82,82,0.22)', color: winColor, border: `1px solid ${winColor}` }}
+                >
+                  {s.playerWon ? 'پیروزی در این راند' : 'شکست در این راند'}
+                </div>
+
+                <div
+                  className="text-2xl sm:text-3xl font-black leading-tight"
+                  style={{ color: s.winner === 'blue' ? '#7DD3FC' : '#FCA5A5', textShadow: '0 2px 14px rgba(0,0,0,0.7)' }}
+                >
+                  {teamLabel}
+                </div>
+
+                <div
+                  className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-lg text-xs font-black border ${
+                    s.reasonKind === 'bomb_defused'
+                      ? 'bg-[#0EA5E9]/25 border-[#38BDF8]/80 text-[#BAE6FD]'
+                      : s.reasonKind === 'bomb_exploded'
+                        ? 'bg-[#F97316]/25 border-[#FB923C]/80 text-[#FED7AA]'
+                        : 'bg-white/10 border-white/25 text-white'
+                  }`}
+                >
+                  {s.reasonKind === 'bomb_defused' && <ShieldCheck className="w-3.5 h-3.5 text-[#38BDF8]" />}
+                  {s.reasonKind === 'bomb_exploded' && <Flame className="w-3.5 h-3.5 text-[#FB923C]" />}
+                  {s.reasonKind === 'time_out' && <Clock className="w-3.5 h-3.5 text-[#FFD54F]" />}
+                  <span>{s.reasonFa}</span>
+                </div>
+
+                <div dir="ltr" className="flex items-center justify-center gap-4 my-1 text-2xl sm:text-3xl font-black tabular-nums">
+                  <span className="text-[#4FC3F7]">{toFaDigits(s.blueRounds)}</span>
+                  <span className="text-white/40 text-lg">–</span>
+                  <span className="text-[#FF5252]">{toFaDigits(s.redRounds)}</span>
+                </div>
+
+                <div className="w-full grid grid-cols-2 gap-2 mt-0.5">
+                  <div className="rounded-xl bg-black/35 border border-white/15 px-2.5 py-1.5 flex flex-col items-center">
+                    <span className="text-[9px] font-black text-[#FFD54F] flex items-center gap-1">
+                      <Award className="w-3 h-3" />
+                      MVP راند
+                    </span>
+                    <span className="text-xs sm:text-sm font-black text-white truncate max-w-full mt-0.5">
+                      {s.mvpNameFa}
+                    </span>
+                    <span className="text-[10px] font-bold text-white/70 truncate max-w-full">
+                      {s.mvpReasonFa}
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl bg-black/35 border border-white/15 px-2.5 py-1.5 flex flex-col items-center justify-center">
+                    <span className="text-[9px] font-black text-white/70">پاداش راند</span>
+                    <span className="text-base sm:text-lg font-black text-[#2ED573] tabular-nums mt-0.5">
+                      +{formatMoneyFa(s.moneyEarned)}
+                    </span>
+                    <span className="text-[9px] font-bold text-white/55 tabular-nums">
+                      راند بعدی: {toFaDigits(Math.max(1, Math.ceil(hud.phaseTimer)))}ث
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="w-full h-1.5 bg-black/45">
+                <div
+                  className="h-full transition-all duration-100 ease-linear"
+                  style={{
+                    width: `${pctLeft}%`,
+                    backgroundColor: s.winner === 'blue' ? '#38BDF8' : '#FF5252',
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Short dark fade transition into the next round */}
+      {hud.roundEndFade > 0.01 && (
+        <div
+          className="fixed inset-0 z-[50] pointer-events-none bg-[#060B14]"
+          style={{ opacity: Math.min(0.95, hud.roundEndFade) }}
+        />
+      )}
+
       {/* TOP LEFT (physical): Round radar + small icon row beside it */}
       <div
         dir="ltr"
@@ -338,8 +450,8 @@ export function Hud({
           <AlivePips count={hud.redAlive} colorClass="bg-[#FF5252]" align="left" />
         </div>
 
-        {/* Single-line auto-hiding announcement banner under score bar */}
-        {hud.roundBannerText && (
+        {/* Single-line auto-hiding announcement banner under score bar (hidden during big round-end banner) */}
+        {hud.roundBannerText && !(hud.roundPhase === 'round_end' && hud.roundEndSummary) && (
           <div
             className={`px-3 py-0.5 rounded-md text-[10px] sm:text-xs font-black text-white shadow whitespace-nowrap pointer-events-none ${
               hud.roundBannerWin ? 'bg-[#2ED573]/90' : 'bg-[#FF5252]/90'

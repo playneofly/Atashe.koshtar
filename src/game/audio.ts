@@ -477,8 +477,32 @@ export class FpsAudio {
     if (!ctx) return;
     const t = ctx.currentTime;
     const out = this.getOutput(ctx);
-    const seq = won ? [523, 659, 784] : [330, 294, 220];
-    seq.forEach((f, i) => this.toneOut(ctx, out, t + i * 0.11, 'triangle', f, f * 1.01, 0.24, 0.16));
+    if (won) {
+      // Crisp triumphant brassy triad + warm low hit
+      this.toneOut(ctx, out, t, 'sine', 130.8, 98, 0.42, 0.24);
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+        this.toneOut(ctx, out, t + i * 0.095, 'triangle', f, f * 1.005, 0.36, 0.2);
+      });
+      this.toneOut(ctx, out, t + 0.28, 'sine', 1046.5, 1052, 0.55, 0.14);
+    } else {
+      // Heavy subdued descending loss sting
+      this.toneOut(ctx, out, t, 'sawtooth', 146.8, 73.4, 0.65, 0.14);
+      [329.6, 293.66, 220, 196].forEach((f, i) => {
+        this.toneOut(ctx, out, t + i * 0.115, 'triangle', f, f * 0.992, 0.38, 0.18);
+      });
+    }
+  }
+
+  public playBombDefused(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+    // Clean blue crystalline disarm confirmation chime
+    [587.33, 880, 1174.66, 1567.98].forEach((f, i) => {
+      this.toneOut(ctx, out, t + i * 0.065, 'sine', f, f * 1.01, 0.32, 0.18);
+      this.toneOut(ctx, out, t + i * 0.065, 'triangle', f * 0.5, f * 0.5, 0.28, 0.08);
+    });
   }
 
   public playMatchEnd(won: boolean): void {
@@ -515,10 +539,11 @@ export class FpsAudio {
     if (!ctx) return;
     const t = ctx.currentTime;
     const out = this.makeBus(ctx, pan);
-    this.toneOut(ctx, out, t, 'sawtooth', 120, 24, 1.45, 0.45);
-    this.toneOut(ctx, out, t, 'sine', 85, 22, 1.65, 0.5);
-    this.noiseOut(ctx, out, t, 1.55, 1100, 0.7, 0.52);
-    this.noiseOut(ctx, out, t + 0.08, 1.15, 420, 0.9, 0.36);
+    this.toneOut(ctx, out, t, 'sine', 64, 18, 2.0, 0.62);
+    this.toneOut(ctx, out, t, 'sawtooth', 120, 24, 1.55, 0.48);
+    this.toneOut(ctx, out, t, 'sine', 95, 22, 1.75, 0.52);
+    this.noiseOut(ctx, out, t, 1.85, 1350, 0.65, 0.58);
+    this.noiseOut(ctx, out, t + 0.08, 1.35, 420, 0.85, 0.4);
   }
 
   public playKnifeSlash(heavy = false): void {

@@ -561,3 +561,94 @@ export function getBombBeepInterval(bombTimerRemaining: number, totalDuration: n
 export function formatCoinsFa(coins: number): string {
   return `${toFaDigits(Math.max(0, Math.floor(coins)).toLocaleString('en-US'))} سکه`;
 }
+
+export interface RoundMvpCandidate {
+  id: string;
+  nameFa: string;
+  team: 'blue' | 'red';
+  kills: number;
+  damage: number;
+  planted: boolean;
+  defused: boolean;
+}
+
+/**
+ * Brief dramatic slow-motion time scale for the start of the 5s round-end phase.
+ * Holds at ~0.35x for the first 0.7s, then smoothly ramps back to 1.0x by 1.25s.
+ */
+export function computeRoundEndTimeScale(elapsedSec: number): number {
+  if (elapsedSec <= 0) return 0.35;
+  if (elapsedSec < 0.7) return 0.35;
+  if (elapsedSec >= 1.25) return 1.0;
+  const t = (elapsedSec - 0.7) / 0.55;
+  return 0.35 + 0.65 * (t * t * (3 - 2 * t));
+}
+
+/**
+ * Smooth dark transition fade (0 -> 1) over the final 0.65s of the 5s round-end phase.
+ */
+export function computeRoundEndFade(remainingSec: number, windowSec = 0.65): number {
+  if (remainingSec >= windowSec) return 0;
+  if (remainingSec <= 0) return 1;
+  return 1 - remainingSec / windowSec;
+}
+
+/**
+ * Picks the winning team's MVP based on defuse/plant impact, kills, and damage dealt.
+ */
+export function selectRoundMvp(
+  candidates: RoundMvpCandidate[],
+  winner: 'blue' | 'red',
+  fallbackNameFa?: string,
+): { nameFa: string; team: 'blue' | 'red'; kills: number; damage: number; reasonFa: string } {
+  const pool = candidates.filter((c) => c.team === winner);
+  const search = pool.length > 0 ? pool : candidates;
+  if (search.length === 0) {
+    return {
+      nameFa: fallbackNameFa ?? (winner === 'blue' ? 'تیم آبی' : 'تیم قرمز'),
+      team: winner,
+      kills: 0,
+      damage: 0,
+      reasonFa: 'عملکرد تیمی',
+    };
+  }
+  let best = search[0];
+  let bestScore = -1;
+  for (const c of search) {
+    const score = (c.defused ? 420 : 0) + (c.planted ? 300 : 0) + c.kills * 160 + c.damage * 0.6;
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  let reasonFa = 'بیشترین تأثیر';
+  if (best.defused) reasonFa = 'خنثی‌سازی بمب';
+  else if (best.planted && best.kills === 0) reasonFa = 'کارگذاری بمب';
+  else if (best.kills >= 3) reasonFa = `${toFaDigits(best.kills)} حذف درخشان`;
+  else if (best.kills > 0) reasonFa = `${toFaDigits(best.kills)} حذف`;
+  else if (best.damage > 0) reasonFa = `${toFaDigits(Math.round(best.damage))} آسیب`;
+
+  return {
+    nameFa: best.nameFa,
+    team: best.team,
+    kills: best.kills,
+    damage: Math.round(best.damage),
+    reasonFa,
+  };
+}
+
+/**
+ * Returns the full magazine & reserve ammo for a carried weapon at the start of a round.
+ */
+export function computeRefilledStock(
+  itemId: string,
+  spec: { magSize: number; maxReserve: number },
+): { mag: number; reserve: number } {
+  if (itemId.startsWith('knife_')) return { mag: 1, reserve: 0 };
+  if (itemId === 'zeus_x27') return { mag: 1, reserve: 0 };
+  return {
+    mag: Math.max(0, spec.magSize),
+    reserve: Math.max(0, spec.maxReserve),
+  };
+}
+

@@ -475,6 +475,26 @@ function diffObject<T extends object>(
   return changed ? out : null;
 }
 
+function sameRoundEndSummary(
+  a: OnlineAuthoritativeSnapshot['roundEndSummary'],
+  b: OnlineAuthoritativeSnapshot['roundEndSummary'],
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.winner === b.winner &&
+    a.reasonKind === b.reasonKind &&
+    a.blueRounds === b.blueRounds &&
+    a.redRounds === b.redRounds &&
+    a.blueBonus === b.blueBonus &&
+    a.redBonus === b.redBonus &&
+    a.mvpNameFa === b.mvpNameFa &&
+    a.mvpTeam === b.mvpTeam &&
+    a.mvpKills === b.mvpKills &&
+    a.mvpDamage === b.mvpDamage
+  );
+}
+
 /**
  * Builds a compact delta snapshot comparing `next` against `prev`.
  * When `forceFull` is true or `prev` is null, sends a full keyframe.
@@ -512,6 +532,7 @@ export function buildDeltaSnapshot(
       defuseProgress: next.defuseProgress,
       bannerText: next.bannerText,
       bannerWin: next.bannerWin,
+      roundEndSummary: next.roundEndSummary ?? null,
       players: next.players,
       bots: next.bots,
     };
@@ -545,6 +566,9 @@ export function buildDeltaSnapshot(
   if (Math.abs(prev.defuseProgress - next.defuseProgress) > 0.02) delta.defuseProgress = next.defuseProgress;
   if (prev.bannerText !== next.bannerText) delta.bannerText = next.bannerText;
   if (prev.bannerWin !== next.bannerWin) delta.bannerWin = next.bannerWin;
+  if (!sameRoundEndSummary(prev.roundEndSummary ?? null, next.roundEndSummary ?? null)) {
+    delta.roundEndSummary = next.roundEndSummary ?? null;
+  }
 
   const prevPlayersMap = new Map(prev.players.map((p) => [p.uid, p]));
   const nextPlayerUids = new Set(next.players.map((p) => p.uid));
@@ -619,6 +643,7 @@ export function applyDeltaSnapshot(
       defuseProgress: delta.defuseProgress ?? 0,
       bannerText: delta.bannerText ?? null,
       bannerWin: delta.bannerWin ?? null,
+      roundEndSummary: delta.roundEndSummary ?? null,
       players: (delta.players ?? []) as NetPlayerAuthState[],
       bots: (delta.bots ?? []) as NetBotAuthState[],
       ts: delta.ts,
@@ -677,6 +702,7 @@ export function applyDeltaSnapshot(
     defuseProgress: delta.defuseProgress ?? prev.defuseProgress,
     bannerText: delta.bannerText !== undefined ? delta.bannerText : prev.bannerText,
     bannerWin: delta.bannerWin !== undefined ? delta.bannerWin : prev.bannerWin,
+    roundEndSummary: delta.roundEndSummary !== undefined ? delta.roundEndSummary : (prev.roundEndSummary ?? null),
     players: Array.from(playersMap.values()),
     bots: Array.from(botsMap.values()),
     ts: delta.ts,

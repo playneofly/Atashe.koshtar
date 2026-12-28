@@ -373,6 +373,41 @@ test('buildDeltaSnapshot and applyDeltaSnapshot shrink payload, drop stale seq, 
   const stale = applyDeltaSnapshot(appliedDelta.snapshot, delta);
   assert.equal(stale.dropped, true);
   assert.equal(stale.needsKeyframe, false);
+
+  // Round-end summary propagates over incremental delta and clears cleanly
+  const snap3Raw = makeSampleSnapshot(3);
+  snap3Raw.phase = 'round_end';
+  snap3Raw.phaseTimer = 5.0;
+  snap3Raw.roundEndSummary = {
+    winner: 'blue',
+    playerWon: true,
+    reasonFa: 'بمب خنثی شد',
+    reasonKind: 'bomb_defused',
+    blueRounds: 3,
+    redRounds: 1,
+    blueBonus: 3250,
+    redBonus: 1900,
+    mvpNameFa: 'کاپیتان',
+    mvpTeam: 'blue',
+    mvpKills: 3,
+    mvpDamage: 280,
+    mvpReasonFa: 'خنثی‌سازی بمب و ۳ کیل',
+    moneyEarned: 3250,
+  };
+  const snap3 = compactSnapshot(snap3Raw);
+  const deltaEnd = buildDeltaSnapshot(appliedDelta.snapshot, snap3, false);
+  const appliedEnd = applyDeltaSnapshot(appliedDelta.snapshot, deltaEnd);
+  assert.ok(appliedEnd.snapshot?.roundEndSummary);
+  assert.equal(appliedEnd.snapshot?.roundEndSummary?.reasonKind, 'bomb_defused');
+  assert.equal(appliedEnd.snapshot?.roundEndSummary?.mvpNameFa, 'کاپیتان');
+
+  const snap4Raw = makeSampleSnapshot(4);
+  snap4Raw.roundNumber = 4;
+  snap4Raw.phase = 'buy';
+  snap4Raw.roundEndSummary = null;
+  const deltaNext = buildDeltaSnapshot(appliedEnd.snapshot!, compactSnapshot(snap4Raw), false);
+  const appliedNext = applyDeltaSnapshot(appliedEnd.snapshot!, deltaNext);
+  assert.equal(appliedNext.snapshot?.roundEndSummary, null);
 });
 
 test('compactSnapshot quantizes floats and canMigrateFromSnapshot preserves match state', () => {

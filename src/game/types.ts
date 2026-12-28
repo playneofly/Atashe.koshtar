@@ -210,6 +210,25 @@ export interface WeaponSlotSnapshot {
   reserve: number;
 }
 
+export type RoundEndReasonKind = 'bomb_exploded' | 'bomb_defused' | 'elimination' | 'time_out';
+
+export interface RoundEndSummary {
+  winner: TeamId;
+  playerWon: boolean;
+  reasonFa: string;
+  reasonKind: RoundEndReasonKind;
+  blueRounds: number;
+  redRounds: number;
+  blueBonus: number;
+  redBonus: number;
+  mvpNameFa: string;
+  mvpTeam: TeamId;
+  mvpKills: number;
+  mvpDamage: number;
+  mvpReasonFa: string;
+  moneyEarned: number;
+}
+
 export interface HudSnapshot {
   mode: GameMode;
   mapId: MapId;
@@ -223,6 +242,10 @@ export interface HudSnapshot {
   phaseTimer: number;
   roundBannerText: string | null;
   roundBannerWin: boolean | null;
+  roundEndSummary: RoundEndSummary | null;
+  roundEndFlash: number;
+  roundEndFlashWin: boolean;
+  roundEndFade: number;
   money: number;
   armor: number;
   hasHelmet: boolean;
@@ -323,7 +346,7 @@ export const FPS_CONSTANTS = {
   MATCH_WIN_COINS: 2000,
   BUY_PHASE_TIME: 14,
   LIVE_ROUND_TIME: 95,
-  ROUND_END_TIME: 3.4,
+  ROUND_END_TIME: 5.0,
   START_MONEY: 800,
   MAX_MONEY: 16000,
   WIN_REWARD: 3250,

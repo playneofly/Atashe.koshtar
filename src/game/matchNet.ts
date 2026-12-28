@@ -8,7 +8,7 @@ import {
   NetKillFeedEvent,
   NetShotEvent,
 } from './onlineTypes';
-import { TeamId } from './types';
+import { RoundEndSummary, TeamId } from './types';
 
 export type MatchAnimState = 'idle' | 'run' | 'crouch' | 'air' | 'dead';
 export type MatchSyncPhase = 'idle' | 'waiting' | 'countdown' | 'live';
@@ -81,6 +81,7 @@ export interface MatchStateSnapshot {
   defuseProgress: number;
   bannerText: string | null;
   bannerWin: boolean | null;
+  roundEndSummary?: RoundEndSummary | null;
   playerVitals: Record<string, MatchPlayerVitals>;
   bots: NetBotAuthState[];
   ts: number;

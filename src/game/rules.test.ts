@@ -5,6 +5,9 @@ import {
   calculateGentleAimAssistYawPitch,
   clampMoney,
   computeMatchWinCoins,
+  computeRefilledStock,
+  computeRoundEndFade,
+  computeRoundEndTimeScale,
   computeRoundReward,
   computeStereoPan,
   computeWeaponDamage,
@@ -25,6 +28,7 @@ import {
   rayHitWorldWithNormal,
   resolveHorizontalCollisions,
   sampleFloorHeight,
+  selectRoundMvp,
   toFaDigits,
 } from './rules';
 import { planBotBuy } from './botAi';
@@ -362,4 +366,39 @@ test('Night Port (بندر شبانه) is ~2x Karvansara area with valid spawns,
   assert.equal(getMapCalloutFa(np, -18, 0, 0), 'تونل جانبی');
   assert.equal(getMapCalloutFa(np, -47, 3.4, 0), 'راهروی مرتفع انبار');
 });
+
+test('round-end 5s feedback helpers (slow-mo, fade, MVP) and round-start full ammo refill work properly', () => {
+  assert.equal(FPS_CONSTANTS.ROUND_END_TIME, 5.0);
+
+  // Brief slow motion ramps smoothly back to 1.0x
+  assert.equal(computeRoundEndTimeScale(0), 0.35);
+  assert.equal(computeRoundEndTimeScale(0.3), 0.35);
+  assert.ok(computeRoundEndTimeScale(0.95) > 0.35 && computeRoundEndTimeScale(0.95) < 1.0);
+  assert.equal(computeRoundEndTimeScale(1.5), 1.0);
+
+  // Short fade only triggers near the end of the 5s window
+  assert.equal(computeRoundEndFade(4.5), 0);
+  assert.equal(computeRoundEndFade(0.65), 0);
+  assert.ok(computeRoundEndFade(0.325) > 0.45 && computeRoundEndFade(0.325) < 0.55);
+  assert.equal(computeRoundEndFade(0), 1);
+
+  // MVP favors winning team defuse/kills/damage
+  const mvp = selectRoundMvp(
+    [
+      { id: 'r1', nameFa: 'کاوه', team: 'red', kills: 4, damage: 380, planted: true, defused: false },
+      { id: 'b1', nameFa: 'آرش', team: 'blue', kills: 1, damage: 90, planted: false, defused: false },
+      { id: 'b2', nameFa: 'رهام', team: 'blue', kills: 2, damage: 210, planted: false, defused: true },
+    ],
+    'blue',
+  );
+  assert.equal(mvp.nameFa, 'رهام');
+  assert.equal(mvp.reasonFa, 'خنثی‌سازی بمب');
+
+  // Carried weapon refill returns full magazine & reserve
+  assert.deepEqual(computeRefilledStock('ak47', { magSize: 30, maxReserve: 90 }), { mag: 30, reserve: 90 });
+  assert.deepEqual(computeRefilledStock('awp', { magSize: 5, maxReserve: 30 }), { mag: 5, reserve: 30 });
+  assert.deepEqual(computeRefilledStock('zeus_x27', { magSize: 1, maxReserve: 0 }), { mag: 1, reserve: 0 });
+  assert.deepEqual(computeRefilledStock('knife_default', { magSize: 0, maxReserve: 0 }), { mag: 1, reserve: 0 });
+});
+
 

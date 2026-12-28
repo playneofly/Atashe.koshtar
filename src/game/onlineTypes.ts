@@ -1,4 +1,4 @@
-import { BotDifficulty, MapId, TeamId } from './types';
+import { BotDifficulty, MapId, RoundEndSummary, TeamId } from './types';
 
 export type LobbyStatus = 'lobby' | 'countdown' | 'loading' | 'playing' | 'ended';
 export type ConnectionType = 'host' | 'webrtc' | 'relay' | 'connecting';
@@ -181,6 +181,7 @@ export interface OnlineAuthoritativeSnapshot {
   defuseProgress: number;
   bannerText: string | null;
   bannerWin: boolean | null;
+  roundEndSummary?: RoundEndSummary | null;
   players: NetPlayerAuthState[];
   bots: NetBotAuthState[];
   ts: number;
@@ -216,6 +217,7 @@ export interface OnlineDeltaSnapshot {
   defuseProgress?: number;
   bannerText?: string | null;
   bannerWin?: boolean | null;
+  roundEndSummary?: RoundEndSummary | null;
   players?: (Partial<NetPlayerAuthState> & { uid: string })[];
   removedPlayerUids?: string[];
   bots?: (Partial<NetBotAuthState> & { id: string })[];
@@ -269,13 +271,14 @@ export interface NetBuyResultEvent {
 }
 
 export interface NetAudioEvent {
-  kind: 'round_start' | 'round_end' | 'bomb_planted' | 'bomb_exploded' | 'hit' | 'hurt';
+  kind: 'round_start' | 'round_end' | 'bomb_planted' | 'bomb_defused' | 'bomb_exploded' | 'hit' | 'hurt';
   targetUid?: string;
   headshot?: boolean;
   killed?: boolean;
   won?: boolean;
   damage?: number;
   siteId?: 'A' | 'B';
+  roundEndSummary?: RoundEndSummary;
   ts: number;
 }
 
