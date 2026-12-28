@@ -550,7 +550,7 @@ export function LoginScreen({
                     className="comic-btn w-full py-2 px-4 rounded-2xl bg-[#ECEFF4] hover:bg-[#E2E8F0] disabled:opacity-65 text-[#2D3436] text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <UserX className="w-4 h-4 shrink-0" />
-                    <span>بازی به صورت مهمان (آفلاین)</span>
+                    <span>ورود مهمان</span>
                   </button>
                 </>
               )}

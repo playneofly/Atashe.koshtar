@@ -1,31 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Award, Coins, Crosshair, LogOut, Play, Plus, Settings, Target, Users, WifiOff } from 'lucide-react';
-import { BuyMenu } from './components/BuyMenu';
 import { EmberDragonBanner } from './components/EmberDragonBanner';
-import { EmberDragonModal } from './components/EmberDragonModal';
-import { EquipmentModal } from './components/EquipmentModal';
 import { GalaxyDrawBanner } from './components/GalaxyDrawBanner';
-import { GalaxyDrawModal } from './components/GalaxyDrawModal';
-import { Hud } from './components/Hud';
 import { ArenaTitleEmblem } from './components/Icons';
 import { LoginScreen } from './components/LoginScreen';
-import { MissionsModal } from './components/MissionsModal';
-import {
-  MapDifficultyModal,
-  MatchEndModal,
-  PauseModal,
-  ProfileModal,
-  ScoreboardTable,
-  SettingsModal,
-} from './components/Modals';
-import { NetDebugOverlay } from './components/NetDebugOverlay';
-import { OnlineLobbyView } from './components/OnlineLobbyView';
-import { OnlineModal } from './components/OnlineModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { RedeemModal } from './components/RedeemModal';
 import { RotateOverlay } from './components/RotateOverlay';
-import { TouchControls } from './components/TouchControls';
+import { ensureCloudflareProxyReady } from './game/cfProxy';
 import { mapRtdbErrorFa, parseLobbyCodeFromUrl } from './game/lobbyLogic';
+import type { FpsEngine } from './game/engine';
 import type { OnlineNetManager } from './game/netTransport';
 import { LobbyChatMessage, LobbyData, LobbySettings, NetDebugStats } from './game/onlineTypes';
 import {
@@ -64,7 +47,6 @@ import {
   saveCosmeticState,
 } from './game/cosmetics';
 import { GAME_CONFIG } from './game/config';
-import { FpsEngine } from './game/engine';
 import {
   createAccountWithEmail,
   detectUserProvider,
@@ -82,7 +64,6 @@ import {
   saveUserCloudData,
 } from './game/cloudSave';
 import { formatCoinsFa, toFaDigits } from './game/rules';
-import { preloadAllArsenalPreviews } from './game/weaponPreviewCache';
 import {
   detectDefaultTouch,
   getEmptyProfile,
@@ -96,8 +77,51 @@ import {
   FPS_CONSTANTS,
   GameSettings,
   HudSnapshot,
+  MapId,
   ProfileStats,
 } from './game/types';
+
+const BuyMenu = lazy(() => import('./components/BuyMenu').then((m) => ({ default: m.BuyMenu })));
+const EmberDragonModal = lazy(() =>
+  import('./components/EmberDragonModal').then((m) => ({ default: m.EmberDragonModal })),
+);
+const EquipmentModal = lazy(() =>
+  import('./components/EquipmentModal').then((m) => ({ default: m.EquipmentModal })),
+);
+const GalaxyDrawModal = lazy(() =>
+  import('./components/GalaxyDrawModal').then((m) => ({ default: m.GalaxyDrawModal })),
+);
+const Hud = lazy(() => import('./components/Hud').then((m) => ({ default: m.Hud })));
+const MissionsModal = lazy(() =>
+  import('./components/MissionsModal').then((m) => ({ default: m.MissionsModal })),
+);
+const MapDifficultyModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.MapDifficultyModal })),
+);
+const MatchEndModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.MatchEndModal })),
+);
+const PauseModal = lazy(() => import('./components/Modals').then((m) => ({ default: m.PauseModal })));
+const ProfileModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ProfileModal })),
+);
+const ScoreboardTable = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ScoreboardTable })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.SettingsModal })),
+);
+const NetDebugOverlay = lazy(() =>
+  import('./components/NetDebugOverlay').then((m) => ({ default: m.NetDebugOverlay })),
+);
+const OnlineLobbyView = lazy(() =>
+  import('./components/OnlineLobbyView').then((m) => ({ default: m.OnlineLobbyView })),
+);
+const OnlineModal = lazy(() => import('./components/OnlineModal').then((m) => ({ default: m.OnlineModal })));
+const RedeemModal = lazy(() => import('./components/RedeemModal').then((m) => ({ default: m.RedeemModal })));
+const TouchControls = lazy(() =>
+  import('./components/TouchControls').then((m) => ({ default: m.TouchControls })),
+);
 
 function readInitialBootState() {
   const settings = loadSettings();
@@ -276,6 +300,8 @@ export default function App() {
   const cosmeticsRef = useRef<CosmeticSaveState>(cosmetics);
   const settingsRef = useRef<GameSettings>(settings);
   const modeRef = useRef<HudSnapshot['mode']>(hud.mode);
+  const pendingStartMapRef = useRef<MapId | null>(null);
+  const shopOpenRef = useRef(false);
   const gameplayDirtyCloudRef = useRef(false);
   const cloudSyncTimerRef = useRef<number | null>(null);
   /** UID for which the FIRST Firestore read has actually succeeded. Blocks all uploads until set! */
@@ -583,6 +609,9 @@ export default function App() {
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
+    let cancelled = false;
+    let createdEngine: FpsEngine | null = null;
+
     const handleMissionEvt = (metric: MissionMetric, delta: number) => {
       setCosmetics((prev) => {
         const next = recordMissionProgress(prev, metric, delta);
@@ -599,43 +628,60 @@ export default function App() {
         return next;
       });
     };
-    const engine = new FpsEngine(
-      el,
-      settings,
-      (snap) => {
-        if (engineRef.current) mapRef.current = engineRef.current.getArenaMap();
-        modeRef.current = snap.mode;
-        setHud(snap);
-      },
-      (nextProfile, persistCloud) => {
-        setProfile(nextProfile);
-        profileRef.current = nextProfile;
-        if (persistCloud) {
-          gameplayDirtyCloudRef.current = false;
-          void flushCloudSave({ profile: nextProfile, cosmetics: cosmeticsRef.current });
-        } else {
-          gameplayDirtyCloudRef.current = true;
-          persistUidLocal(
-            nextProfile,
-            cosmeticsRef.current,
-            settingsRef.current.favoriteLoadoutId,
-            authUserRef.current?.provider !== 'guest',
-          );
-        }
-      },
-      false,
-      cosmetics,
-      handleMissionEvt,
-      (lost) => setWebglLost(lost),
-    );
-    // Unlock engine immediately if a valid local cached session exists
-    engine.setAuthLocked(authUserRef.current === null);
-    engineRef.current = engine;
-    (el as HTMLElement & { __fpsEngine?: FpsEngine }).__fpsEngine = engine;
-    mapRef.current = engine.getArenaMap();
+
+    void import('./game/engine').then(({ FpsEngine: EngineCtor }) => {
+      if (cancelled || !mountRef.current) return;
+      const engine = new EngineCtor(
+        el,
+        settingsRef.current,
+        (snap) => {
+          if (engineRef.current) mapRef.current = engineRef.current.getArenaMap();
+          modeRef.current = snap.mode;
+          setHud(snap);
+        },
+        (nextProfile, persistCloud) => {
+          setProfile(nextProfile);
+          profileRef.current = nextProfile;
+          if (persistCloud) {
+            gameplayDirtyCloudRef.current = false;
+            void flushCloudSave({ profile: nextProfile, cosmetics: cosmeticsRef.current });
+          } else {
+            gameplayDirtyCloudRef.current = true;
+            persistUidLocal(
+              nextProfile,
+              cosmeticsRef.current,
+              settingsRef.current.favoriteLoadoutId,
+              authUserRef.current?.provider !== 'guest',
+            );
+          }
+        },
+        false,
+        cosmeticsRef.current,
+        handleMissionEvt,
+        (lost) => setWebglLost(lost),
+      );
+      engine.setProfile(profileRef.current);
+      engine.setCosmetics(cosmeticsRef.current);
+      engine.setAuthLocked(authUserRef.current === null);
+      engine.setShopOpen(shopOpenRef.current);
+      createdEngine = engine;
+      engineRef.current = engine;
+      (el as HTMLElement & { __fpsEngine?: FpsEngine }).__fpsEngine = engine;
+      mapRef.current = engine.getArenaMap();
+
+      if (netRef.current) {
+        wireEngineOnlineCallbacks(netRef.current);
+      }
+      if (pendingStartMapRef.current) {
+        const queuedMap = pendingStartMapRef.current;
+        pendingStartMapRef.current = null;
+        engine.startMatch(queuedMap);
+      }
+    });
 
     return () => {
-      engine.dispose();
+      cancelled = true;
+      createdEngine?.dispose();
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -786,16 +832,17 @@ export default function App() {
     let unsubscribe: (() => void) | null = null;
     const initialUser = authUserRef.current;
 
-    // If booting into a cached non-guest session, start a 6s offline watchdog
+    // If booting into a cached non-guest session, start a 10s offline watchdog
     const watchdogTimer =
       initialUser && initialUser.provider !== 'guest'
         ? window.setTimeout(() => {
             if (!active || sessionResolvedOnceRef.current) return;
             setIsOffline(true);
-          }, GAME_CONFIG.authTimeoutMs)
+          }, 10000)
         : null;
 
-    // Defer Firebase SDK import slightly so first paint & menu stay instant
+    // Start Cloudflare edge proxy probe immediately (non-blocking) and defer Firebase SDK load slightly
+    void ensureCloudflareProxyReady();
     const deferTimer = window.setTimeout(() => {
       if (!active) return;
       void withTimeout(
@@ -1054,45 +1101,52 @@ export default function App() {
     });
   }, []);
 
-  // Lazy-load OnlineNetManager only when online mode is needed (keeps startup fast & offline-safe)
+  // Lazy-load OnlineNetManager only when online mode is needed (keeps startup fast & edge-proxied)
   const ensureOnlineNet = useCallback(async (): Promise<OnlineNetManager> => {
     if (netRef.current) return netRef.current;
     if (!netInitPromiseRef.current) {
-      netInitPromiseRef.current = import('./game/netTransport').then(({ OnlineNetManager: NetMgr }) => {
-        const net = new NetMgr({
-          onLobbyChange: (next) => {
-            setLobby(next);
-            if (next && next.status === 'playing') {
-              engineRef.current?.syncOnlineRoster(Object.values(next.players));
-            }
-          },
-          onChatMessages: (msgs) => setLobbyChat(msgs),
-          onNotice: (text, kind) => pushOnlineNotice(text, kind),
-          onKicked: () => {
-            pushOnlineNotice('شما توسط میزبان از لابی اخراج شدید.', 'error');
-            setOnlineErrorFa('شما توسط میزبان از این لابی اخراج شده‌اید.');
-            setOnlineModalOpen(true);
-            engineRef.current?.endOnlineMatch();
-          },
-          onHostMigrated: (newHostUid, isNowHost) => {
-            engineRef.current?.promoteToOnlineHost(newHostUid, isNowHost);
-          },
-          onClientInput: (fromUid, input) => engineRef.current?.applyRemoteClientInput(fromUid, input),
-          onClientFire: (fromUid, action) => engineRef.current?.handleRemoteClientFire(fromUid, action),
-          onClientMelee: (fromUid, action) => engineRef.current?.handleRemoteClientMelee(fromUid, action),
-          onClientGrenade: (fromUid, action) => engineRef.current?.handleRemoteClientGrenade(fromUid, action),
-          onClientBuyRequest: (fromUid, itemId) => engineRef.current?.handleRemoteClientBuy(fromUid, itemId),
-          onClientSkipBuyRequest: () => engineRef.current?.handleRemoteClientSkipBuy(),
-          onAuthSnapshot: (snap) => engineRef.current?.applyAuthoritativeSnapshot(snap),
-          onShotFx: (ev) => engineRef.current?.applyHostShotFx(ev),
-          onKillEvent: (ev) => engineRef.current?.applyHostKillEvent(ev),
-          onBuyResult: (res) => engineRef.current?.applyHostBuyResult(res),
-          onAudioEvent: (ev) => engineRef.current?.applyHostAudioEvent(ev),
-        });
-        netRef.current = net;
-        wireEngineOnlineCallbacks(net);
-        return net;
-      });
+      netInitPromiseRef.current = (async () => {
+        try {
+          await ensureCloudflareProxyReady().catch(() => false);
+          const { OnlineNetManager: NetMgr } = await import('./game/netTransport');
+          const net = new NetMgr({
+            onLobbyChange: (next) => {
+              setLobby(next);
+              if (next && next.status === 'playing') {
+                engineRef.current?.syncOnlineRoster(Object.values(next.players));
+              }
+            },
+            onChatMessages: (msgs) => setLobbyChat(msgs),
+            onNotice: (text, kind) => pushOnlineNotice(text, kind),
+            onKicked: () => {
+              pushOnlineNotice('شما توسط میزبان از لابی اخراج شدید.', 'error');
+              setOnlineErrorFa('شما توسط میزبان از این لابی اخراج شده‌اید.');
+              setOnlineModalOpen(true);
+              engineRef.current?.endOnlineMatch();
+            },
+            onHostMigrated: (newHostUid, isNowHost) => {
+              engineRef.current?.promoteToOnlineHost(newHostUid, isNowHost);
+            },
+            onClientInput: (fromUid, input) => engineRef.current?.applyRemoteClientInput(fromUid, input),
+            onClientFire: (fromUid, action) => engineRef.current?.handleRemoteClientFire(fromUid, action),
+            onClientMelee: (fromUid, action) => engineRef.current?.handleRemoteClientMelee(fromUid, action),
+            onClientGrenade: (fromUid, action) => engineRef.current?.handleRemoteClientGrenade(fromUid, action),
+            onClientBuyRequest: (fromUid, itemId) => engineRef.current?.handleRemoteClientBuy(fromUid, itemId),
+            onClientSkipBuyRequest: () => engineRef.current?.handleRemoteClientSkipBuy(),
+            onAuthSnapshot: (snap) => engineRef.current?.applyAuthoritativeSnapshot(snap),
+            onShotFx: (ev) => engineRef.current?.applyHostShotFx(ev),
+            onKillEvent: (ev) => engineRef.current?.applyHostKillEvent(ev),
+            onBuyResult: (res) => engineRef.current?.applyHostBuyResult(res),
+            onAudioEvent: (ev) => engineRef.current?.applyHostAudioEvent(ev),
+          });
+          netRef.current = net;
+          wireEngineOnlineCallbacks(net);
+          return net;
+        } catch (err) {
+          netInitPromiseRef.current = null;
+          throw err;
+        }
+      })();
     }
     return netInitPromiseRef.current;
   }, [pushOnlineNotice, wireEngineOnlineCallbacks]);
@@ -1328,17 +1382,11 @@ export default function App() {
     }
   };
 
-  // Preload cached weapon shop previews once during idle startup
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      preloadAllArsenalPreviews();
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, []);
-
   // Pause hidden game scene while shop, lucky draws, or loadout modals are open for instant zero-lag feel
   useEffect(() => {
-    engineRef.current?.setShopOpen(buyMenuOpen || galaxyDrawOpen || emberDragonOpen || loadoutOpen);
+    const isShop = buyMenuOpen || galaxyDrawOpen || emberDragonOpen || loadoutOpen;
+    shopOpenRef.current = isShop;
+    engineRef.current?.setShopOpen(isShop);
   }, [buyMenuOpen, galaxyDrawOpen, emberDragonOpen, loadoutOpen]);
 
   // Keyboard shortcuts: Tab scoreboard + B buy menu toggle
@@ -1534,7 +1582,12 @@ export default function App() {
   const handleConfirmStartMatch = () => {
     setMapModalOpen(false);
     void enterFullscreenAndLandscape();
-    engineRef.current?.startMatch(settings.mapId);
+    if (engineRef.current) {
+      engineRef.current.startMatch(settings.mapId);
+    } else {
+      pendingStartMapRef.current = settings.mapId;
+      showTransientCloudNotice('در حال آماده‌سازی نقشه سه‌بعدی...', 2400);
+    }
   };
 
   return (
@@ -1806,7 +1859,7 @@ export default function App() {
 
       {/* Playing HUD + Multi-Touch Controls */}
       {hud.mode === 'playing' && (
-        <>
+        <Suspense fallback={null}>
           <Hud
             hud={hud}
             map={mapRef.current}
@@ -1872,188 +1925,194 @@ export default function App() {
           {lobby && lobby.status === 'playing' && (
             <NetDebugOverlay stats={netDebugStats} />
           )}
-        </>
+        </Suspense>
       )}
 
       {/* Pause Modal */}
       {hud.mode === 'paused' && !settingsOpen && (
-        <PauseModal
-          hud={hud}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={() => void toggleFullscreenAndLandscape().then(setIsFullscreen)}
-          onResume={() => engineRef.current?.resumeMatch()}
-          onSettings={() => setSettingsOpen(true)}
-          onRestart={() => engineRef.current?.restartMatch()}
-          onTitle={() => {
-            setBuyMenuOpen(false);
-            if (lobby) {
-              void handleLeaveLobby();
-            } else {
-              engineRef.current?.goToTitle();
-            }
-          }}
-        />
+        <Suspense fallback={null}>
+          <PauseModal
+            hud={hud}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={() => void toggleFullscreenAndLandscape().then(setIsFullscreen)}
+            onResume={() => engineRef.current?.resumeMatch()}
+            onSettings={() => setSettingsOpen(true)}
+            onRestart={() => engineRef.current?.restartMatch()}
+            onTitle={() => {
+              setBuyMenuOpen(false);
+              if (lobby) {
+                void handleLeaveLobby();
+              } else {
+                engineRef.current?.goToTitle();
+              }
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Match End Modal */}
       {hud.mode === 'match_end' && (
-        <MatchEndModal
-          hud={hud}
-          onRestart={() => {
-            if (lobby && netRef.current?.isHost()) {
-              void netRef.current.returnToLobby();
-              engineRef.current?.endOnlineMatch();
-            } else {
-              engineRef.current?.restartMatch();
-            }
-          }}
-          onTitle={() => {
-            setBuyMenuOpen(false);
-            if (lobby) {
-              void handleLeaveLobby();
-            } else {
-              engineRef.current?.goToTitle();
-            }
-          }}
-        />
+        <Suspense fallback={null}>
+          <MatchEndModal
+            hud={hud}
+            onRestart={() => {
+              if (lobby && netRef.current?.isHost()) {
+                void netRef.current.returnToLobby();
+                engineRef.current?.endOnlineMatch();
+              } else {
+                engineRef.current?.restartMatch();
+              }
+            }}
+            onTitle={() => {
+              setBuyMenuOpen(false);
+              if (lobby) {
+                void handleLeaveLobby();
+              } else {
+                engineRef.current?.goToTitle();
+              }
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Shared Menu Modals */}
-      {settingsOpen && (
-        <SettingsModal
-          settings={settings}
-          onChange={handleSettingsChange}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {settingsOpen && (
+          <SettingsModal
+            settings={settings}
+            onChange={handleSettingsChange}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
 
-      {mapModalOpen && (
-        <MapDifficultyModal
-          mapId={settings.mapId}
-          difficulty={settings.difficulty}
-          onSelectMap={(mapId) => handleSettingsChange({ ...settings, mapId })}
-          onSelectDifficulty={(difficulty) => handleSettingsChange({ ...settings, difficulty })}
-          onStart={handleConfirmStartMatch}
-          onClose={() => setMapModalOpen(false)}
-        />
-      )}
+        {mapModalOpen && (
+          <MapDifficultyModal
+            mapId={settings.mapId}
+            difficulty={settings.difficulty}
+            onSelectMap={(mapId) => handleSettingsChange({ ...settings, mapId })}
+            onSelectDifficulty={(difficulty) => handleSettingsChange({ ...settings, difficulty })}
+            onStart={handleConfirmStartMatch}
+            onClose={() => setMapModalOpen(false)}
+          />
+        )}
 
-      {loadoutOpen && (
-        <EquipmentModal
-          coins={profile.coins}
-          favoriteId={settings.favoriteLoadoutId}
-          cosmetics={cosmetics}
-          onSelectFavorite={(favoriteLoadoutId) => handleSettingsChange({ ...settings, favoriteLoadoutId })}
-          onEquipKnife={handleEquipKnife}
-          onBuyKnife={handleBuyKnife}
-          onEquipCharacter={handleEquipCharacter}
-          onBuyCharacter={handleBuyCharacter}
-          onEquipSkin={handleEquipSkin}
-          onBuySkin={handleBuySkin}
-          onOpenGalaxyDraw={() => {
-            setLoadoutOpen(false);
-            setGalaxyDrawOpen(true);
-          }}
-          onOpenEmberDragonDraw={() => {
-            setLoadoutOpen(false);
-            setEmberDragonOpen(true);
-          }}
-          onClose={() => setLoadoutOpen(false)}
-        />
-      )}
+        {loadoutOpen && (
+          <EquipmentModal
+            coins={profile.coins}
+            favoriteId={settings.favoriteLoadoutId}
+            cosmetics={cosmetics}
+            onSelectFavorite={(favoriteLoadoutId) => handleSettingsChange({ ...settings, favoriteLoadoutId })}
+            onEquipKnife={handleEquipKnife}
+            onBuyKnife={handleBuyKnife}
+            onEquipCharacter={handleEquipCharacter}
+            onBuyCharacter={handleBuyCharacter}
+            onEquipSkin={handleEquipSkin}
+            onBuySkin={handleBuySkin}
+            onOpenGalaxyDraw={() => {
+              setLoadoutOpen(false);
+              setGalaxyDrawOpen(true);
+            }}
+            onOpenEmberDragonDraw={() => {
+              setLoadoutOpen(false);
+              setEmberDragonOpen(true);
+            }}
+            onClose={() => setLoadoutOpen(false)}
+          />
+        )}
 
-      {galaxyDrawOpen && (
-        <GalaxyDrawModal
-          coins={profile.coins}
-          cosmetics={cosmetics}
-          onSpinComplete={handleGalaxySpinComplete}
-          onEquipWonSkin={handleEquipWonSkin}
-          onSoundTick={(step) => engineRef.current?.playDrawTick(step)}
-          onSoundWin={(tier) => engineRef.current?.playDrawWin(tier)}
-          onClose={() => setGalaxyDrawOpen(false)}
-        />
-      )}
+        {galaxyDrawOpen && (
+          <GalaxyDrawModal
+            coins={profile.coins}
+            cosmetics={cosmetics}
+            onSpinComplete={handleGalaxySpinComplete}
+            onEquipWonSkin={handleEquipWonSkin}
+            onSoundTick={(step) => engineRef.current?.playDrawTick(step)}
+            onSoundWin={(tier) => engineRef.current?.playDrawWin(tier)}
+            onClose={() => setGalaxyDrawOpen(false)}
+          />
+        )}
 
-      {emberDragonOpen && (
-        <EmberDragonModal
-          coins={profile.coins}
-          cosmetics={cosmetics}
-          onSpinComplete={handleEmberDragonSpinComplete}
-          onEquipWonSkin={handleEquipWonSkin}
-          onOpenInventory={() => {
-            setEmberDragonOpen(false);
-            setLoadoutOpen(true);
-          }}
-          onSoundTick={(step) => engineRef.current?.playDrawTick(step)}
-          onSoundWin={(tier) => engineRef.current?.playDrawWin(tier)}
-          onMythicFlyThrough={() => engineRef.current?.playDragonFlyThrough()}
-          onClose={() => setEmberDragonOpen(false)}
-        />
-      )}
+        {emberDragonOpen && (
+          <EmberDragonModal
+            coins={profile.coins}
+            cosmetics={cosmetics}
+            onSpinComplete={handleEmberDragonSpinComplete}
+            onEquipWonSkin={handleEquipWonSkin}
+            onOpenInventory={() => {
+              setEmberDragonOpen(false);
+              setLoadoutOpen(true);
+            }}
+            onSoundTick={(step) => engineRef.current?.playDrawTick(step)}
+            onSoundWin={(tier) => engineRef.current?.playDrawWin(tier)}
+            onMythicFlyThrough={() => engineRef.current?.playDragonFlyThrough()}
+            onClose={() => setEmberDragonOpen(false)}
+          />
+        )}
 
-      {missionsOpen && (
-        <MissionsModal
-          coins={profile.coins}
-          cosmetics={cosmetics}
-          onClaimMission={handleClaimMission}
-          onClose={() => setMissionsOpen(false)}
-        />
-      )}
+        {missionsOpen && (
+          <MissionsModal
+            coins={profile.coins}
+            cosmetics={cosmetics}
+            onClaimMission={handleClaimMission}
+            onClose={() => setMissionsOpen(false)}
+          />
+        )}
 
-      {profileOpen && (
-        <ProfileModal
-          profile={profile}
-          favoriteLoadoutId={settings.favoriteLoadoutId}
-          onReset={handleResetProfile}
-          onClose={() => setProfileOpen(false)}
-        />
-      )}
+        {profileOpen && (
+          <ProfileModal
+            profile={profile}
+            favoriteLoadoutId={settings.favoriteLoadoutId}
+            onReset={handleResetProfile}
+            onClose={() => setProfileOpen(false)}
+          />
+        )}
 
-      {redeemOpen && (
-        <RedeemModal
-          coins={profile.coins}
-          onCoinsGranted={(nextCoins) => {
-            const nextProfile = { ...profile, coins: nextCoins };
-            setProfile(nextProfile);
-            profileRef.current = nextProfile;
-            saveProfile(nextProfile);
-            engineRef.current?.setProfile(nextProfile);
-            void flushCloudSave({ profile: nextProfile });
-          }}
-          onSuccessSound={() => engineRef.current?.playDrawWin('legendary')}
-          onClose={() => setRedeemOpen(false)}
-        />
-      )}
+        {redeemOpen && (
+          <RedeemModal
+            coins={profile.coins}
+            onCoinsGranted={(nextCoins) => {
+              const nextProfile = { ...profile, coins: nextCoins };
+              setProfile(nextProfile);
+              profileRef.current = nextProfile;
+              saveProfile(nextProfile);
+              engineRef.current?.setProfile(nextProfile);
+              void flushCloudSave({ profile: nextProfile });
+            }}
+            onSuccessSound={() => engineRef.current?.playDrawWin('legendary')}
+            onClose={() => setRedeemOpen(false)}
+          />
+        )}
 
-      {onlineModalOpen && authStatus === 'signed_in' && (
-        <OnlineModal
-          initialJoinCode={pendingInviteCode}
-          busy={onlineBusy}
-          errorFa={onlineErrorFa}
-          onCreateLobby={() => void handleCreateLobby()}
-          onJoinLobby={(code) => void handleJoinLobby(code)}
-          onClose={() => {
-            setOnlineModalOpen(false);
-            setOnlineErrorFa(null);
-          }}
-        />
-      )}
+        {onlineModalOpen && authStatus === 'signed_in' && (
+          <OnlineModal
+            initialJoinCode={pendingInviteCode}
+            busy={onlineBusy}
+            errorFa={onlineErrorFa}
+            onCreateLobby={() => void handleCreateLobby()}
+            onJoinLobby={(code) => void handleJoinLobby(code)}
+            onClose={() => {
+              setOnlineModalOpen(false);
+              setOnlineErrorFa(null);
+            }}
+          />
+        )}
 
-      {authStatus === 'signed_in' && authUser && lobby && lobby.status !== 'playing' && (
-        <OnlineLobbyView
-          lobby={lobby}
-          myUid={authUser.uid}
-          chatMessages={lobbyChat}
-          noticeFa={onlineNotice}
-          onSwitchTeam={(team) => void netRef.current?.switchTeam(team)}
-          onToggleReady={() => void netRef.current?.toggleReady()}
-          onStartCountdown={() => void netRef.current?.startCountdown()}
-          onUpdateSettings={(partial: Partial<LobbySettings>) => void netRef.current?.updateSettings(partial)}
-          onKickPlayer={(uid) => void netRef.current?.kickPlayer(uid)}
-          onSendQuickChat={(text) => void netRef.current?.sendQuickChat(text)}
-          onLeaveLobby={() => void handleLeaveLobby()}
-        />
-      )}
+        {authStatus === 'signed_in' && authUser && lobby && lobby.status !== 'playing' && (
+          <OnlineLobbyView
+            lobby={lobby}
+            myUid={authUser.uid}
+            chatMessages={lobbyChat}
+            noticeFa={onlineNotice}
+            onSwitchTeam={(team) => void netRef.current?.switchTeam(team)}
+            onToggleReady={() => void netRef.current?.toggleReady()}
+            onStartCountdown={() => void netRef.current?.startCountdown()}
+            onUpdateSettings={(partial: Partial<LobbySettings>) => void netRef.current?.updateSettings(partial)}
+            onKickPlayer={(uid) => void netRef.current?.kickPlayer(uid)}
+            onSendQuickChat={(text) => void netRef.current?.sendQuickChat(text)}
+            onLeaveLobby={() => void handleLeaveLobby()}
+          />
+        )}
+      </Suspense>
 
       {/* Logout Confirmation Modal */}
       {logoutConfirmOpen && (

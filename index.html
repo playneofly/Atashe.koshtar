@@ -8,12 +8,13 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="میدان آتش" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <title>میدان آتش — شوتر اول‌شخص کارتونی</title>
-    <meta name="description" content="شوتر آرنای اول‌شخص سریع و کارتونی با Three.js، چهار سلاح، اسلاید-جامپ، اسنایپر با اسکوپ، ۷ بات هوشمند و کنترل لمسی فارسی." />
+    <meta name="description" content="شوتر آرنای اول‌شخص سریع و کارتونی با Three.js، ۵ نقشه، سلاح‌های متنوع و کنترل لمسی فارسی." />
     <meta property="og:title" content="میدان آتش — شوتر اول‌شخص کارتونی" />
-    <meta property="og:description" content="شوتر آرنای اول‌شخص سریع و کارتونی با Three.js، چهار سلاح، اسلاید-جامپ، اسنایپر با اسکوپ، ۷ بات هوشمند و کنترل لمسی فارسی." />
+    <meta property="og:description" content="شوتر آرنای اول‌شخص سریع و کارتونی با Three.js، ۵ نقشه، سلاح‌های متنوع و کنترل لمسی فارسی." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <style>
@@ -26,9 +27,11 @@
         align-items: center;
         justify-content: center;
         z-index: 9999;
-        font-family: sans-serif;
+        font-family: Tahoma, sans-serif;
         color: #1A1820;
-        transition: opacity 0.3s ease;
+        transition: opacity 0.25s ease;
+        padding: 20px;
+        text-align: center;
       }
       .spinner {
         width: 48px;
@@ -38,7 +41,26 @@
         border-radius: 50%;
         display: inline-block;
         box-sizing: border-box;
-        animation: rotation 1s linear infinite;
+        animation: rotation 0.9s linear infinite;
+      }
+      #loader-retry-box {
+        display: none;
+        margin-top: 16px;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        max-width: 300px;
+      }
+      #loader-retry-btn {
+        background: #FFD54F;
+        color: #1A1820;
+        border: 3px solid #1A1820;
+        box-shadow: 0 4px 0 #1A1820;
+        border-radius: 14px;
+        padding: 10px 22px;
+        font-weight: 900;
+        font-size: 14px;
+        cursor: pointer;
       }
       @keyframes rotation {
         0% { transform: rotate(0deg); }
@@ -49,17 +71,121 @@
   <body data-state="title">
     <div id="initial-loader">
       <div class="spinner"></div>
-      <div style="margin-top: 16px; font-weight: 900; font-size: 16px;">میدان آتش در حال بارگذاری...</div>
-      <div style="margin-top: 6px; font-weight: 700; font-size: 11px; opacity: 0.85;">بهینه شده برای اتصال ضعیف و بدون فیلترشکن</div>
+      <div id="loader-title" style="margin-top: 16px; font-weight: 900; font-size: 17px;">میدان آتش</div>
+      <div id="loader-sub" style="margin-top: 6px; font-weight: 700; font-size: 12px; opacity: 0.85;">در حال بارگذاری...</div>
+      <div id="loader-retry-box">
+        <div id="loader-err-msg" style="font-size: 12px; font-weight: 700; line-height: 1.6;">
+          بارگذاری بیشتر از حد معمول طول کشید. لطفاً دوباره امتحان کنید.
+        </div>
+        <button id="loader-retry-btn" type="button">تلاش مجدد</button>
+      </div>
     </div>
     <div id="root"></div>
     <script>
-      window.addEventListener('error', function(e) {
-        if (e && e.message && (e.message.includes('Loading chunk') || e.message.includes('Failed to fetch dynamically imported module'))) {
-          console.warn('Chunk load error detected, retrying page load...', e);
-          setTimeout(function() { window.location.reload(); }, 1500);
+      (function () {
+        var recovered = false;
+
+        function clearStaleCaches() {
+          var tasks = [];
+          try {
+            if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+              );
+            }
+          } catch (e) {}
+          try {
+            if ('caches' in window && caches.keys) {
+              tasks.push(
+                caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                })
+              );
+            }
+          } catch (e) {}
+          return Promise.all(tasks);
         }
-      }, true);
+
+        function showRetry(reason) {
+          var loader = document.getElementById('initial-loader');
+          if (!loader || window.__APP_MOUNTED__) return;
+          var box = document.getElementById('loader-retry-box');
+          var msg = document.getElementById('loader-err-msg');
+          var sub = document.getElementById('loader-sub');
+          if (sub) sub.style.display = 'none';
+          if (msg && reason) msg.textContent = reason;
+          if (box) box.style.display = 'flex';
+        }
+
+        function hardReloadFresh() {
+          clearStaleCaches().finally(function () {
+            try {
+              var u = new URL(window.location.href);
+              u.searchParams.set('_r', String(Date.now()));
+              window.location.replace(u.toString());
+            } catch (e) {
+              window.location.reload();
+            }
+          });
+        }
+
+        var retryBtn = document.getElementById('loader-retry-btn');
+        if (retryBtn) {
+          retryBtn.addEventListener('click', function () {
+            try { sessionStorage.removeItem('ma_boot_retried'); } catch (e) {}
+            hardReloadFresh();
+          });
+        }
+
+        function handleBootFailure(reason) {
+          if (window.__APP_MOUNTED__ || recovered) return;
+          recovered = true;
+          var alreadyRetried = false;
+          try {
+            alreadyRetried = sessionStorage.getItem('ma_boot_retried') === '1';
+            if (!alreadyRetried) sessionStorage.setItem('ma_boot_retried', '1');
+          } catch (e) {}
+          if (!alreadyRetried) {
+            clearStaleCaches().finally(function () {
+              setTimeout(hardReloadFresh, 250);
+            });
+          } else {
+            showRetry(reason || 'بارگذاری فایل‌های بازی با مشکل مواجه شد. لطفاً دکمه تلاش مجدد را بزنید.');
+          }
+        }
+
+        window.addEventListener('error', function (e) {
+          if (window.__APP_MOUNTED__) return;
+          var target = e && e.target;
+          if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+            handleBootFailure('فایل‌های بازی دریافت نشدند. در حال پاک‌سازی کش...');
+            return;
+          }
+          if (e && e.message && (
+            e.message.indexOf('Loading chunk') !== -1 ||
+            e.message.indexOf('Failed to fetch dynamically imported module') !== -1 ||
+            e.message.indexOf('MIME type') !== -1
+          )) {
+            handleBootFailure('نسخه جدید بازی منتشر شده است. لطفاً دوباره امتحان کنید.');
+          }
+        }, true);
+
+        window.addEventListener('unhandledrejection', function (e) {
+          if (window.__APP_MOUNTED__) return;
+          var reason = e && e.reason ? String(e.reason) : '';
+          if (reason.indexOf('dynamically imported module') !== -1 || reason.indexOf('Failed to fetch') !== -1) {
+            handleBootFailure('دریافت ماژول‌های بازی با خطا مواجه شد.');
+          }
+        });
+
+        setTimeout(function () {
+          if (!window.__APP_MOUNTED__) {
+            showRetry('اتصال کند است یا فایل‌های بازی هنوز دریافت نشده‌اند. روی تلاش مجدد بزنید.');
+          }
+        }, 12000);
+      })();
     </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -7,6 +7,7 @@ import {
   mapFirebaseAuthErrorFa,
   withTimeout,
 } from './authHelpers';
+import { ensureCloudflareProxyReady, isCloudflareProxyActive } from './cfProxy';
 import { GAME_CONFIG } from './config';
 
 export const firebaseConfig = GAME_CONFIG.firebase;
@@ -19,9 +20,11 @@ let persistencePromise: Promise<void> | null = null;
 
 async function getFirebaseApp() {
   if (!appPromise) {
-    appPromise = import('firebase/app').then((mod) =>
-      mod.getApps().length > 0 ? mod.getApps()[0] : mod.initializeApp(firebaseConfig),
-    );
+    appPromise = (async () => {
+      await ensureCloudflareProxyReady().catch(() => false);
+      const mod = await import('firebase/app');
+      return mod.getApps().length > 0 ? mod.getApps()[0] : mod.initializeApp(firebaseConfig);
+    })();
   }
   return appPromise;
 }
@@ -34,7 +37,7 @@ export async function getFirebaseAuth(): Promise<Auth> {
       if (!persistencePromise) {
         persistencePromise = withTimeout(
           authMod.setPersistence(auth, authMod.browserLocalPersistence),
-          GAME_CONFIG.authTimeoutMs,
+          2000,
           'auth-persistence',
         ).catch((err) => {
           console.warn('Auth persistence setup warning:', err);
@@ -51,7 +54,16 @@ export async function getFirebaseDb(): Promise<Firestore> {
   if (!dbPromise) {
     dbPromise = (async () => {
       const [app, fsMod] = await Promise.all([getFirebaseApp(), import('firebase/firestore')]);
-      return fsMod.getFirestore(app);
+      try {
+        return fsMod.initializeFirestore(
+          app,
+          isCloudflareProxyActive()
+            ? { experimentalForceLongPolling: true }
+            : { experimentalAutoDetectLongPolling: true },
+        );
+      } catch {
+        return fsMod.getFirestore(app);
+      }
     })();
   }
   return dbPromise;
