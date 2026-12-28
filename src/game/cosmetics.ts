@@ -332,7 +332,7 @@ export const COSMETIC_SKINS: CosmeticSkinDef[] = [
     metalness: 0.9,
     roughness: 0.18,
     pattern: 'saturn',
-    tracerColor: 0xff4757,
+    tracerColor: 0xa855f7,
     killEffect: 'saturn',
     saturnRings: true,
     drawOnly: true,
@@ -644,7 +644,7 @@ export const COSMETIC_SKINS: CosmeticSkinDef[] = [
     metalness: 0.88,
     roughness: 0.22,
     pattern: 'dragon',
-    tracerColor: 0xff6b2b,
+    tracerColor: 0xff4500,
     killEffect: 'ember_dragon',
     emberDragon: true,
     emberParticles: true,
@@ -1463,3 +1463,9 @@ export function redeemPromoCode(rawCode: string, currentCoins: number): RedeemRe
     messageFa: '+۴۰,۰۰۰ سکه با موفقیت به حساب شما اضافه شد!',
   };
 }
+
+/** Resolves a mythic skin's tracer/impact color, falling back to emissive or accent theme color for future mythics. */
+export function getMythicTracerColor(skin: CosmeticSkinDef): number {
+  return skin.tracerColor ?? skin.emissiveColor ?? skin.accentColor;
+}
+

@@ -12,7 +12,7 @@ export type BotWeaponVisualKind = 'pistol' | 'smg' | 'rifle' | 'sniper' | 'shotg
 
 interface CachedTpWeaponTemplate {
   group: THREE.Group;
-  muzzleZ: number;
+  muzzlePos: THREE.Vector3;
   kind: BotWeaponVisualKind;
 }
 
@@ -55,7 +55,7 @@ function getOrBuildTpWeaponTemplate(
   }
 
   let pivot: THREE.Group | null = null;
-  let muzzleZ = -0.68;
+  const muzzlePos = new THREE.Vector3(0, 0.04, -0.68);
   let scale = 1.12;
   let offsetY = 0.02;
   let offsetZ = -0.02;
@@ -68,9 +68,9 @@ function getOrBuildTpWeaponTemplate(
     rig.muzzleFlash.removeFromParent();
     pivot = rig.weaponPivot;
     scale = 1.08;
-    muzzleZ = -0.32;
     offsetY = 0.015;
     offsetZ = -0.04;
+    muzzlePos.set(0, 0.02, -0.32);
   } else {
     const item = ARSENAL_MAP[weaponId];
     if (!item) return null;
@@ -80,24 +80,36 @@ function getOrBuildTpWeaponTemplate(
     pivot = rig.weaponPivot;
     if (kind === 'grenade') {
       scale = 1.18;
-      muzzleZ = -0.18;
       offsetY = 0.03;
       offsetZ = -0.08;
+      muzzlePos.set(0, 0.06, -0.18);
     } else if (kind === 'pistol') {
       scale = 1.08;
-      muzzleZ = Math.min(-0.26, rig.muzzlePoint.position.z * scale);
       offsetY = 0.02;
       offsetZ = -0.04;
+      muzzlePos.set(
+        rig.muzzlePoint.position.x * scale,
+        rig.muzzlePoint.position.y * scale + offsetY,
+        Math.min(-0.24, rig.muzzlePoint.position.z * scale + offsetZ),
+      );
     } else if (kind === 'sniper') {
       scale = 1.12;
-      muzzleZ = Math.min(-0.82, rig.muzzlePoint.position.z * scale);
       offsetY = 0.02;
       offsetZ = -0.02;
+      muzzlePos.set(
+        rig.muzzlePoint.position.x * scale,
+        rig.muzzlePoint.position.y * scale + offsetY,
+        rig.muzzlePoint.position.z * scale + offsetZ,
+      );
     } else {
       scale = 1.12;
-      muzzleZ = Math.min(-0.52, rig.muzzlePoint.position.z * scale);
       offsetY = 0.02;
       offsetZ = -0.02;
+      muzzlePos.set(
+        rig.muzzlePoint.position.x * scale,
+        rig.muzzlePoint.position.y * scale + offsetY,
+        rig.muzzlePoint.position.z * scale + offsetZ,
+      );
     }
   }
 
@@ -114,7 +126,7 @@ function getOrBuildTpWeaponTemplate(
   wrapper.position.set(0, offsetY, offsetZ);
   wrapper.add(pivot);
 
-  const entry: CachedTpWeaponTemplate = { group: wrapper, muzzleZ, kind };
+  const entry: CachedTpWeaponTemplate = { group: wrapper, muzzlePos, kind };
   tpWeaponTemplateCache.set(key, entry);
   if (tpWeaponTemplateCache.size > TP_WEAPON_CACHE_LIMIT) {
     const oldestKey = tpWeaponTemplateCache.keys().next().value;
@@ -873,7 +885,7 @@ export class FpsModelFactory {
       activeWeapon = tpl.kind;
       usingCustomWeapon = true;
       customWeaponMount.visible = true;
-      gunFlash.position.z = tpl.muzzleZ;
+      gunFlash.position.copy(tpl.muzzlePos);
     };
 
     const setCarryingBomb = (carrying: boolean) => {
