@@ -22,11 +22,31 @@ interface WeaponPreview3DProps {
   enableBloom?: boolean;
 }
 
+interface FitBounds {
+  width: number;
+  height: number;
+  depth: number;
+  radius: number;
+}
+
+interface CachedPreviewEntry {
+  wrapper: THREE.Group;
+  rig: WeaponRig | null;
+  fitBounds: FitBounds;
+  isCharacter: boolean;
+}
+
+const MAX_CACHE_ENTRIES = 24;
 const _boundsBox = new THREE.Box3();
 const _childBox = new THREE.Box3();
 const _boundsSize = new THREE.Vector3();
 const _boundsCenter = new THREE.Vector3();
 const _boundsSphere = new THREE.Sphere();
+
+function isMobileViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.innerWidth < 768 || (navigator.maxTouchPoints ?? 0) > 0;
+}
 
 function computeMeshBounds(root: THREE.Object3D): THREE.Box3 {
   _boundsBox.makeEmpty();
@@ -40,46 +60,44 @@ function computeMeshBounds(root: THREE.Object3D): THREE.Box3 {
   return _boundsBox.clone();
 }
 
-export function WeaponPreview3D({
-  item,
-  knife,
-  character,
-  skin = null,
-  className = 'w-full h-40 sm:h-48',
-  transparentBg = false,
-  interactive = true,
-  enableBloom = true,
-}: WeaponPreview3DProps) {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const stateRef = useRef<{
-    scene: THREE.Scene;
-    camera: THREE.PerspectiveCamera;
-    holder: THREE.Group;
-    renderer: THREE.WebGLRenderer;
-    composer: EffectComposer | null;
-    bloomPass: UnrealBloomPass | null;
-    textures: FpsTextures;
-    models: FpsModelFactory;
-    envMap: THREE.Texture;
-    isSoftwareGl: boolean;
-    activeMesh: THREE.Object3D | null;
-    activeRig: WeaponRig | null;
-    fitBounds: { width: number; height: number; depth: number; radius: number };
-    yaw: number;
-    pitch: number;
-    dragStartX: number | null;
-    frameId: number;
-    isTimer: boolean;
-    disposed: boolean;
-    fitCamera: () => void;
-    renderFrame: () => void;
-  } | null>(null);
+function disposeObjectTree(root: THREE.Object3D): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      if (obj.geometry) geometries.add(obj.geometry);
+      if (Array.isArray(obj.material)) {
+        for (const m of obj.material) materials.add(m);
+      } else if (obj.material) {
+        materials.add(obj.material);
+      }
+    }
+  });
+  for (const g of geometries) g.dispose();
+  for (const m of materials) m.dispose();
+}
 
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
+class SharedPreviewRenderer {
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly holder: THREE.Group;
+  public readonly textures: FpsTextures;
+  public readonly models: FpsModelFactory;
+  public readonly envMap: THREE.Texture;
+  public readonly isSoftwareGl: boolean;
+  public readonly isMobile: boolean;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private currentWidth = 0;
+  private currentHeight = 0;
+  private currentTransparent: boolean | null = null;
+  private currentActive: THREE.Object3D | null = null;
+  private readonly cache = new Map<string, CachedPreviewEntry>();
 
-    const isSoftwareGl = (() => {
+  constructor() {
+    this.isMobile = isMobileViewport();
+    this.isSoftwareGl = (() => {
       try {
         const gl = document.createElement('canvas').getContext('webgl2');
         if (!gl) return true;
@@ -93,191 +111,76 @@ export function WeaponPreview3D({
       }
     })();
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      alpha: transparentBg,
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl && !this.isMobile,
+      alpha: true,
       powerPreference: 'low-power',
       preserveDrawingBuffer: true,
     });
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.24;
-    if (transparentBg) {
-      renderer.setClearColor(0x000000, 0);
-    } else {
-      renderer.setClearColor(0x202933, 1);
-    }
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.24;
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(dpr, this.isMobile ? 1.25 : 1.5));
 
-    const w = Math.max(90, el.clientWidth || 320);
-    const h = Math.max(54, el.clientHeight || 160);
-    renderer.setSize(w, h, false);
-    renderer.domElement.style.display = 'block';
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    el.appendChild(renderer.domElement);
-
-    const scene = new THREE.Scene();
-    const textures = createFpsTextures(Math.min(4, renderer.capabilities.getMaxAnisotropy()));
-    const models = new FpsModelFactory(textures);
-    const envMap = buildProceduralWeaponEnv(renderer);
-    scene.environment = envMap;
+    this.scene = new THREE.Scene();
+    this.textures = createFpsTextures(Math.min(this.isMobile ? 2 : 4, this.renderer.capabilities.getMaxAnisotropy()));
+    this.models = new FpsModelFactory(this.textures);
+    this.envMap = buildProceduralWeaponEnv(this.renderer);
+    this.scene.environment = this.envMap;
 
     const ambient = new THREE.AmbientLight(0xffffff, 0.78);
-    scene.add(ambient);
+    this.scene.add(ambient);
     const hemi = new THREE.HemisphereLight(0xdaf0ff, 0x5c5346, 1.22);
-    scene.add(hemi);
+    this.scene.add(hemi);
     const key = new THREE.DirectionalLight(0xfff5dc, 2.35);
     key.position.set(2.4, 3.0, 3.4);
-    scene.add(key);
+    this.scene.add(key);
     const fill = new THREE.DirectionalLight(0xffdfb0, 0.95);
     fill.position.set(-2.5, 0.4, 2.2);
-    scene.add(fill);
+    this.scene.add(fill);
     const rim = new THREE.DirectionalLight(0x69d2ff, 1.65);
     rim.position.set(-1.8, 2.2, -3.0);
-    scene.add(rim);
+    this.scene.add(rim);
 
-    const camera = new THREE.PerspectiveCamera(34, w / h, 0.04, 25);
-    camera.position.set(0, 0.08, 1.4);
-    camera.lookAt(0, 0, 0);
+    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.04, 25);
+    this.camera.position.set(0, 0.08, 1.4);
+    this.camera.lookAt(0, 0, 0);
 
-    let composer: EffectComposer | null = null;
-    let bloomPass: UnrealBloomPass | null = null;
-    if (!isSoftwareGl && enableBloom && !transparentBg) {
-      composer = new EffectComposer(renderer);
-      composer.setSize(w, h);
-      composer.addPass(new RenderPass(scene, camera));
-      bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.36, 0.32, 0.8);
-      composer.addPass(bloomPass);
-      composer.addPass(new OutputPass());
-    }
+    this.holder = new THREE.Group();
+    this.scene.add(this.holder);
+    this.ensureSize(320, 180);
+  }
 
-    const holder = new THREE.Group();
-    scene.add(holder);
+  public getOrBuildEntry(
+    item?: ArsenalItem,
+    knife?: KnifeDef,
+    character?: CharacterSkinDef,
+    skin?: CosmeticSkinDef | null,
+  ): CachedPreviewEntry | null {
+    const key = character
+      ? `char|${character.id}|`
+      : knife
+        ? `knife|${knife.id}|${skin?.id ?? ''}`
+        : item
+          ? `item|${item.id}|${skin?.id ?? ''}`
+          : '';
+    if (!key) return null;
 
-    const fitBounds = { width: 0.9, height: 0.45, depth: 0.45, radius: 0.55 };
-
-    const fitCamera = () => {
-      const cw = Math.max(80, el.clientWidth || w);
-      const ch = Math.max(48, el.clientHeight || h);
-      const aspect = cw / ch;
-      camera.aspect = aspect;
-      camera.updateProjectionMatrix();
-
-      const vFov = THREE.MathUtils.degToRad(camera.fov);
-      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
-
-      // Fit camera to worst-case rotating silhouette (full XZ diagonal + pitch tilt margin)
-      const diagXZ = Math.hypot(fitBounds.width, fitBounds.depth);
-      const effHalfH = Math.max(fitBounds.height * 0.52 + diagXZ * 0.06, fitBounds.radius * 0.36, 0.08);
-      const effHalfW = Math.max(diagXZ * 0.5, fitBounds.width * 0.52, 0.14);
-      const pad = 1.24;
-
-      const distV = (effHalfH * pad) / Math.tan(vFov / 2);
-      const distH = (effHalfW * pad) / Math.tan(hFov / 2);
-      const dist = Math.max(distV, distH, 0.48);
-
-      camera.position.set(0, dist * 0.05, dist);
-      camera.lookAt(0, 0, 0);
-    };
-
-    const renderFrame = () => {
-      if (composer) composer.render();
-      else renderer.render(scene, camera);
-    };
-
-    const ctx = {
-      scene,
-      camera,
-      holder,
-      renderer,
-      composer,
-      bloomPass,
-      textures,
-      models,
-      envMap,
-      isSoftwareGl,
-      activeMesh: null as THREE.Object3D | null,
-      activeRig: null as WeaponRig | null,
-      fitBounds,
-      yaw: 0.96,
-      pitch: 0.08,
-      dragStartX: null as number | null,
-      frameId: 0,
-      isTimer: false,
-      disposed: false,
-      fitCamera,
-      renderFrame,
-    };
-    stateRef.current = ctx;
-
-    const ro = new ResizeObserver(() => {
-      if (ctx.disposed) return;
-      const nw = Math.max(80, el.clientWidth);
-      const nh = Math.max(48, el.clientHeight);
-      renderer.setSize(nw, nh, false);
-      if (composer) composer.setSize(nw, nh);
-      if (bloomPass) bloomPass.resolution.set(nw, nh);
-      fitCamera();
-      renderFrame();
-    });
-    ro.observe(el);
-
-    const startTime = performance.now();
-    let last = startTime;
-    const tick = () => {
-      if (ctx.disposed) return;
-      const now = performance.now();
-      const dt = Math.min(0.05, (now - last) / 1000);
-      const elapsed = (now - startTime) / 1000;
-      last = now;
-      if (ctx.dragStartX === null) ctx.yaw += dt * 0.55;
-      if (ctx.activeRig) {
-        updateWeaponRigEffects(ctx.activeRig, elapsed, dt);
-      }
-      ctx.holder.rotation.set(ctx.pitch, ctx.yaw, 0);
-      renderFrame();
-
-      if (isSoftwareGl) {
-        ctx.isTimer = true;
-        ctx.frameId = window.setTimeout(tick, 135);
-      } else {
-        ctx.isTimer = false;
-        ctx.frameId = requestAnimationFrame(tick);
-      }
-    };
-    ctx.frameId = isSoftwareGl ? window.setTimeout(tick, 16) : requestAnimationFrame(tick);
-
-    return () => {
-      ctx.disposed = true;
-      ro.disconnect();
-      if (ctx.isTimer) window.clearTimeout(ctx.frameId);
-      else cancelAnimationFrame(ctx.frameId);
-      bloomPass?.dispose();
-      composer?.dispose();
-      textures.dispose();
-      envMap.dispose();
-      renderer.dispose();
-      if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
-      stateRef.current = null;
-    };
-  }, [transparentBg, enableBloom]);
-
-  useEffect(() => {
-    const ctx = stateRef.current;
-    if (!ctx) return;
-    if (ctx.activeMesh) {
-      ctx.holder.remove(ctx.activeMesh);
-      ctx.activeMesh = null;
-      ctx.activeRig = null;
+    const existing = this.cache.get(key);
+    if (existing) {
+      this.cache.delete(key);
+      this.cache.set(key, existing);
+      return existing;
     }
 
     let pivot: THREE.Object3D;
     let rig: WeaponRig | null = null;
     let targetUnitSpan = 1.0;
+    const isCharacter = Boolean(character);
 
     if (character) {
-      const botRig = ctx.models.createBotRig({
+      const botRig = this.models.createBotRig({
         bodyColor: character.bodyColor,
         trimColor: character.trimColor,
         team: 'blue',
@@ -306,17 +209,17 @@ export function WeaponPreview3D({
       pivot = botRig.root;
       targetUnitSpan = 0.92;
     } else if (knife) {
-      rig = buildKnifeRig(knife, ctx.textures, false, skin);
+      rig = buildKnifeRig(knife, this.textures, false, skin ?? null);
       pivot = rig.weaponPivot;
       targetUnitSpan = 0.72;
     } else if (item) {
-      rig = buildWeaponRig(item, ctx.textures, false, skin);
+      rig = buildWeaponRig(item, this.textures, false, skin ?? null);
       rig.muzzleFlash.visible = false;
       rig.muzzleFlash.removeFromParent();
       pivot = rig.weaponPivot;
       targetUnitSpan = 1.04;
     } else {
-      return;
+      return null;
     }
 
     const box = computeMeshBounds(pivot);
@@ -330,26 +233,286 @@ export function WeaponPreview3D({
     wrapper.scale.setScalar(fitScale);
     wrapper.add(pivot);
 
-    // Record exact scaled bounding dimensions for aspect-aware camera auto-fitting
     wrapper.updateMatrixWorld(true);
     const scaledBox = computeMeshBounds(wrapper);
     scaledBox.getSize(_boundsSize);
     scaledBox.getBoundingSphere(_boundsSphere);
-    ctx.fitBounds = {
-      width: _boundsSize.x,
-      height: _boundsSize.y,
-      depth: _boundsSize.z,
-      radius: _boundsSphere.radius,
+
+    const entry: CachedPreviewEntry = {
+      wrapper,
+      rig,
+      isCharacter,
+      fitBounds: {
+        width: _boundsSize.x,
+        height: _boundsSize.y,
+        depth: _boundsSize.z,
+        radius: _boundsSphere.radius,
+      },
     };
 
-    ctx.holder.add(wrapper);
-    ctx.activeMesh = wrapper;
-    ctx.activeRig = rig;
-    ctx.yaw = character ? 0.38 : 1.08;
-    ctx.pitch = character ? 0.04 : 0.08;
-    ctx.holder.rotation.set(ctx.pitch, ctx.yaw, 0);
-    ctx.fitCamera();
-    ctx.renderFrame();
+    this.cache.set(key, entry);
+    if (this.cache.size > MAX_CACHE_ENTRIES) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey) {
+        const evicted = this.cache.get(oldestKey);
+        if (evicted && evicted.wrapper !== this.currentActive) {
+          disposeObjectTree(evicted.wrapper);
+          this.cache.delete(oldestKey);
+        }
+      }
+    }
+    return entry;
+  }
+
+  private ensureSize(w: number, h: number): void {
+    const rw = Math.max(90, Math.round(w));
+    const rh = Math.max(54, Math.round(h));
+    if (rw === this.currentWidth && rh === this.currentHeight) return;
+    this.currentWidth = rw;
+    this.currentHeight = rh;
+    this.renderer.setSize(rw, rh, false);
+    if (this.composer) this.composer.setSize(rw, rh);
+    if (this.bloomPass) this.bloomPass.resolution.set(rw, rh);
+  }
+
+  private ensureComposer(wantBloom: boolean, w: number, h: number): boolean {
+    if (!wantBloom || this.isSoftwareGl || this.isMobile) return false;
+    if (!this.composer) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.setSize(w, h);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.34, 0.3, 0.82);
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
+    }
+    return true;
+  }
+
+  public renderToTarget(
+    targetCanvas: HTMLCanvasElement,
+    entry: CachedPreviewEntry,
+    opts: {
+      width: number;
+      height: number;
+      transparentBg: boolean;
+      enableBloom: boolean;
+      yaw: number;
+      pitch: number;
+      elapsed: number;
+      dt: number;
+    },
+  ): void {
+    const cw = Math.max(90, Math.round(opts.width));
+    const ch = Math.max(54, Math.round(opts.height));
+    this.ensureSize(cw, ch);
+
+    if (this.currentTransparent !== opts.transparentBg) {
+      this.currentTransparent = opts.transparentBg;
+      if (opts.transparentBg) {
+        this.renderer.setClearColor(0x000000, 0);
+      } else {
+        this.renderer.setClearColor(0x202933, 1);
+      }
+    }
+
+    if (this.currentActive !== entry.wrapper) {
+      if (this.currentActive) this.holder.remove(this.currentActive);
+      this.holder.add(entry.wrapper);
+      this.currentActive = entry.wrapper;
+    }
+
+    const aspect = cw / ch;
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+    const fb = entry.fitBounds;
+    const diagXZ = Math.hypot(fb.width, fb.depth);
+    const effHalfH = Math.max(fb.height * 0.52 + diagXZ * 0.06, fb.radius * 0.36, 0.08);
+    const effHalfW = Math.max(diagXZ * 0.5, fb.width * 0.52, 0.14);
+    const pad = 1.24;
+    const distV = (effHalfH * pad) / Math.tan(vFov / 2);
+    const distH = (effHalfW * pad) / Math.tan(hFov / 2);
+    const dist = Math.max(distV, distH, 0.48);
+
+    this.camera.position.set(0, dist * 0.05, dist);
+    this.camera.lookAt(0, 0, 0);
+
+    if (entry.rig && opts.dt >= 0) {
+      updateWeaponRigEffects(entry.rig, opts.elapsed, opts.dt);
+    }
+
+    this.holder.rotation.set(opts.pitch, opts.yaw, 0);
+
+    const useBloom = this.ensureComposer(opts.enableBloom && !opts.transparentBg, cw, ch);
+    if (useBloom && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+
+    const dpr = this.renderer.getPixelRatio();
+    const tw = Math.max(90, Math.round(cw * dpr));
+    const th = Math.max(54, Math.round(ch * dpr));
+    if (targetCanvas.width !== tw || targetCanvas.height !== th) {
+      targetCanvas.width = tw;
+      targetCanvas.height = th;
+    }
+    const ctx2d = targetCanvas.getContext('2d');
+    if (ctx2d) {
+      ctx2d.clearRect(0, 0, tw, th);
+      ctx2d.drawImage(this.renderer.domElement, 0, 0, tw, th);
+    }
+  }
+}
+
+let sharedInstance: SharedPreviewRenderer | null = null;
+
+function getSharedPreviewRenderer(): SharedPreviewRenderer | null {
+  if (typeof document === 'undefined') return null;
+  if (!sharedInstance) {
+    try {
+      sharedInstance = new SharedPreviewRenderer();
+    } catch {
+      return null;
+    }
+  }
+  return sharedInstance;
+}
+
+export function WeaponPreview3D({
+  item,
+  knife,
+  character,
+  skin = null,
+  className = 'w-full h-40 sm:h-48',
+  transparentBg = false,
+  interactive = true,
+  enableBloom = true,
+}: WeaponPreview3DProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stateRef = useRef<{
+    entry: CachedPreviewEntry | null;
+    yaw: number;
+    pitch: number;
+    dragStartX: number | null;
+    transparentBg: boolean;
+    enableBloom: boolean;
+    interactive: boolean;
+    renderNow: (dt: number, elapsed: number) => void;
+  }>({
+    entry: null,
+    yaw: 1.08,
+    pitch: 0.08,
+    dragStartX: null,
+    transparentBg,
+    enableBloom,
+    interactive,
+    renderNow: () => {},
+  });
+
+  stateRef.current.transparentBg = transparentBg;
+  stateRef.current.enableBloom = enableBloom;
+  stateRef.current.interactive = interactive;
+
+  useEffect(() => {
+    const host = hostRef.current;
+    const canvas = canvasRef.current;
+    const shared = getSharedPreviewRenderer();
+    if (!host || !canvas || !shared) return;
+
+    const startTime = performance.now();
+    let last = startTime;
+    let frameId = 0;
+    let isTimer = false;
+    let disposed = false;
+
+    const renderNow = (dt: number, elapsed: number) => {
+      if (disposed) return;
+      const st = stateRef.current;
+      if (!st.entry) return;
+      const w = Math.max(90, host.clientWidth || 320);
+      const h = Math.max(54, host.clientHeight || 160);
+      shared.renderToTarget(canvas, st.entry, {
+        width: w,
+        height: h,
+        transparentBg: st.transparentBg,
+        enableBloom: st.enableBloom,
+        yaw: st.yaw,
+        pitch: st.pitch,
+        elapsed,
+        dt,
+      });
+    };
+
+    stateRef.current.renderNow = renderNow;
+
+    const ro = new ResizeObserver(() => {
+      if (disposed) return;
+      renderNow(0, (performance.now() - startTime) / 1000);
+    });
+    ro.observe(host);
+
+    const entry = shared.getOrBuildEntry(item, knife, character, skin);
+    stateRef.current.entry = entry;
+    stateRef.current.yaw = character ? 0.38 : 1.08;
+    stateRef.current.pitch = character ? 0.04 : 0.08;
+    renderNow(0, 0);
+
+    // Non-interactive banner previews render once and stay frozen (zero ongoing GPU cost!)
+    if (!interactive) {
+      return () => {
+        disposed = true;
+        ro.disconnect();
+      };
+    }
+
+    const tick = () => {
+      if (disposed) return;
+      const now = performance.now();
+      const dt = Math.min(0.05, (now - last) / 1000);
+      const elapsed = (now - startTime) / 1000;
+      last = now;
+      const st = stateRef.current;
+      if (st.dragStartX === null) st.yaw += dt * 0.55;
+      renderNow(dt, elapsed);
+
+      if (shared.isSoftwareGl) {
+        isTimer = true;
+        frameId = window.setTimeout(tick, 140);
+      } else {
+        isTimer = false;
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+    if (shared.isSoftwareGl) {
+      isTimer = true;
+      frameId = window.setTimeout(tick, 32);
+    } else {
+      frameId = requestAnimationFrame(tick);
+    }
+
+    return () => {
+      disposed = true;
+      ro.disconnect();
+      if (isTimer) window.clearTimeout(frameId);
+      else cancelAnimationFrame(frameId);
+    };
+    // Keep one loop alive for interactive preview; prop changes update entry below instantly
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [interactive]);
+
+  // Swap cached model instantly when selected item changes without recreating WebGL context
+  useEffect(() => {
+    const shared = getSharedPreviewRenderer();
+    if (!shared) return;
+    const entry = shared.getOrBuildEntry(item, knife, character, skin);
+    stateRef.current.entry = entry;
+    stateRef.current.yaw = character ? 0.38 : 1.08;
+    stateRef.current.pitch = character ? 0.04 : 0.08;
+    stateRef.current.renderNow(0, 0);
   }, [item, knife, character, skin]);
 
   const label = character?.nameFa ?? knife?.nameFa ?? item?.nameFa ?? 'پیش‌نمایش';
@@ -364,7 +527,6 @@ export function WeaponPreview3D({
       onPointerDown={
         interactive
           ? (e) => {
-              if (!stateRef.current) return;
               e.currentTarget.setPointerCapture?.(e.pointerId);
               stateRef.current.dragStartX = e.clientX;
             }
@@ -373,19 +535,20 @@ export function WeaponPreview3D({
       onPointerMove={
         interactive
           ? (e) => {
-              const ctx = stateRef.current;
-              if (!ctx || ctx.dragStartX === null) return;
-              const dx = e.clientX - ctx.dragStartX;
-              ctx.dragStartX = e.clientX;
-              ctx.yaw += dx * 0.015;
-              ctx.holder.rotation.set(ctx.pitch, ctx.yaw, 0);
-              ctx.renderFrame();
+              const st = stateRef.current;
+              if (st.dragStartX === null) return;
+              const dx = e.clientX - st.dragStartX;
+              st.dragStartX = e.clientX;
+              st.yaw += dx * 0.015;
+              st.renderNow(0, performance.now() / 1000);
             }
           : undefined
       }
-      onPointerUp={interactive ? () => { if (stateRef.current) stateRef.current.dragStartX = null; } : undefined}
-      onPointerCancel={interactive ? () => { if (stateRef.current) stateRef.current.dragStartX = null; } : undefined}
+      onPointerUp={interactive ? () => { stateRef.current.dragStartX = null; } : undefined}
+      onPointerCancel={interactive ? () => { stateRef.current.dragStartX = null; } : undefined}
       aria-label={`پیش‌نمایش سه‌بعدی ${label}`}
-    />
+    >
+      <canvas ref={canvasRef} className="block w-full h-full" />
+    </div>
   );
 }

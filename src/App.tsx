@@ -1332,10 +1332,10 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Throttle game rendering while shop is open for instant zero-lag feel
+  // Pause hidden game scene while shop, lucky draws, or loadout modals are open for instant zero-lag feel
   useEffect(() => {
-    engineRef.current?.setShopOpen(buyMenuOpen);
-  }, [buyMenuOpen]);
+    engineRef.current?.setShopOpen(buyMenuOpen || galaxyDrawOpen || emberDragonOpen || loadoutOpen);
+  }, [buyMenuOpen, galaxyDrawOpen, emberDragonOpen, loadoutOpen]);
 
   // Keyboard shortcuts: Tab scoreboard + B buy menu toggle
   useEffect(() => {

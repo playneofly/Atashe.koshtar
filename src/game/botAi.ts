@@ -233,6 +233,164 @@ export function findWaypointPath(waypoints: WaypointNode[], startId: number, goa
 }
 
 /**
+ * Checks whether a straight horizontal segment from (ax, az) to (bx, bz)
+ * stays clear of solid obstacles with capsule wall clearance.
+ */
+export function isSegmentClear(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  y: number,
+  radius: number,
+  solids: SolidBox[],
+): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.05) return true;
+  const steps = Math.max(2, Math.ceil(dist / Math.max(0.45, radius * 0.85)));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    if (isPointBlockedBySolids(ax + dx * t, y, az + dz * t, radius, solids).blocked) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Smooths an A* waypoint path by skipping redundant intermediate nodes when
+ * a clear straight line with full wall clearance exists.
+ */
+export function smoothWaypointPath(
+  waypoints: WaypointNode[],
+  pathIds: number[],
+  botY: number,
+  solids: SolidBox[],
+  clearanceRadius = 0.56,
+): number[] {
+  if (pathIds.length <= 2) return pathIds;
+  const byId = new Map<number, WaypointNode>();
+  for (const wp of waypoints) byId.set(wp.id, wp);
+
+  const out: number[] = [pathIds[0]];
+  let anchorIdx = 0;
+  while (anchorIdx < pathIds.length - 1) {
+    const anchor = byId.get(pathIds[anchorIdx]);
+    if (!anchor) break;
+    let furthest = anchorIdx + 1;
+    for (let j = pathIds.length - 1; j > anchorIdx + 1; j--) {
+      const cand = byId.get(pathIds[j]);
+      if (!cand) continue;
+      // Don't skip vertical floor changes (ramps/stairs/bridges)
+      if (Math.abs(cand.y - anchor.y) > 0.65) continue;
+      if (isSegmentClear(anchor.x, anchor.z, cand.x, cand.z, botY, clearanceRadius, solids)) {
+        furthest = j;
+        break;
+      }
+    }
+    out.push(pathIds[furthest]);
+    anchorIdx = furthest;
+  }
+  return out;
+}
+
+/**
+ * Lightweight 2D A* navigation-grid fallback for escaping corners or routing
+ * around arbitrary obstacles when waypoint links are blocked.
+ */
+export function findGridPathFallback(
+  startX: number,
+  startZ: number,
+  goalX: number,
+  goalZ: number,
+  y: number,
+  solids: SolidBox[],
+  halfSize: number,
+  cellSize = 2.0,
+  clearance = 0.58,
+): { x: number; z: number }[] {
+  const limit = halfSize - 1.2;
+  const cols = Math.max(4, Math.floor((limit * 2) / cellSize));
+  const toGrid = (v: number) => Math.max(0, Math.min(cols - 1, Math.round((v + limit) / cellSize)));
+  const toWorld = (g: number) => -limit + g * cellSize;
+  const key = (gx: number, gz: number) => `${gx},${gz}`;
+
+  const sx = toGrid(startX);
+  const sz = toGrid(startZ);
+  const ex = toGrid(goalX);
+  const ez = toGrid(goalZ);
+  if (sx === ex && sz === ez) return [{ x: goalX, z: goalZ }];
+
+  const open: number[] = [sx + sz * cols];
+  const openSet = new Set<number>(open);
+  const cameFrom = new Map<number, number>();
+  const gScore = new Map<number, number>([[sx + sz * cols, 0]]);
+  const fScore = new Map<number, number>([[sx + sz * cols, Math.hypot(ex - sx, ez - sz)]]);
+  const blockedCache = new Map<string, boolean>();
+  const isBlockedCell = (gx: number, gz: number) => {
+    if (gx === sx && gz === sz) return false;
+    if (gx === ex && gz === ez) return false;
+    const k = key(gx, gz);
+    const cached = blockedCache.get(k);
+    if (cached !== undefined) return cached;
+    const b = isPointBlockedBySolids(toWorld(gx), y, toWorld(gz), clearance, solids).blocked;
+    blockedCache.set(k, b);
+    return b;
+  };
+
+  const dirs: [number, number, number][] = [
+    [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+    [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414],
+  ];
+
+  let iter = 0;
+  const goalIdx = ex + ez * cols;
+  while (open.length > 0 && iter++ < 260) {
+    let bestI = 0;
+    let bestF = fScore.get(open[0]) ?? Infinity;
+    for (let i = 1; i < open.length; i++) {
+      const f = fScore.get(open[i]) ?? Infinity;
+      if (f < bestF) { bestF = f; bestI = i; }
+    }
+    const cur = open.splice(bestI, 1)[0];
+    openSet.delete(cur);
+    if (cur === goalIdx) {
+      const pts: { x: number; z: number }[] = [];
+      let c: number | undefined = cur;
+      while (c !== undefined && c !== sx + sz * cols) {
+        const cx = c % cols;
+        const cz = Math.floor(c / cols);
+        pts.unshift({ x: toWorld(cx), z: toWorld(cz) });
+        c = cameFrom.get(c);
+      }
+      return pts;
+    }
+    const cx = cur % cols;
+    const cz = Math.floor(cur / cols);
+    const cg = gScore.get(cur) ?? Infinity;
+    for (const [dx, dz, cost] of dirs) {
+      const nx = cx + dx;
+      const nz = cz + dz;
+      if (nx < 0 || nx >= cols || nz < 0 || nz >= cols) continue;
+      if (isBlockedCell(nx, nz)) continue;
+      // Avoid corner-cutting diagonals
+      if (dx !== 0 && dz !== 0 && (isBlockedCell(cx + dx, cz) || isBlockedCell(cx, cz + dz))) continue;
+      const nIdx = nx + nz * cols;
+      const tentG = cg + cost;
+      if (tentG < (gScore.get(nIdx) ?? Infinity)) {
+        cameFrom.set(nIdx, cur);
+        gScore.set(nIdx, tentG);
+        fScore.set(nIdx, tentG + Math.hypot(ex - nx, ez - nz));
+        if (!openSet.has(nIdx)) { open.push(nIdx); openSet.add(nIdx); }
+      }
+    }
+  }
+  return [];
+}
+
+/**
  * Splits a team across distinct left / center / right arena lanes so teammates
  * do not bunch up in a single corridor.
  */
@@ -565,11 +723,11 @@ export function updateBotStuckState(
   state.lastX = botX;
   state.lastZ = botZ;
 
-  if (state.stuckTimer >= 0.45) {
+  if (state.stuckTimer >= 1.0) {
     state.stuckTimer = 0;
     state.recoveryDir = -state.recoveryDir;
-    state.recoveryAngle = state.recoveryDir * (1.2 + rand * 0.65);
-    state.recoveryTimer = 0.65;
+    state.recoveryAngle = state.recoveryDir * (1.25 + rand * 0.6);
+    state.recoveryTimer = 0.62;
     return { isStuck: true, recoveryYawOffset: state.recoveryAngle, shouldRepath: true };
   }
 

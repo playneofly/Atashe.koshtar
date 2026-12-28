@@ -22,6 +22,7 @@ import {
   isSuddenDeathRound,
   pickSafestSpawn,
   rayHitTarget,
+  rayHitWorldWithNormal,
   resolveHorizontalCollisions,
   sampleFloorHeight,
   toFaDigits,
@@ -280,4 +281,30 @@ test('Karvansara desert map enforces tactical balance, verticality, underground 
   assert.equal(getMapCalloutFa(kv, -22.5, 0, -0.5), 'آب‌انبار ویران (سایت B)');
   assert.equal(getMapCalloutFa(kv, -22.5, 2.6, -6.5), 'پل آب‌انبار');
   assert.equal(getMapCalloutFa(kv, -13.5, 0, 12), 'تونل قنات');
+});
+
+test('rayHitWorldWithNormal returns exact outward normals for ground and wall hits', () => {
+  const wall = {
+    id: 'test-wall',
+    kind: 'wall' as const,
+    minX: -2,
+    maxX: 2,
+    minY: 0,
+    maxY: 4,
+    minZ: -6,
+    maxZ: -4,
+    blocksBullets: true,
+    walkableTop: false,
+  };
+  const wallHit = rayHitWorldWithNormal(0, 1.5, 0, 0, 0, -1, 40, [wall]);
+  assert.ok(Math.abs(wallHit.dist - 4) < 0.01, `expected dist 4, got ${wallHit.dist}`);
+  assert.equal(wallHit.nx, 0);
+  assert.equal(wallHit.ny, 0);
+  assert.equal(wallHit.nz, 1);
+
+  const groundHit = rayHitWorldWithNormal(0, 2, 0, 0, -1, 0, 40, []);
+  assert.ok(Math.abs(groundHit.dist - 2) < 0.01);
+  assert.equal(groundHit.nx, 0);
+  assert.equal(groundHit.ny, 1);
+  assert.equal(groundHit.nz, 0);
 });

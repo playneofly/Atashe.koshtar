@@ -116,32 +116,17 @@ export function Hud({
         </div>
       )}
 
-      {/* Dynamic Crosshair + Hit Markers */}
+      {/* Exact Center Dot Crosshair (hidden only during sniper scope) + Hit Markers */}
       {(hud.alive || (hud.spectating && Boolean(hud.spectatedNameFa))) && (
         <div
           className="fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
           aria-hidden="true"
         >
-          {!showSniperScope && hud.adsBlend < 0.7 && (
-            <>
-              <div className="w-1.5 h-1.5 rounded-full bg-[#FFFDF2] border border-[#1A1820] shadow-[0_0_2px_#1A1820]" />
-              <div
-                className="absolute left-1/2 -translate-x-1/2 w-[3px] h-2.5 bg-[#FFFDF2] border border-[#1A1820]"
-                style={{ bottom: `${hud.crosshairSpread}px` }}
-              />
-              <div
-                className="absolute left-1/2 -translate-x-1/2 w-[3px] h-2.5 bg-[#FFFDF2] border border-[#1A1820]"
-                style={{ top: `${hud.crosshairSpread}px` }}
-              />
-              <div
-                className="absolute top-1/2 -translate-y-1/2 h-[3px] w-2.5 bg-[#FFFDF2] border border-[#1A1820]"
-                style={{ right: `${hud.crosshairSpread}px` }}
-              />
-              <div
-                className="absolute top-1/2 -translate-y-1/2 h-[3px] w-2.5 bg-[#FFFDF2] border border-[#1A1820]"
-                style={{ left: `${hud.crosshairSpread}px` }}
-              />
-            </>
+          {!showSniperScope && (
+            <div
+              data-testid="crosshair-dot"
+              className="w-[6px] h-[6px] rounded-full bg-[#FFFDF2] border-[1.5px] border-[#1A1820] shadow-[0_0_2px_rgba(0,0,0,0.95)]"
+            />
           )}
 
           {hud.hitMarker.active && (

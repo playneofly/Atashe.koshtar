@@ -262,6 +262,105 @@ export function rayHitWorldDistance(
   return best;
 }
 
+export interface WorldRayHit {
+  dist: number;
+  nx: number;
+  ny: number;
+  nz: number;
+}
+
+/**
+ * Raycasts against bullet-blocking AABBs and ground plane, returning both hit distance
+ * and the exact outward surface normal so impact marks sit flat without z-fighting.
+ */
+export function rayHitWorldWithNormal(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  maxDist: number,
+  solids: SolidBox[],
+): WorldRayHit {
+  let best = maxDist;
+  let nx = 0;
+  let ny = 1;
+  let nz = 0;
+
+  for (let i = 0; i < solids.length; i++) {
+    const b = solids[i];
+    if (!b.blocksBullets) continue;
+    let tmin = -Infinity;
+    let tmax = best;
+    let hitNx = 0;
+    let hitNy = 0;
+    let hitNz = 0;
+
+    // X slab
+    if (Math.abs(dx) < 1e-8) {
+      if (ox < b.minX || ox > b.maxX) continue;
+    } else {
+      const inv = 1 / dx;
+      let t1 = (b.minX - ox) * inv;
+      let t2 = (b.maxX - ox) * inv;
+      let sNx = -1;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; sNx = 1; }
+      if (t1 > tmin) { tmin = t1; hitNx = sNx; hitNy = 0; hitNz = 0; }
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+
+    // Y slab
+    if (Math.abs(dy) < 1e-8) {
+      if (oy < b.minY || oy > b.maxY) continue;
+    } else {
+      const inv = 1 / dy;
+      let t1 = (b.minY - oy) * inv;
+      let t2 = (b.maxY - oy) * inv;
+      let sNy = -1;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; sNy = 1; }
+      if (t1 > tmin) { tmin = t1; hitNx = 0; hitNy = sNy; hitNz = 0; }
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+
+    // Z slab
+    if (Math.abs(dz) < 1e-8) {
+      if (oz < b.minZ || oz > b.maxZ) continue;
+    } else {
+      const inv = 1 / dz;
+      let t1 = (b.minZ - oz) * inv;
+      let t2 = (b.maxZ - oz) * inv;
+      let sNz = -1;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; sNz = 1; }
+      if (t1 > tmin) { tmin = t1; hitNx = 0; hitNy = 0; hitNz = sNz; }
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+
+    const hitT = tmin >= 0 ? tmin : tmax;
+    if (hitT >= 0 && hitT < best) {
+      best = hitT;
+      nx = hitNx;
+      ny = hitNy;
+      nz = hitNz;
+    }
+  }
+
+  if (dy < -0.0001 && oy > 0) {
+    const tg = -oy / dy;
+    if (tg >= 0 && tg < best) {
+      best = tg;
+      nx = 0;
+      ny = 1;
+      nz = 0;
+    }
+  }
+
+  return { dist: best, nx, ny, nz };
+}
+
 export function hasLineOfSight(
   ax: number,
   ay: number,

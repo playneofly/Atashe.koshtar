@@ -1,12 +1,127 @@
 import * as THREE from 'three';
+import { ARSENAL_MAP } from './arsenal';
 import { BotAnimInput, computeBotAnimPose } from './characterAnim';
-import { CharacterSkinDef } from './cosmetics';
+import { CharacterSkinDef, KNIFE_MAP, SKIN_MAP } from './cosmetics';
 import { FpsTextures } from './textures';
+import { buildKnifeRig, buildWeaponRig } from './weaponBuilder';
 import { beveledBoxGeo, extrudeSideProfile, hollowBarrelGeometry } from './weaponParts';
 
 export const INK_COLOR = 0x1a1820;
 
-export type BotWeaponVisualKind = 'pistol' | 'smg' | 'rifle' | 'sniper' | 'shotgun' | 'mg' | 'knife';
+export type BotWeaponVisualKind = 'pistol' | 'smg' | 'rifle' | 'sniper' | 'shotgun' | 'mg' | 'knife' | 'grenade' | 'bomb';
+
+interface CachedTpWeaponTemplate {
+  group: THREE.Group;
+  muzzleZ: number;
+  kind: BotWeaponVisualKind;
+}
+
+const TP_WEAPON_CACHE_LIMIT = 40;
+const tpWeaponTemplateCache = new Map<string, CachedTpWeaponTemplate>();
+
+function inferVisualKindFromWeaponId(weaponId: string): BotWeaponVisualKind {
+  if (weaponId === 'c4_bomb' || weaponId === 'bomb') return 'bomb';
+  if (weaponId.startsWith('knife_') || KNIFE_MAP[weaponId]) return 'knife';
+  const item = ARSENAL_MAP[weaponId];
+  if (!item) return 'rifle';
+  if (item.subType === 'grenade') return 'grenade';
+  if (item.subType === 'sniper') return 'sniper';
+  if (item.subType === 'smg') return 'smg';
+  if (item.subType === 'shotgun') return 'shotgun';
+  if (item.subType === 'mg') return 'mg';
+  if (item.subType === 'pistol' || item.subType === 'taser') return 'pistol';
+  return 'rifle';
+}
+
+function getOrBuildTpWeaponTemplate(
+  weaponId: string,
+  skinId: string | null | undefined,
+  textures: FpsTextures,
+): CachedTpWeaponTemplate | null {
+  const kind = inferVisualKindFromWeaponId(weaponId);
+  if (kind === 'bomb') return null;
+
+  const skin = skinId ? SKIN_MAP[skinId] ?? null : null;
+  const effectiveSkin =
+    skin && (skin.targetId === weaponId || (kind === 'knife' && skin.targetType === 'knife'))
+      ? skin
+      : null;
+  const key = `${weaponId}|${effectiveSkin?.id ?? ''}`;
+  const cached = tpWeaponTemplateCache.get(key);
+  if (cached) {
+    tpWeaponTemplateCache.delete(key);
+    tpWeaponTemplateCache.set(key, cached);
+    return cached;
+  }
+
+  let pivot: THREE.Group | null = null;
+  let muzzleZ = -0.68;
+  let scale = 1.12;
+  let offsetY = 0.02;
+  let offsetZ = -0.02;
+
+  if (kind === 'knife') {
+    const knifeDef = KNIFE_MAP[weaponId] ?? KNIFE_MAP.knife_tactical;
+    const knifeSkin = effectiveSkin?.targetType === 'knife' ? effectiveSkin : skin?.targetType === 'knife' ? skin : null;
+    const rig = buildKnifeRig(knifeDef, textures, false, knifeSkin);
+    rig.muzzleFlash.visible = false;
+    rig.muzzleFlash.removeFromParent();
+    pivot = rig.weaponPivot;
+    scale = 1.08;
+    muzzleZ = -0.32;
+    offsetY = 0.015;
+    offsetZ = -0.04;
+  } else {
+    const item = ARSENAL_MAP[weaponId];
+    if (!item) return null;
+    const rig = buildWeaponRig(item, textures, false, effectiveSkin);
+    rig.muzzleFlash.visible = false;
+    rig.muzzleFlash.removeFromParent();
+    pivot = rig.weaponPivot;
+    if (kind === 'grenade') {
+      scale = 1.18;
+      muzzleZ = -0.18;
+      offsetY = 0.03;
+      offsetZ = -0.08;
+    } else if (kind === 'pistol') {
+      scale = 1.08;
+      muzzleZ = Math.min(-0.26, rig.muzzlePoint.position.z * scale);
+      offsetY = 0.02;
+      offsetZ = -0.04;
+    } else if (kind === 'sniper') {
+      scale = 1.12;
+      muzzleZ = Math.min(-0.82, rig.muzzlePoint.position.z * scale);
+      offsetY = 0.02;
+      offsetZ = -0.02;
+    } else {
+      scale = 1.12;
+      muzzleZ = Math.min(-0.52, rig.muzzlePoint.position.z * scale);
+      offsetY = 0.02;
+      offsetZ = -0.02;
+    }
+  }
+
+  // Strip excessive shadows on tiny 3P sub-meshes to keep 60 FPS across 10 characters
+  pivot.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+    }
+  });
+
+  const wrapper = new THREE.Group();
+  wrapper.scale.setScalar(scale);
+  wrapper.position.set(0, offsetY, offsetZ);
+  wrapper.add(pivot);
+
+  const entry: CachedTpWeaponTemplate = { group: wrapper, muzzleZ, kind };
+  tpWeaponTemplateCache.set(key, entry);
+  if (tpWeaponTemplateCache.size > TP_WEAPON_CACHE_LIMIT) {
+    const oldestKey = tpWeaponTemplateCache.keys().next().value;
+    if (oldestKey) tpWeaponTemplateCache.delete(oldestKey);
+  }
+  return entry;
+}
 
 export interface BotRigOptions {
   bodyColor: number;
@@ -42,8 +157,10 @@ export interface BotRig {
   shadow: THREE.Mesh;
   shieldDome: THREE.Mesh;
   carrierBombGroup: THREE.Group;
+  customWeaponMount: THREE.Group;
   setLod: (lowDetail: boolean) => void;
   setWeaponKind: (kind: BotWeaponVisualKind) => void;
+  setEquippedWeapon: (weaponId: string, skinId?: string | null) => void;
   setCarryingBomb: (carrying: boolean) => void;
   updateCarrierBombBlink: (timeSec: number) => void;
   applyAnim: (input: BotAnimInput) => void;
@@ -255,7 +372,30 @@ export class FpsModelFactory {
     const kBlade = this.addOutlined(knife, extrudeSideProfile(kBladePts, 0.012, { bevelThickness: 0.002, bevelSize: 0.0015, bevelSegments: 1 }), this.toon(0xcfd8dc), 0.005, false);
     kBlade.position.set(0, 0.018, -0.092);
 
-    return { rifle, sniper, smg, shotgun, mg, pistol, knife };
+    // Grenade (compact olive body + spoon lever + safety pin ring)
+    const grenade = mk();
+    const gBody = this.addOutlined(grenade, new THREE.SphereGeometry(0.058, 10, 8), this.toon(0x556b2f), 0.006, false);
+    gBody.scale.set(0.95, 1.18, 0.95);
+    gBody.position.set(0, 0.03, -0.06);
+    const gCap = this.addOutlined(grenade, new THREE.CylinderGeometry(0.022, 0.024, 0.036, 8), gunMat, 0.004, false);
+    gCap.position.set(0, 0.095, -0.06);
+    const gRing = this.addOutlined(grenade, new THREE.TorusGeometry(0.016, 0.004, 6, 10), this.toon(0xffd54f), 0.002, false);
+    gRing.position.set(0.026, 0.1, -0.06);
+
+    // C4 Bomb held in hands when planting / equipping slot 6
+    const bomb = mk();
+    const bBody = this.addOutlined(bomb, beveledBoxGeo(0.22, 0.09, 0.16, 0.008), this.toon(0x3a4738), 0.008, false);
+    bBody.position.set(0, 0.02, -0.1);
+    const bPad = this.addOutlined(bomb, new THREE.BoxGeometry(0.095, 0.022, 0.075), gunMat, 0.004, false);
+    bPad.position.set(0, 0.072, -0.1);
+    const bLed = new THREE.Mesh(
+      new THREE.SphereGeometry(0.022, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff2b2b }),
+    );
+    bLed.position.set(0.065, 0.075, -0.14);
+    bomb.add(bLed);
+
+    return { rifle, sniper, smg, shotgun, mg, pistol, knife, grenade, bomb };
   }
 
   /**
@@ -565,6 +705,9 @@ export class FpsModelFactory {
       weaponMeshes[k].visible = k === 'rifle';
       gunGroup.add(weaponMeshes[k]);
     });
+    const customWeaponMount = new THREE.Group();
+    customWeaponMount.visible = false;
+    gunGroup.add(customWeaponMount);
 
     const flashMat = new THREE.SpriteMaterial({
       map: this.textures.muzzleFlashTex,
@@ -684,6 +827,9 @@ export class FpsModelFactory {
     let lastLodLow = false;
     let activeWeapon: BotWeaponVisualKind = 'rifle';
 
+    let activeWeaponKey = '';
+    let usingCustomWeapon = false;
+
     const setLod = (lowDetail: boolean) => {
       if (lowDetail === lastLodLow) return;
       lastLodLow = lowDetail;
@@ -691,11 +837,43 @@ export class FpsModelFactory {
     };
 
     const setWeaponKind = (kind: BotWeaponVisualKind) => {
-      if (kind === activeWeapon) return;
+      if (!usingCustomWeapon && kind === activeWeapon) return;
+      usingCustomWeapon = false;
+      customWeaponMount.visible = false;
       weaponMeshes[activeWeapon].visible = false;
       activeWeapon = kind;
       weaponMeshes[kind].visible = true;
-      gunFlash.position.z = kind === 'sniper' ? -0.94 : kind === 'pistol' ? -0.34 : kind === 'knife' ? -0.3 : -0.74;
+      gunFlash.position.z =
+        kind === 'sniper' ? -0.94 : kind === 'pistol' ? -0.34 : kind === 'knife' ? -0.3 : kind === 'grenade' || kind === 'bomb' ? -0.18 : -0.74;
+    };
+
+    const setEquippedWeapon = (weaponId: string, skinId?: string | null) => {
+      const nextKey = `${weaponId}|${skinId ?? ''}`;
+      if (nextKey === activeWeaponKey) return;
+      activeWeaponKey = nextKey;
+
+      const tpl = getOrBuildTpWeaponTemplate(weaponId, skinId, this.textures);
+      if (!tpl) {
+        const fallbackKind = inferVisualKindFromWeaponId(weaponId);
+        usingCustomWeapon = false;
+        customWeaponMount.visible = false;
+        weaponMeshes[activeWeapon].visible = false;
+        activeWeapon = fallbackKind;
+        weaponMeshes[fallbackKind].visible = true;
+        gunFlash.position.z = fallbackKind === 'bomb' || fallbackKind === 'grenade' ? -0.18 : -0.68;
+        return;
+      }
+
+      // Clear previous cloned child (geometries/materials remain shared with cache template)
+      while (customWeaponMount.children.length > 0) {
+        customWeaponMount.remove(customWeaponMount.children[0]);
+      }
+      customWeaponMount.add(tpl.group.clone(true));
+      weaponMeshes[activeWeapon].visible = false;
+      activeWeapon = tpl.kind;
+      usingCustomWeapon = true;
+      customWeaponMount.visible = true;
+      gunFlash.position.z = tpl.muzzleZ;
     };
 
     const setCarryingBomb = (carrying: boolean) => {
@@ -760,8 +938,10 @@ export class FpsModelFactory {
       shadow,
       shieldDome,
       carrierBombGroup,
+      customWeaponMount,
       setLod,
       setWeaponKind,
+      setEquippedWeapon,
       setCarryingBomb,
       updateCarrierBombBlink,
       applyAnim,

@@ -4,6 +4,8 @@ import {
   assignTeamLaneWaypoint,
   BOT_DIFFICULTY_CONFIG,
   canHearSound,
+  createBotStuckState,
+  findGridPathFallback,
   findWaypointPath,
   isInVisionCone,
   nearestWaypointId,
@@ -11,6 +13,8 @@ import {
   pickFlankWaypoint,
   planBotBuy,
   sampleReactionDelaySec,
+  smoothWaypointPath,
+  updateBotStuckState,
 } from './botAi';
 import { buildArenaMap } from './map';
 import { hasLineOfSight } from './rules';
@@ -117,4 +121,23 @@ test('bot economy buy planner matches team, personality, armor, and utility', ()
 
   const redDefuser = planBotBuy('red', 5200, 3, 'support', 'hard', 'glock18', 0, false, true);
   assert.equal(redDefuser.buyDefuseKit, true, 'swapped red defuser buys defuse kit');
+});
+
+test('smoothWaypointPath, findGridPathFallback, and 1.0s stuck threshold work properly', () => {
+  const harbor = buildArenaMap('harbor');
+  const raw = findWaypointPath(harbor.waypoints, harbor.waypoints[0].id, harbor.waypoints[harbor.waypoints.length - 1].id);
+  const smoothed = smoothWaypointPath(harbor.waypoints, raw, 0, harbor.solids, 0.56);
+  assert.equal(smoothed[0], raw[0]);
+  assert.equal(smoothed[smoothed.length - 1], raw[raw.length - 1]);
+  assert.ok(smoothed.length <= raw.length, 'smoothing never adds unnecessary nodes');
+
+  const gridPath = findGridPathFallback(0, 12, 0, -12, 0, harbor.solids, harbor.halfSize, 2.0, 0.58);
+  assert.ok(gridPath.length >= 1, 'grid A* returns fallback route around arena obstacles');
+
+  const st = createBotStuckState(0, 0);
+  const early = updateBotStuckState(st, 0, 0, 5.0, 0.6);
+  assert.equal(early.isStuck, false, 'should not trigger stuck before 1.0s');
+  const late = updateBotStuckState(st, 0, 0, 5.0, 0.5);
+  assert.equal(late.isStuck, true, 'should trigger stuck at/after 1.0s');
+  assert.equal(late.shouldRepath, true);
 });

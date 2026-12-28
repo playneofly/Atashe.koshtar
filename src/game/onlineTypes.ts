@@ -230,6 +230,10 @@ export interface NetShotEvent {
   ey: number;
   ez: number;
   weaponId: string;
+  skinId?: string | null;
+  nx?: number;
+  ny?: number;
+  nz?: number;
   hitKind: 'none' | 'world' | 'body' | 'head';
   hitTargetUid?: string;
   damage?: number;

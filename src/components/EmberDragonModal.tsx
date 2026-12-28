@@ -115,7 +115,6 @@ export function EmberDragonModal({
     if (skin.targetType === 'character') {
       return (
         <WeaponPreview3D
-          key={skin.id}
           character={CHARACTER_MAP[skin.targetId]}
           transparentBg
           className={className}
@@ -125,7 +124,6 @@ export function EmberDragonModal({
     if (skin.targetType === 'knife') {
       return (
         <WeaponPreview3D
-          key={skin.id}
           knife={KNIFE_MAP[skin.targetId]}
           skin={skin}
           transparentBg
@@ -135,7 +133,6 @@ export function EmberDragonModal({
     }
     return (
       <WeaponPreview3D
-        key={skin.id}
         item={getItem(skin.targetId)}
         skin={skin}
         transparentBg
@@ -190,8 +187,8 @@ export function EmberDragonModal({
     runStep();
   };
 
-  const sparkPositions = useMemo(
-    () => [
+  const sparkPositions = useMemo(() => {
+    const all = [
       { bottom: '6%', left: '10%', size: 3, dur: '2.1s' },
       { bottom: '12%', left: '26%', size: 2, dur: '2.6s' },
       { bottom: '8%', left: '48%', size: 3, dur: '1.9s' },
@@ -200,9 +197,12 @@ export function EmberDragonModal({
       { bottom: '32%', left: '18%', size: 2, dur: '2.8s' },
       { bottom: '42%', left: '78%', size: 3, dur: '2.3s' },
       { bottom: '28%', left: '58%', size: 2, dur: '2.5s' },
-    ],
-    [],
-  );
+    ];
+    const isMobile =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 768 || (navigator.maxTouchPoints ?? 0) > 0);
+    return isMobile ? all.slice(0, 4) : all;
+  }, []);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#180402]/88 p-1.5 sm:p-3">

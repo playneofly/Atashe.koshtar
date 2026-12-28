@@ -11,8 +11,10 @@ import {
   canHearSound,
   computeObstacleAvoidanceSteer,
   createBotStuckState,
+  findGridPathFallback,
   findWaypointPath,
   isInVisionCone,
+  isSegmentClear,
   nearestWaypointId,
   normalizeAngle,
   pickCombatStrafeDir,
@@ -22,6 +24,7 @@ import {
   planBotBuy,
   sampleReactionDelaySec,
   slideVelocityAlongWalls,
+  smoothWaypointPath,
   updateBotStuckState,
 } from './botAi';
 import { BotDeathVariant } from './characterAnim';
@@ -32,6 +35,7 @@ import {
   getEquippedSkinForTarget,
   getKnifeDef,
   MissionMetric,
+  SKIN_MAP,
   SkinTier,
 } from './cosmetics';
 import { buildKarvansaraVisuals, KarvansaraBuildResult } from './karvansaraVisuals';
@@ -54,6 +58,7 @@ import {
   isSuddenDeathRound,
   rayHitTarget,
   rayHitWorldDistance,
+  rayHitWorldWithNormal,
   resolveHorizontalCollisions,
   sampleFloorHeight,
 } from './rules';
@@ -255,6 +260,8 @@ interface TracerSlot {
   life: number;
   maxLife: number;
   mesh: THREE.Mesh;
+  haloMesh: THREE.Mesh;
+  isMythic: boolean;
 }
 
 interface ParticleSlot {
@@ -315,6 +322,8 @@ const _vD = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _color = new THREE.Color();
 const _up = new THREE.Vector3(0, 1, 0);
+const _zAxis = new THREE.Vector3(0, 0, 1);
+const _normal = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 
 export class FpsEngine {
@@ -702,13 +711,34 @@ export class FpsEngine {
 
     this.rebuildWorldForMap(this.map);
 
-    // Pooled tracers
-    const tGeo = new THREE.BoxGeometry(0.048, 0.048, 1.0);
+    // Pooled tracers with bright core + additive glow halo sheath for mythic/legendary shots
+    const tGeo = new THREE.BoxGeometry(0.044, 0.044, 1.0);
+    const tHaloGeo = new THREE.BoxGeometry(0.135, 0.135, 1.0);
     for (let i = 0; i < MAX_TRACERS; i++) {
-      const m = new THREE.Mesh(tGeo, new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.92 }));
+      const m = new THREE.Mesh(
+        tGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xffe066,
+          transparent: true,
+          opacity: 0.96,
+          depthWrite: false,
+        }),
+      );
       m.visible = false;
       this.scene.add(m);
-      this.tracers.push({ active: false, life: 0, maxLife: 0.1, mesh: m });
+      const halo = new THREE.Mesh(
+        tHaloGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xffe066,
+          transparent: true,
+          opacity: 0.45,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      halo.visible = false;
+      this.scene.add(halo);
+      this.tracers.push({ active: false, life: 0, maxLife: 0.1, mesh: m, haloMesh: halo, isMythic: false });
     }
 
     // Pooled instanced particles
@@ -782,22 +812,41 @@ export class FpsEngine {
       depthWrite: false,
     });
 
-    // Pooled 2.0s orange burn marks for Ember Dragon shots & kills
-    const burnGeo = new THREE.CircleGeometry(0.16, 12);
-    for (let i = 0; i < 20; i++) {
+    // Pooled 2.0s glowing flat impact/burn marks (polygonOffset + normal offset = zero z-fighting)
+    const impactCanvas = document.createElement('canvas');
+    impactCanvas.width = 64;
+    impactCanvas.height = 64;
+    const ictx = impactCanvas.getContext('2d');
+    if (ictx) {
+      const g = ictx.createRadialGradient(32, 32, 2, 32, 32, 30);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.28, 'rgba(255,255,255,0.92)');
+      g.addColorStop(0.62, 'rgba(255,255,255,0.52)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ictx.fillStyle = g;
+      ictx.fillRect(0, 0, 64, 64);
+    }
+    const impactTex = new THREE.CanvasTexture(impactCanvas);
+    impactTex.colorSpace = THREE.SRGBColorSpace;
+    const burnGeo = new THREE.CircleGeometry(0.18, 16);
+    for (let i = 0; i < 36; i++) {
       const bm = new THREE.Mesh(
         burnGeo,
         new THREE.MeshBasicMaterial({
           color: 0xff6d00,
+          map: impactTex,
           transparent: true,
           opacity: 0,
           side: THREE.DoubleSide,
           depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
         }),
       );
       bm.visible = false;
       this.scene.add(bm);
-      this.burnMarks.push({ active: false, life: 0, maxLife: 2.0, mesh: bm });
+      this.burnMarks.push({ active: false, life: 0, maxLife: 2.45, mesh: bm });
     }
 
     // Pooled 1.5s medium spiraling fire dragons for Ember Dragon kill effect
@@ -1636,7 +1685,13 @@ export class FpsEngine {
         const laneWp = assignTeamLaneWaypoint(this.map.waypoints, b.team, Math.max(0, teamIdx), totalTeam);
         b.waypointId = startWp;
         b.goalWaypointId = laneWp;
-        b.path = findWaypointPath(this.map.waypoints, startWp, laneWp);
+        b.path = smoothWaypointPath(
+          this.map.waypoints,
+          findWaypointPath(this.map.waypoints, startWp, laneWp),
+          b.y,
+          this.map.solids,
+          0.56,
+        );
         b.rig.root.visible = b.alive;
         b.rig.root.position.set(b.x, b.y, b.z);
         b.rig.bodyPivot.position.set(0, 0, 0);
@@ -1647,7 +1702,7 @@ export class FpsEngine {
         const wSpec = getItem(b.weaponId);
         if (b.ammoInMag <= 0) b.ammoInMag = wSpec.magSize;
         b.reloadDuration = wSpec.reloadTime;
-        b.rig.setWeaponKind(this.weaponVisualKind(b.weaponId));
+        b.rig.setEquippedWeapon(b.weaponId, null);
         b.rig.applyAnim({
           horizSpeed: 0, strafeRatio: 0, forwardRatio: 0, walkDist: 0,
           time: this.titleTime, crouching: false, airborne: false,
@@ -1681,12 +1736,15 @@ export class FpsEngine {
   }
 
   private weaponVisualKind(weaponId: string): BotWeaponVisualKind {
+    if (weaponId === 'c4_bomb' || weaponId === 'bomb') return 'bomb';
+    if (weaponId.startsWith('knife_')) return 'knife';
     const sub = ARSENAL_MAP[weaponId]?.subType;
+    if (sub === 'grenade') return 'grenade';
     if (sub === 'sniper') return 'sniper';
     if (sub === 'smg') return 'smg';
     if (sub === 'shotgun') return 'shotgun';
     if (sub === 'mg') return 'mg';
-    if (sub === 'pistol') return 'pistol';
+    if (sub === 'pistol' || sub === 'taser') return 'pistol';
     return 'rifle';
   }
 
@@ -1731,10 +1789,16 @@ export class FpsEngine {
         b.lastSeenY = y;
         b.lastSeenZ = z;
         b.lastSeenTimer = Math.max(b.lastSeenTimer, 4.2);
-        if (b.aiState === 'patrol') {
+        if (b.aiState === 'patrol' || b.aiState === 'search') {
           const sWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
           const gWp = nearestWaypointId(this.map.waypoints, x, y, z);
-          b.path = findWaypointPath(this.map.waypoints, sWp, gWp);
+          b.path = smoothWaypointPath(
+            this.map.waypoints,
+            findWaypointPath(this.map.waypoints, sWp, gWp),
+            b.y,
+            this.map.solids,
+            0.56,
+          );
           b.goalWaypointId = gWp;
           b.aiState = 'search';
         }
@@ -2408,7 +2472,7 @@ export class FpsEngine {
     rig.root.position.set(opts.x, opts.y, opts.z);
     rig.bodyPivot.rotation.y = opts.yaw;
     rig.hpBarBg.visible = false;
-    rig.setWeaponKind(this.weaponVisualKind(opts.weaponId));
+    rig.setEquippedWeapon(opts.weaponId, opts.skinId);
     this.scene.add(rig.root);
 
     const rp: RemotePlayerRig = {
@@ -2656,7 +2720,7 @@ export class FpsEngine {
     const desiredWeapon = this.getRemoteActiveWeaponId(rp);
     if (desiredWeapon !== rp.weaponId) {
       rp.weaponId = desiredWeapon;
-      rp.rig.setWeaponKind(this.weaponVisualKind(desiredWeapon));
+      rp.rig.setEquippedWeapon(desiredWeapon, rp.skinId);
     }
     rp.lastUpdateMs = performance.now();
   }
@@ -2665,7 +2729,9 @@ export class FpsEngine {
     if (rp.activeSlot === 1 && rp.primaryId) return rp.primaryId;
     if (rp.activeSlot === 2) return rp.pistolId;
     if (rp.activeSlot === 3) return 'knife_tactical';
+    if (rp.activeSlot === 4 && rp.grenadeCount > 0) return 'he_grenade';
     if (rp.activeSlot === 5 && rp.hasTaser) return 'zeus_x27';
+    if (rp.activeSlot === 6 && this.bombCarrierId === rp.uid) return 'c4_bomb';
     return rp.pistolId;
   }
 
@@ -2790,8 +2856,8 @@ export class FpsEngine {
     const ndy = action.dy / dLen;
     const ndz = action.dz / dLen;
 
-    const worldDist = rayHitWorldDistance(ox, oy, oz, ndx, ndy, ndz, spec.range, this.map.solids);
-    let bestDist = worldDist;
+    const worldHit = rayHitWorldWithNormal(ox, oy, oz, ndx, ndy, ndz, spec.range, this.map.solids);
+    let bestDist = worldHit.dist;
     let hitBot: BotEntity | null = null;
     let hitRemote: RemotePlayerRig | null = null;
     let hitHostPlayer = false;
@@ -2943,17 +3009,34 @@ export class FpsEngine {
       }
     }
 
+    const rpSkin = rp.skinId ? SKIN_MAP[rp.skinId] ?? null : null;
+    const activeRpSkin = rpSkin && rpSkin.targetId === spec.id ? rpSkin : null;
+    const tracerCol = activeRpSkin?.tracerColor ?? spec.tracerColor;
+    const isMythicShot = activeRpSkin?.tier === 'mythic' || Boolean(activeRpSkin?.tracerColor);
+
     const shotFx: NetShotEvent = {
       fromUid: rp.uid,
       ox, oy, oz, ex, ey, ez,
       weaponId: spec.id,
+      skinId: activeRpSkin?.id ?? null,
+      nx: worldHit.nx,
+      ny: worldHit.ny,
+      nz: worldHit.nz,
       hitKind,
       hitTargetUid,
       damage,
       killed,
       ts: Date.now(),
     };
-    this.spawnTracer(ox, oy, oz, ex, ey, ez, spec.tracerColor, 0.09);
+    this.spawnTracer(
+      ox, oy, oz, ex, ey, ez,
+      tracerCol,
+      isMythicShot ? 0.24 : spec.subType === 'sniper' || spec.subType === 'taser' ? 0.2 : 0.09,
+      isMythicShot,
+    );
+    if (hitKind === 'world' && isMythicShot) {
+      this.spawnImpactMark(ex, ey, ez, worldHit.nx, worldHit.ny, worldHit.nz, tracerCol);
+    }
     const dist = Math.hypot(ox - this.px, oz - this.pz);
     const vol = Math.max(0.05, 0.34 * (1 - Math.min(1, dist / 55)));
     const pan = computeStereoPan(this.px, this.pz, this.yaw, ox, oz);
@@ -3089,7 +3172,7 @@ export class FpsEngine {
 
     rp.money = clampMoney(rp.money - item.price);
     rp.weaponId = this.getRemoteActiveWeaponId(rp);
-    rp.rig.setWeaponKind(this.weaponVisualKind(rp.weaponId));
+    rp.rig.setEquippedWeapon(rp.weaponId, rp.skinId);
     reply(true);
   }
 
@@ -3313,7 +3396,7 @@ export class FpsEngine {
       rp.grounded = p.grounded;
       if (p.weaponId !== rp.weaponId) {
         rp.weaponId = p.weaponId;
-        rp.rig.setWeaponKind(this.weaponVisualKind(p.weaponId));
+        rp.rig.setEquippedWeapon(p.weaponId, rp.skinId);
       }
       if (p.shooting) rp.muzzleTimer = 0.085;
       if (roundChanged || (!wasRpAlive && p.alive)) {
@@ -3345,7 +3428,7 @@ export class FpsEngine {
       b.headshots = sb.headshots;
       if (sb.weaponId !== b.weaponId) {
         b.weaponId = sb.weaponId;
-        b.rig.setWeaponKind(this.weaponVisualKind(sb.weaponId));
+        b.rig.setEquippedWeapon(sb.weaponId, null);
       }
       if (sb.shooting) b.muzzleTimer = 0.085;
       b.rig.setCarryingBomb(sb.carryingBomb);
@@ -3367,13 +3450,23 @@ export class FpsEngine {
   public applyHostShotFx(event: NetShotEvent): void {
     if (!this.onlineActive || event.fromUid === this.onlineMyUid) return;
     const spec = getItem(event.weaponId);
-    this.spawnTracer(event.ox, event.oy, event.oz, event.ex, event.ey, event.ez, spec.tracerColor, 0.09);
+    const eqSkin = event.skinId ? SKIN_MAP[event.skinId] ?? null : null;
+    const tracerCol = eqSkin?.tracerColor ?? spec.tracerColor;
+    const isMythicShot = eqSkin?.tier === 'mythic' || Boolean(eqSkin?.tracerColor);
+    this.spawnTracer(
+      event.ox, event.oy, event.oz, event.ex, event.ey, event.ez,
+      tracerCol,
+      isMythicShot ? 0.24 : spec.subType === 'sniper' || spec.subType === 'taser' ? 0.2 : 0.09,
+      isMythicShot,
+    );
     const dist = Math.hypot(event.ox - this.px, event.oz - this.pz);
     const vol = Math.max(0.05, 0.34 * (1 - Math.min(1, dist / 55)));
     const pan = computeStereoPan(this.px, this.pz, this.yaw, event.ox, event.oz);
     this.audio.playShoot(spec, vol, pan);
     if (event.hitKind === 'body' || event.hitKind === 'head') {
       this.spawnParticles(event.ex, event.ey, event.ez, event.hitKind === 'head' ? 9 : 5, event.hitKind === 'head' ? 0xffd54f : 0xff5252, 5.5);
+    } else if (event.hitKind === 'world' && isMythicShot) {
+      this.spawnImpactMark(event.ex, event.ey, event.ez, event.nx ?? 0, event.ny ?? 1, event.nz ?? 0, tracerCol);
     }
     const rp = this.remotePlayers.get(event.fromUid);
     if (rp) rp.muzzleTimer = 0.09;
@@ -3966,7 +4059,13 @@ export class FpsEngine {
     const now = performance.now();
 
     if (this.shopOpen) {
-      if (now - this.lastShopRenderTime < 80) {
+      // Completely pause rendering while title/menu scene is hidden behind lucky draw or loadout modals
+      if (this.mode === 'title') {
+        this.lastTs = now;
+        this.scheduleNextFrame();
+        return;
+      }
+      if (now - this.lastShopRenderTime < 200) {
         this.scheduleNextFrame();
         return;
       }
@@ -4827,10 +4926,13 @@ export class FpsEngine {
     this.profile.shotsFired += spec.pellets;
     this.inspectTimer = 0;
 
+    // Capture exact first-shot status BEFORE mutating recoil or random yaw kick so bullet hits exact crosshair center dot
+    const isFirstShot = this.recoilAccum < 0.08 && spec.subType !== 'shotgun';
+    const prevRecoilAccum = this.recoilAccum;
+    const yawKick = (Math.random() - 0.5) * spec.recoilYaw * (1 + Math.min(1, prevRecoilAccum + 0.24) * 0.7) * 2;
     this.recoilKick = Math.min(1, this.recoilKick + spec.kickBack * 4.5);
     this.recoilPitchRecover = Math.min(0.22, this.recoilPitchRecover + spec.recoilPitch);
     this.recoilAccum = Math.min(1, this.recoilAccum + 0.24);
-    this.yaw += (Math.random() - 0.5) * spec.recoilYaw * (1 + this.recoilAccum * 0.7) * 2;
     this.screenShake = Math.min(1, this.screenShake + (spec.subType === 'sniper' || spec.subType === 'shotgun' ? 0.55 : 0.16));
     this.hammerAnim = 1;
     this.triggerAnim = 1;
@@ -4886,7 +4988,9 @@ export class FpsEngine {
 
     const moveFactor = Math.min(1, Math.hypot(this.pvx, this.pvz) / FPS_CONSTANTS.SPRINT_SPEED);
     const baseSpread = THREE.MathUtils.lerp(spec.hipSpread, spec.adsSpread, this.adsBlend);
-    const spreadRad = baseSpread + spec.moveSpread * moveFactor * (1 - this.adsBlend * 0.78) + this.recoilAccum * spec.recoilYaw * 0.45;
+    const spreadRad = isFirstShot
+      ? 0
+      : baseSpread + spec.moveSpread * moveFactor * (1 - this.adsBlend * 0.78) + prevRecoilAccum * spec.recoilYaw * 0.45;
 
     // Build orthonormal basis around camera exact center ray without allocating
     const right = _vC.crossVectors(camDir, _up).normalize();
@@ -4908,8 +5012,8 @@ export class FpsEngine {
       const ndy = dy / rLen;
       const ndz = dz / rLen;
 
-      const worldDist = rayHitWorldDistance(ox, oy, oz, ndx, ndy, ndz, spec.range, this.map.solids);
-      let bestDist = worldDist;
+      const worldHit = rayHitWorldWithNormal(ox, oy, oz, ndx, ndy, ndz, spec.range, this.map.solids);
+      let bestDist = worldHit.dist;
       let hitBot: BotEntity | null = null;
       let hitHead = false;
 
@@ -4943,7 +5047,14 @@ export class FpsEngine {
       const endZ = oz + ndz * bestDist;
       const eqSkin = getEquippedSkinForTarget(spec.id, this.cosmetics);
       const tracerCol = eqSkin?.tracerColor ?? spec.tracerColor;
-      this.spawnTracer(muzzleWorld.x, muzzleWorld.y, muzzleWorld.z, endX, endY, endZ, tracerCol, spec.subType === 'sniper' || spec.subType === 'taser' ? 0.22 : 0.085);
+      const isMythicShot = eqSkin?.tier === 'mythic' || Boolean(eqSkin?.tracerColor);
+      this.spawnTracer(
+        muzzleWorld.x, muzzleWorld.y, muzzleWorld.z,
+        endX, endY, endZ,
+        tracerCol,
+        isMythicShot ? 0.26 : spec.subType === 'sniper' || spec.subType === 'taser' ? 0.22 : 0.095,
+        isMythicShot,
+      );
 
       if (this.onlineActive && !this.onlineIsHost) {
         // Clients predict tracer/muzzle/sound locally and send fire input ray to authoritative host ONLY
@@ -4959,9 +5070,9 @@ export class FpsEngine {
           ts: Date.now(),
         });
         if (bestDist < spec.range - 0.1 && !hitBot && !hitRemote) {
-          this.spawnParticles(endX, endY, endZ, 3, eqSkin?.id === 'm4a1s_ember_dragon' ? 0xff7043 : 0xfff3c4, 3.8);
-          if (eqSkin?.id === 'm4a1s_ember_dragon') {
-            this.spawnBurnMark(endX, endY, endZ, false);
+          this.spawnParticles(endX, endY, endZ, isMythicShot ? 5 : 3, isMythicShot ? tracerCol : 0xfff3c4, 3.8);
+          if (isMythicShot) {
+            this.spawnImpactMark(endX, endY, endZ, worldHit.nx, worldHit.ny, worldHit.nz, tracerCol);
           }
         }
         continue;
@@ -4977,6 +5088,10 @@ export class FpsEngine {
           ey: endY,
           ez: endZ,
           weaponId: spec.id,
+          skinId: eqSkin?.id ?? null,
+          nx: worldHit.nx,
+          ny: worldHit.ny,
+          nz: worldHit.nz,
           hitKind: hitBot || hitRemote ? (hitHead ? 'head' : 'body') : bestDist < spec.range - 0.1 ? 'world' : 'none',
           hitTargetUid: hitRemote?.uid,
           ts: Date.now(),
@@ -5045,12 +5160,15 @@ export class FpsEngine {
         }
         this.spawnParticles(endX, endY, endZ, hitHead ? 9 : 5, hitHead ? 0xffd54f : 0xff5252, 5.5);
       } else if (bestDist < spec.range - 0.1) {
-        this.spawnParticles(endX, endY, endZ, 3, eqSkin?.id === 'm4a1s_ember_dragon' ? 0xff7043 : 0xfff3c4, 3.8);
-        if (eqSkin?.id === 'm4a1s_ember_dragon') {
-          this.spawnBurnMark(endX, endY, endZ, false);
+        this.spawnParticles(endX, endY, endZ, isMythicShot ? 5 : 3, isMythicShot ? tracerCol : 0xfff3c4, 3.8);
+        if (isMythicShot) {
+          this.spawnImpactMark(endX, endY, endZ, worldHit.nx, worldHit.ny, worldHit.nz, tracerCol);
         }
       }
     }
+
+    // Apply random horizontal recoil kick AFTER raycasting so shot 1 lands dead-center
+    this.yaw += yawKick;
 
     if (anyHit) {
       this.hitMarkerTimer = 0.2;
@@ -5495,6 +5613,19 @@ export class FpsEngine {
         const nextId = curWp.neighbors[Math.floor(Math.random() * curWp.neighbors.length)] ?? 0;
         b.path = [nextId];
       }
+      // Skip intermediate waypoint if bot already has a clear straight line to the next one
+      while (b.path.length > 1) {
+        const skipCand = this.map.waypoints.find((w) => w.id === b.path[1]);
+        if (
+          skipCand &&
+          Math.abs(skipCand.y - b.y) <= 0.65 &&
+          isSegmentClear(b.x, b.z, skipCand.x, skipCand.z, b.y, 0.56, this.map.solids)
+        ) {
+          b.path.shift();
+        } else {
+          break;
+        }
+      }
       const nextWp = this.map.waypoints.find((w) => w.id === b.path[0]) ?? this.map.waypoints[0];
       const dx = nextWp.x - b.x;
       const dz = nextWp.z - b.z;
@@ -5516,7 +5647,7 @@ export class FpsEngine {
           nx,
           nz,
           this.map.solids,
-          FPS_CONSTANTS.BOT_RADIUS,
+          FPS_CONSTANTS.BOT_RADIUS + 0.14,
         );
         b.vx = steer.steerX * speed;
         b.vz = steer.steerZ * speed;
@@ -5716,7 +5847,13 @@ export class FpsEngine {
         b.lastSeenTimer = 3.0;
         const sWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
         const gWp = nearestWaypointId(this.map.waypoints, intel.x, intel.y, intel.z);
-        b.path = findWaypointPath(this.map.waypoints, sWp, gWp);
+        b.path = smoothWaypointPath(
+          this.map.waypoints,
+          findWaypointPath(this.map.waypoints, sWp, gWp),
+          b.y,
+          this.map.solids,
+          0.56,
+        );
         b.aiState = 'search';
       } else {
         b.aiState = 'patrol';
@@ -5755,7 +5892,13 @@ export class FpsEngine {
           const gWp = nearestWaypointId(this.map.waypoints, this.bombDropX, this.bombDropY, this.bombDropZ);
           if (b.goalWaypointId !== gWp || b.path.length === 0) {
             b.goalWaypointId = gWp;
-            b.path = findWaypointPath(this.map.waypoints, nearestWaypointId(this.map.waypoints, b.x, b.y, b.z), gWp);
+            b.path = smoothWaypointPath(
+              this.map.waypoints,
+              findWaypointPath(this.map.waypoints, nearestWaypointId(this.map.waypoints, b.x, b.y, b.z), gWp),
+              b.y,
+              this.map.solids,
+              0.56,
+            );
           }
           followPathToward(b, baseSpeed * 1.06);
         } else if (d > 0.1) {
@@ -5771,7 +5914,13 @@ export class FpsEngine {
           const gWp = nearestWaypointId(this.map.waypoints, activeSite.x, activeSite.y, activeSite.z);
           if (b.goalWaypointId !== gWp || b.path.length === 0) {
             b.goalWaypointId = gWp;
-            b.path = findWaypointPath(this.map.waypoints, nearestWaypointId(this.map.waypoints, b.x, b.y, b.z), gWp);
+            b.path = smoothWaypointPath(
+              this.map.waypoints,
+              findWaypointPath(this.map.waypoints, nearestWaypointId(this.map.waypoints, b.x, b.y, b.z), gWp),
+              b.y,
+              this.map.solids,
+              0.56,
+            );
           }
           followPathToward(b, baseSpeed);
         } else {
@@ -5818,20 +5967,28 @@ export class FpsEngine {
         b.vx = (rx * b.strafeDir * strafeScale + fx * app) * baseSpeed * moveMul;
         b.vz = (rz * b.strafeDir * strafeScale + fz * app) * baseSpeed * moveMul;
 
-        // Reaction delay + burst fire + reload logic
+        // Reaction delay + strict LOS gate + burst fire + reload behind cover
         b.reactionTimer = Math.max(0, b.reactionTimer - dt);
         b.fireCooldown -= dt;
-        if (
+        const clearToShoot =
           this.roundPhase === 'live' &&
           b.reloadTimer <= 0 &&
           b.reactionTimer <= 0 &&
           b.burstPauseTimer <= 0 &&
           b.fireCooldown <= 0 &&
-          Math.abs(dYaw) < 0.28
-        ) {
+          Math.abs(dYaw) < 0.28 &&
+          hasLineOfSight(b.x, b.y + 1.4, b.z, targetX, targetY, targetZ, this.map.solids);
+        if (clearToShoot) {
           if (b.ammoInMag <= 0) {
             b.reloadTimer = spec.reloadTime;
             b.reloadDuration = spec.reloadTime;
+            const cover = pickCoverSpot(b.x, b.y, b.z, targetX, targetZ, this.map.solids, this.map.halfSize);
+            if (cover) {
+              b.coverX = cover.x;
+              b.coverZ = cover.z;
+              b.coverTimer = Math.max(1.2, spec.reloadTime * 0.9);
+              b.aiState = 'take_cover';
+            }
             if (this.spectating && this.lastSpectatedBotId === b.id) {
               this.audio.playMagOut(0);
             }
@@ -5888,7 +6045,13 @@ export class FpsEngine {
         const flankWp = pickFlankWaypoint(this.map.waypoints, b.x, b.z, b.lastSeenX, b.lastSeenZ);
         if (b.goalWaypointId !== flankWp) {
           b.goalWaypointId = flankWp;
-          b.path = findWaypointPath(this.map.waypoints, nearestWaypointId(this.map.waypoints, b.x, b.y, b.z), flankWp);
+          b.path = smoothWaypointPath(
+            this.map.waypoints,
+            findWaypointPath(this.map.waypoints, nearestWaypointId(this.map.waypoints, b.x, b.y, b.z), flankWp),
+            b.y,
+            this.map.solids,
+            0.56,
+          );
         }
         followPathToward(b, baseSpeed * 1.04);
       } else if (b.aiState === 'search') {
@@ -5922,24 +6085,52 @@ export class FpsEngine {
       b.x = res.x;
       b.z = res.z;
 
-      // Smart stuck detector & obstacle-aware recovery waypoint
+      // Smart stuck detector (1.0s threshold) with 2D A* nav-grid fallback & recovery waypoint
       const desiredSpeed = Math.hypot(b.vx, b.vz);
       if (desiredSpeed > 1.2 && b.escapeTimer <= 0) {
         const stuckRes = updateBotStuckState(b.stuckState, b.x, b.z, desiredSpeed, dt);
         if (stuckRes.isStuck && stuckRes.shouldRepath) {
           b.escapeYaw = b.yaw + stuckRes.recoveryYawOffset;
-          b.escapeTimer = 0.52;
+          b.escapeTimer = 0.55;
           const curWp = nearestWaypointId(this.map.waypoints, b.x, b.y, b.z);
-          const norm = Math.max(0.001, desiredSpeed);
-          const recoveryGoal = pickRecoveryWaypoint(
-            this.map.waypoints,
-            b.x,
-            b.z,
-            b.vx / norm,
-            b.vz / norm,
-          );
-          b.goalWaypointId = recoveryGoal;
-          b.path = findWaypointPath(this.map.waypoints, curWp, recoveryGoal);
+          const goalWpNode = this.map.waypoints.find((w) => w.id === b.goalWaypointId);
+          let repathed = false;
+          if (goalWpNode) {
+            const gridPts = findGridPathFallback(
+              b.x, b.z, goalWpNode.x, goalWpNode.z, b.y, this.map.solids, this.map.halfSize, 2.0, 0.58,
+            );
+            if (gridPts.length > 0) {
+              const firstWp = nearestWaypointId(this.map.waypoints, gridPts[0].x, b.y, gridPts[0].z);
+              if (firstWp !== curWp) {
+                b.path = smoothWaypointPath(
+                  this.map.waypoints,
+                  findWaypointPath(this.map.waypoints, firstWp, b.goalWaypointId),
+                  b.y,
+                  this.map.solids,
+                  0.56,
+                );
+                repathed = b.path.length > 0;
+              }
+            }
+          }
+          if (!repathed) {
+            const norm = Math.max(0.001, desiredSpeed);
+            const recoveryGoal = pickRecoveryWaypoint(
+              this.map.waypoints,
+              b.x,
+              b.z,
+              b.vx / norm,
+              b.vz / norm,
+            );
+            b.goalWaypointId = recoveryGoal;
+            b.path = smoothWaypointPath(
+              this.map.waypoints,
+              findWaypointPath(this.map.waypoints, curWp, recoveryGoal),
+              b.y,
+              this.map.solids,
+              0.56,
+            );
+          }
         }
       } else {
         b.stuckState.lastX = b.x;
@@ -5973,7 +6164,7 @@ export class FpsEngine {
         b.z - this.camera.position.z,
       );
       b.rig.setLod(distToCam > 22);
-      b.rig.setWeaponKind(knifeSprint ? 'knife' : this.weaponVisualKind(b.weaponId));
+      b.rig.setEquippedWeapon(knifeSprint ? 'knife_tactical' : b.weaponId, null);
       b.rig.updateCarrierBombBlink(this.titleTime);
       b.rig.applyAnim({
         horizSpeed: spd,
@@ -6328,7 +6519,17 @@ export class FpsEngine {
     }
   }
 
-  private spawnTracer(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, colorHex: number, life: number): void {
+  private spawnTracer(
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    colorHex: number,
+    life: number,
+    isMythic = false,
+  ): void {
     const slot = this.tracers.find((t) => !t.active);
     if (!slot) return;
     _vA.set(x0, y0, z0);
@@ -6336,25 +6537,43 @@ export class FpsEngine {
     const dist = _vA.distanceTo(_vB);
     if (dist < 0.2) return;
     slot.active = true;
+    slot.isMythic = isMythic;
     slot.maxLife = life;
     slot.life = life;
-    (slot.mesh.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
+    const thickness = isMythic ? 2.15 : 1.0;
+    const len = Math.min(dist, 55);
+    const coreMat = slot.mesh.material as THREE.MeshBasicMaterial;
+    coreMat.color.setHex(isMythic ? 0xffffff : colorHex);
+    coreMat.opacity = isMythic ? 1.0 : 0.92;
     slot.mesh.position.copy(_vA).lerp(_vB, 0.5);
-    _dir.copy(_vB).sub(_vA).normalize();
-    _quat.setFromUnitVectors(_up, _dir);
-    slot.mesh.quaternion.copy(_quat);
     slot.mesh.scale.set(1, 1, 1);
     slot.mesh.lookAt(_vB);
-    slot.mesh.scale.set(1, 1, Math.min(dist, 42));
+    slot.mesh.scale.set(thickness * (isMythic ? 0.85 : 1), thickness * (isMythic ? 0.85 : 1), len);
     slot.mesh.visible = true;
+
+    const haloMat = slot.haloMesh.material as THREE.MeshBasicMaterial;
+    haloMat.color.setHex(colorHex);
+    haloMat.opacity = isMythic ? 0.85 : 0.28;
+    slot.haloMesh.position.copy(slot.mesh.position);
+    slot.haloMesh.quaternion.copy(slot.mesh.quaternion);
+    slot.haloMesh.scale.set(isMythic ? 2.2 : 0.95, isMythic ? 2.2 : 0.95, len);
+    slot.haloMesh.visible = true;
   }
 
   private updateTracers(dt: number): void {
     for (const t of this.tracers) {
       if (!t.active) continue;
       t.life -= dt;
-      if (t.life <= 0) { t.active = false; t.mesh.visible = false; continue; }
-      (t.mesh.material as THREE.MeshBasicMaterial).opacity = t.life / t.maxLife;
+      if (t.life <= 0) {
+        t.active = false;
+        t.mesh.visible = false;
+        t.haloMesh.visible = false;
+        continue;
+      }
+      const p = t.life / t.maxLife;
+      const coreAlpha = t.isMythic ? Math.min(1, p * 1.4) : p;
+      (t.mesh.material as THREE.MeshBasicMaterial).opacity = coreAlpha;
+      (t.haloMesh.material as THREE.MeshBasicMaterial).opacity = t.isMythic ? p * 0.85 : p * 0.28;
     }
   }
 
@@ -6418,22 +6637,34 @@ export class FpsEngine {
     if (dirty) this.shellMesh.instanceMatrix.needsUpdate = true;
   }
 
-  private spawnBurnMark(x: number, y: number, z: number, onFloor: boolean): void {
+  private spawnImpactMark(x: number, y: number, z: number, nx: number, ny: number, nz: number, colorHex = 0xff6d00): void {
     const slot = this.burnMarks[this.burnMarkCursor];
     this.burnMarkCursor = (this.burnMarkCursor + 1) % this.burnMarks.length;
     slot.active = true;
-    slot.maxLife = 2.0;
-    slot.life = 2.0;
-    slot.mesh.position.set(x, onFloor ? y + 0.04 : y, z);
-    if (onFloor) {
-      slot.mesh.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI);
-      slot.mesh.scale.setScalar(2.6);
-    } else {
-      slot.mesh.lookAt(this.camera.position);
-      slot.mesh.scale.setScalar(1.0);
-    }
-    (slot.mesh.material as THREE.MeshBasicMaterial).opacity = 0.85;
+    // Stay bright for 2.0s, then fade out cleanly over 0.45s
+    slot.maxLife = 2.45;
+    slot.life = 2.45;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    _normal.set(nx / len, ny / len, nz / len);
+    // Offset slightly along exact surface normal to eliminate z-fighting
+    slot.mesh.position.set(x + _normal.x * 0.045, y + _normal.y * 0.045, z + _normal.z * 0.045);
+    _quat.setFromUnitVectors(_zAxis, _normal);
+    slot.mesh.quaternion.copy(_quat);
+    // Fixed consistent size across floors and walls
+    slot.mesh.scale.setScalar(1.0);
+    const mat = slot.mesh.material as THREE.MeshBasicMaterial;
+    mat.color.setHex(colorHex);
+    mat.opacity = 0.96;
     slot.mesh.visible = true;
+  }
+
+  private spawnBurnMark(x: number, y: number, z: number, onFloor: boolean, colorHex = 0xff6d00): void {
+    if (onFloor) {
+      this.spawnImpactMark(x, y, z, 0, 1, 0, colorHex);
+    } else {
+      _normal.set(this.camera.position.x - x, 0, this.camera.position.z - z).normalize();
+      this.spawnImpactMark(x, y, z, _normal.x, _normal.y, _normal.z, colorHex);
+    }
   }
 
   private spawnDragonSpiral(x: number, y: number, z: number): void {
@@ -6562,7 +6793,9 @@ export class FpsEngine {
         bm.mesh.visible = false;
         continue;
       }
-      (bm.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (bm.life / bm.maxLife) * 0.85);
+      // Hold full brightness for 2.0s (life > 0.45), then fade out smoothly
+      const mat = bm.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = bm.life > 0.45 ? 0.96 : Math.max(0, (bm.life / 0.45) * 0.96);
     }
     for (const ds of this.dragonSpirals) {
       if (!ds.active) continue;

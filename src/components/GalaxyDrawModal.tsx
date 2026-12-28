@@ -62,12 +62,12 @@ export function GalaxyDrawModal({
   const renderPreviewTarget = (skin: CosmeticSkinDef) => {
     const cls = 'w-full h-40 sm:h-48 lg:h-56 shrink-0';
     if (skin.targetType === 'character') {
-      return <WeaponPreview3D key={skin.id} character={CHARACTER_MAP[skin.targetId]} transparentBg className={cls} />;
+      return <WeaponPreview3D character={CHARACTER_MAP[skin.targetId]} transparentBg className={cls} />;
     }
     if (skin.targetType === 'knife') {
-      return <WeaponPreview3D key={skin.id} knife={KNIFE_MAP[skin.targetId]} skin={skin} transparentBg className={cls} />;
+      return <WeaponPreview3D knife={KNIFE_MAP[skin.targetId]} skin={skin} transparentBg className={cls} />;
     }
-    return <WeaponPreview3D key={skin.id} item={getItem(skin.targetId)} skin={skin} transparentBg className={cls} />;
+    return <WeaponPreview3D item={getItem(skin.targetId)} skin={skin} transparentBg className={cls} />;
   };
 
   const handleSpin = () => {
