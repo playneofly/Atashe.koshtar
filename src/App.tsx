@@ -389,8 +389,78 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auth persistence & session listener (no login flash when already signed in)
+    // Auth persistence & session listener (no login flash when already signed in)
   useEffect(() => {
+    if (import.meta.env.DEV && typeof window !== 'undefined' && window.location.search.includes('capture=1')) {
+      const capCosmetics: CosmeticSaveState = {
+        ...cosmeticsRef.current,
+        ownedSkinIds: Array.from(
+          new Set([
+            ...cosmeticsRef.current.ownedSkinIds,
+            'm4a1s_ember_dragon',
+            'deagle_phoenix',
+            'knife_katana_magma',
+            'ak47_lava',
+            'skin_char_ronin',
+            'smoke_fire',
+            'mp7_ember',
+            'glock18_ember',
+            'charm_dragon',
+            'spray_flame',
+            'awp_saturn',
+            'knife_karambit_galaxy',
+          ]),
+        ),
+        ownedKnifeIds: Array.from(
+          new Set([...cosmeticsRef.current.ownedKnifeIds, 'knife_katana', 'knife_karambit']),
+        ),
+        ownedCharacterIds: Array.from(
+          new Set([...cosmeticsRef.current.ownedCharacterIds, 'char_ronin']),
+        ),
+        equippedSkins: {
+          ...cosmeticsRef.current.equippedSkins,
+          m4a1s: 'm4a1s_ember_dragon',
+          awp: 'awp_saturn',
+          deagle: 'deagle_phoenix',
+          knife_katana: 'knife_katana_magma',
+          ak47: 'ak47_lava',
+          smoke: 'smoke_fire',
+          mp7: 'mp7_ember',
+          glock18: 'glock18_ember',
+        },
+        equippedKnifeId: 'knife_katana',
+        equippedCharacterId: 'char_ronin',
+        luckyDraw2WonIds: [],
+      };
+      const capProfile: ProfileStats = { ...profileRef.current, coins: 50000 };
+      setProfile(capProfile);
+      profileRef.current = capProfile;
+      setCosmetics(capCosmetics);
+      cosmeticsRef.current = capCosmetics;
+      setAuthUser({ uid: 'cap-user', displayName: 'بازیکن تست', photoURL: null } as unknown as User);
+      setAuthStatus('signed_in');
+      engineRef.current?.setProfile(capProfile);
+      engineRef.current?.setCosmetics(capCosmetics);
+      engineRef.current?.setAuthLocked(false);
+      (window as unknown as Record<string, unknown>).__captureApp = {
+        openEmberDraw: (open: boolean) => setEmberDragonOpen(open),
+        openLoadout: (open: boolean) => setLoadoutOpen(open),
+        startMatch: () => {
+          setEmberDragonOpen(false);
+          setLoadoutOpen(false);
+          setGalaxyDrawOpen(false);
+          engineRef.current?.startMatch('karvansara');
+        },
+        goTitle: () => {
+          setEmberDragonOpen(false);
+          setLoadoutOpen(false);
+          engineRef.current?.goToTitle();
+        },
+        engine: () => engineRef.current,
+      };
+      return;
+    }
+
     let active = true;
     let unsubscribe: (() => void) | null = null;
     let resolved = false;

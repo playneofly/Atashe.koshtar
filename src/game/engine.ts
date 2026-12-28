@@ -4712,19 +4712,20 @@ export class FpsEngine {
     if (this.recoilPitchRecover > 0) this.recoilPitchRecover = Math.max(0, this.recoilPitchRecover - dt * 0.24);
     this.recoilAccum = Math.max(0, this.recoilAccum - dt * 2.6);
 
+    const __capFreeze = Boolean((this as unknown as { __captureFreeze?: boolean }).__captureFreeze);
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
-    this.muzzleTimer = Math.max(0, this.muzzleTimer - dt);
+    if (!__capFreeze) this.muzzleTimer = Math.max(0, this.muzzleTimer - dt);
     this.dualLeftMuzzleTimer = Math.max(0, this.dualLeftMuzzleTimer - dt);
     this.pumpTimer = Math.max(0, this.pumpTimer - dt);
     this.hammerAnim = Math.max(0, this.hammerAnim - dt * 11);
     this.triggerAnim = Math.max(0, this.triggerAnim - dt * 14);
     this.switchAnim = Math.max(0, this.switchAnim - dt * 4.8);
-    this.inspectTimer = Math.max(0, this.inspectTimer - dt);
-    this.dragonJawTimer = Math.max(0, this.dragonJawTimer - dt);
+    if (!__capFreeze) this.inspectTimer = Math.max(0, this.inspectTimer - dt);
+    if (!__capFreeze) this.dragonJawTimer = Math.max(0, this.dragonJawTimer - dt);
     this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
 
     if (this.reloading && !isKnife) {
-      this.reloadTimer -= dt;
+      if (!__capFreeze) this.reloadTimer -= dt;
       const prog = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
       if (!this.reloadMagInPlayed && prog >= 0.52) {
         this.reloadMagInPlayed = true;
@@ -6924,5 +6925,60 @@ export class FpsEngine {
       spectatedDefusing: specEntry ? this.plantedSiteId !== null && Math.hypot(specX - plantedSite.x, specZ - plantedSite.z) < 2.5 : false,
       fpsModeQuality: this.settings.quality,
     });
+  }
+
+  public __captureState(opts: {
+    slot: 1 | 2 | 3;
+    weaponId?: string;
+    anim?: 'idle' | 'fire' | 'reload' | 'inspect';
+    progress?: number;
+  }): void {
+    this.mode = 'playing';
+    this.alive = true;
+    this.spectating = false;
+    this.roundPhase = 'live';
+    this.roundBannerText = null;
+    this.roundBannerTimer = 0;
+    if (opts.slot === 1 && opts.weaponId) {
+      this.primaryId = opts.weaponId;
+      this.ensureStock(opts.weaponId);
+    }
+    if (opts.slot === 2 && opts.weaponId) {
+      this.pistolId = opts.weaponId;
+      this.ensureStock(opts.weaponId);
+    }
+    this.activeSlot = opts.slot;
+    this.scopeZoomLevel = 0;
+    this.adsBlend = 0;
+    this.switchAnim = 0;
+    this.walkBob = 0;
+    this.meleeAnimTimer = 0;
+    this.reloading = false;
+    this.reloadTimer = 0;
+    this.inspectTimer = 0;
+    this.muzzleTimer = 0;
+    this.dragonJawTimer = 0;
+    this.recoilKick = 0;
+    this.applyActiveViewModelVisibility();
+    const p = Math.max(0, Math.min(0.99, opts.progress ?? 0.5));
+    if (opts.anim === 'fire') {
+      this.muzzleTimer = 0.08;
+      this.dragonJawTimer = 0.11;
+      this.recoilKick = 0.72;
+      this.roundKillStreak = 2;
+    } else if (opts.anim === 'reload' && opts.weaponId) {
+      const spec = getItem(opts.weaponId);
+      this.reloading = true;
+      this.reloadDuration = spec.reloadTime;
+      this.reloadTimer = spec.reloadTime * (1 - p);
+    } else if (opts.anim === 'inspect') {
+      this.inspectDuration = 4.0;
+      this.inspectTimer = 4.0 * (1 - p);
+    }
+    // Temporarily freeze loop ticking via capture flag by setting huge titleTime delta guard
+    (this as unknown as { __captureFreeze?: boolean }).__captureFreeze = opts.anim === 'reload' || opts.anim === 'inspect' || opts.anim === 'fire';
+    this.updateViewModel(0.016);
+    this.renderer.render(this.scene, this.camera);
+    this.emitHud(true);
   }
 }
