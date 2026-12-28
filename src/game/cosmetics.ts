@@ -1258,7 +1258,7 @@ export function performGalaxyDrawSpin(
     const missingFa = String(price - coins).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
     return {
       ok: false,
-      reasonFa: `به ${missingFa} سکه بیشتر نیاز داری!`,
+      reasonFa: `به ${missingFa} پوکه بیشتر نیاز داری!`,
       cost: price,
       nextCoins: coins,
       nextState: state,
@@ -1337,7 +1337,7 @@ export function performEmberDragonDrawSpin(
     const missingFa = String(price - coins).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
     return {
       ok: false,
-      reasonFa: `به ${missingFa} سکه بیشتر نیاز داری!`,
+      reasonFa: `به ${missingFa} پوکه بیشتر نیاز داری!`,
       cost: price,
       nextCoins: coins,
       nextState: state,
@@ -1426,42 +1426,14 @@ export function resetDailyMissions(state: CosmeticSaveState, nowMs: number = Dat
   return { ...state, missionDayKey, missions: buildFreshMissionsMap(missionDayKey) };
 }
 
-export const PROMO_CODES: Record<string, number> = {
-  coinadtioko: 40000,
-};
+export const PROMO_CODE_REGEX = /^[A-Z0-9_-]{2,40}$/;
 
-export interface RedeemResult {
-  ok: boolean;
-  reward: number;
-  nextCoins: number;
-  messageFa: string;
-}
-
-export function redeemPromoCode(rawCode: string, currentCoins: number): RedeemResult {
-  const normalized = rawCode.trim().toLowerCase();
-  if (!normalized) {
-    return {
-      ok: false,
-      reward: 0,
-      nextCoins: currentCoins,
-      messageFa: 'لطفاً کد هدیه را وارد کنید!',
-    };
+export function normalizePromoCode(rawCode: string): string | null {
+  const normalized = rawCode.trim().toUpperCase();
+  if (!normalized || !PROMO_CODE_REGEX.test(normalized)) {
+    return null;
   }
-  const reward = PROMO_CODES[normalized];
-  if (!reward) {
-    return {
-      ok: false,
-      reward: 0,
-      nextCoins: currentCoins,
-      messageFa: 'کد وارد شده نامعتبر یا اشتباه است!',
-    };
-  }
-  return {
-    ok: true,
-    reward,
-    nextCoins: currentCoins + reward,
-    messageFa: '+۴۰,۰۰۰ سکه با موفقیت به حساب شما اضافه شد!',
-  };
+  return normalized;
 }
 
 /** Resolves a mythic skin's tracer/impact color, falling back to emissive or accent theme color for future mythics. */

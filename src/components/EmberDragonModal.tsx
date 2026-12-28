@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Coins, FastForward, Flame, Info, Layers, X } from 'lucide-react';
+import { Check, FastForward, Flame, Info, Layers, X } from 'lucide-react';
 import { getItem } from '../game/arsenal';
 import {
   CHARACTER_MAP,
@@ -17,6 +17,7 @@ import {
   TIER_META,
 } from '../game/cosmetics';
 import { formatCoinsFa, toFaDigits } from '../game/rules';
+import { PookehIcon } from './Icons';
 import { WeaponPreview3D } from './WeaponPreview3D';
 
 interface EmberDragonModalProps {
@@ -149,7 +150,7 @@ export function EmberDragonModal({
 
     const res = performEmberDragonDrawSpin(cosmetics, coins);
     if (!res.ok || !res.wonSlot || !res.wonSkin) {
-      setErrorMsg(res.reasonFa ?? 'سکه کافی نیست!');
+      setErrorMsg(res.reasonFa ?? 'پوکه کافی نیست!');
       return;
     }
 
@@ -279,7 +280,7 @@ export function EmberDragonModal({
               data-testid="draw2-coins-balance"
               className="comic-box bg-[#FFD54F] text-[#1A1820] px-2.5 py-0.5 rounded-xl text-[11px] sm:text-xs font-black inline-flex items-center gap-1 tabular-nums"
             >
-              <Coins className="w-3.5 h-3.5 text-[#D35400]" />
+              <PookehIcon className="w-3.5 h-3.5 shrink-0" />
               <span>{formatCoinsFa(coins)}</span>
             </span>
             <button
@@ -389,7 +390,7 @@ export function EmberDragonModal({
                   ))}
                 </div>
                 <div className="text-[10px] text-[#FFD6A5]">
-                  بدون دریافت تکراری؛ سکه فقط با بازی‌کردن به دست می‌آید و احتمال باقی‌مانده به‌صورت زنده به‌روزرسانی می‌شود.
+                  بدون دریافت تکراری؛ پوکه فقط با بازی‌کردن به دست می‌آید و احتمال باقی‌مانده به‌صورت زنده به‌روزرسانی می‌شود.
                 </div>
               </div>
             )}

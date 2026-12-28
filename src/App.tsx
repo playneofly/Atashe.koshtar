@@ -1,8 +1,8 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Coins, Crosshair, LogOut, Play, Plus, Settings, Target, Users, WifiOff } from 'lucide-react';
+import { Award, BadgeCheck, Crosshair, LogOut, Play, Plus, Settings, Target, Users, WifiOff } from 'lucide-react';
 import { EmberDragonBanner } from './components/EmberDragonBanner';
 import { GalaxyDrawBanner } from './components/GalaxyDrawBanner';
-import { ArenaTitleEmblem } from './components/Icons';
+import { ArenaTitleEmblem, PookehIcon } from './components/Icons';
 import { LoginScreen } from './components/LoginScreen';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RotateOverlay } from './components/RotateOverlay';
@@ -58,10 +58,14 @@ import {
   toAppAuthUser,
 } from './game/firebase';
 import {
+  BanStatusInfo,
   mapFirestoreErrorFa,
   parseCloudPayload,
+  readBanStatus,
   readCloudUserDoc,
+  readVerifiedStatus,
   saveUserCloudData,
+  subscribeAccountStatus,
 } from './game/cloudSave';
 import { formatCoinsFa, toFaDigits } from './game/rules';
 import {
@@ -122,6 +126,7 @@ const OnlineLobbyView = lazy(() =>
 );
 const OnlineModal = lazy(() => import('./components/OnlineModal').then((m) => ({ default: m.OnlineModal })));
 const RedeemModal = lazy(() => import('./components/RedeemModal').then((m) => ({ default: m.RedeemModal })));
+const BanScreen = lazy(() => import('./components/BanScreen').then((m) => ({ default: m.BanScreen })));
 const TouchControls = lazy(() =>
   import('./components/TouchControls').then((m) => ({ default: m.TouchControls })),
 );
@@ -155,6 +160,8 @@ function readInitialBootState() {
       cosmetics,
       updatedAt: cached?.updatedAt ?? 0,
       dirty: cached?.dirty ?? false,
+      syncedCoins: cached?.syncedCoins ?? profile.coins,
+      knownAdminAdjustedAt: cached?.knownAdminAdjustedAt ?? 0,
     };
   }
   return {
@@ -165,6 +172,8 @@ function readInitialBootState() {
     cosmetics: ensureDailyMissionsCurrent(loadCosmeticState()).state,
     updatedAt: 0,
     dirty: false,
+    syncedCoins: 0,
+    knownAdminAdjustedAt: 0,
   };
 }
 
@@ -294,6 +303,8 @@ export default function App() {
   const [authErrorFa, setAuthErrorFa] = useState<string | null>(null);
   const [authNoticeFa, setAuthNoticeFa] = useState<string | null>(null);
   const [cloudNoticeFa, setCloudNoticeFa] = useState<string | null>(null);
+  const [banInfo, setBanInfo] = useState<BanStatusInfo | null>(null);
+  const [accountVerified, setAccountVerified] = useState<boolean>(false);
   const [isOffline, setIsOffline] = useState<boolean>(
     () => typeof navigator !== 'undefined' && navigator.onLine === false,
   );
@@ -313,6 +324,9 @@ export default function App() {
   const cloudReadSucceededUidRef = useRef<string | null>(null);
   const lastLocalUpdatedAtRef = useRef<number>(boot.updatedAt);
   const localDirtyRef = useRef<boolean>(boot.dirty);
+  const syncedCoinsRef = useRef<number>(boot.syncedCoins);
+  const knownAdminAdjustedAtRef = useRef<number>(boot.knownAdminAdjustedAt);
+  const bannedRef = useRef<boolean>(false);
   const syncInFlightRef = useRef<boolean>(false);
   const explicitSignInRef = useRef<boolean>(false);
   const sessionResolvedOnceRef = useRef<boolean>(false);
@@ -395,10 +409,18 @@ export default function App() {
       nextFavoriteLoadoutId: string,
       dirty: boolean,
       updatedAtOverride?: number,
+      syncedCoinsOverride?: number,
+      knownAdminAdjustedAtOverride?: number,
     ) => {
       const ts = updatedAtOverride ?? Date.now();
       lastLocalUpdatedAtRef.current = ts;
       localDirtyRef.current = dirty;
+      if (typeof syncedCoinsOverride === 'number' && Number.isFinite(syncedCoinsOverride)) {
+        syncedCoinsRef.current = syncedCoinsOverride;
+      }
+      if (typeof knownAdminAdjustedAtOverride === 'number' && Number.isFinite(knownAdminAdjustedAtOverride)) {
+        knownAdminAdjustedAtRef.current = knownAdminAdjustedAtOverride;
+      }
       saveProfile(nextProfile);
       saveCosmeticState(nextCosmetics);
       const user = authUserRef.current;
@@ -410,6 +432,8 @@ export default function App() {
           favoriteLoadoutId: nextFavoriteLoadoutId,
           updatedAt: ts,
           dirty,
+          syncedCoins: syncedCoinsRef.current,
+          knownAdminAdjustedAt: knownAdminAdjustedAtRef.current,
         });
       }
     },
@@ -431,7 +455,7 @@ export default function App() {
       // Always persist locally keyed by uid first (even if offline or before first cloud read)
       persistUidLocal(nextProfile, nextCosmetics, nextLoadout, user?.provider !== 'guest', ts);
 
-      if (!user || user.provider === 'guest') return;
+      if (!user || user.provider === 'guest' || bannedRef.current) return;
       // CRITICAL: Never upload before the first successful cloud read for this uid!
       if (cloudReadSucceededUidRef.current !== user.uid) {
         return;
@@ -441,22 +465,40 @@ export default function App() {
         cloudSyncTimerRef.current = null;
       }
       try {
-        await saveUserCloudData({
+        const saved = await saveUserCloudData({
           user,
           profile: nextProfile,
           cosmetics: nextCosmetics,
           favoriteLoadoutId: nextLoadout,
           updatedAt: ts,
+          syncedCoins: syncedCoinsRef.current,
+          knownAdminAdjustedAt: knownAdminAdjustedAtRef.current,
         });
         if (authUserRef.current?.uid === user.uid) {
           localDirtyRef.current = false;
+          syncedCoinsRef.current = saved.coins;
+          knownAdminAdjustedAtRef.current = saved.adminAdjustedAt;
+
+          const resolvedProfile =
+            saved.coins !== nextProfile.coins
+              ? { ...nextProfile, coins: saved.coins }
+              : nextProfile;
+          if (saved.coins !== nextProfile.coins) {
+            setProfile(resolvedProfile);
+            profileRef.current = resolvedProfile;
+            saveProfile(resolvedProfile);
+            engineRef.current?.setProfile(resolvedProfile);
+          }
+
           saveUidCache({
             uid: user.uid,
-            profile: nextProfile,
+            profile: resolvedProfile,
             cosmetics: nextCosmetics,
             favoriteLoadoutId: nextLoadout,
             updatedAt: ts,
             dirty: false,
+            syncedCoins: saved.coins,
+            knownAdminAdjustedAt: saved.adminAdjustedAt,
           });
           setIsOffline(false);
           setCloudNoticeFa((prev) => (prev && (prev.includes('خطا') || prev.includes('آفلاین')) ? null : prev));
@@ -475,7 +517,7 @@ export default function App() {
 
   const scheduleCloudSave = useCallback(() => {
     const user = authUserRef.current;
-    if (!user || user.provider === 'guest') return;
+    if (!user || user.provider === 'guest' || bannedRef.current) return;
     if (cloudSyncTimerRef.current !== null) {
       window.clearTimeout(cloudSyncTimerRef.current);
     }
@@ -497,8 +539,27 @@ export default function App() {
       if (user.provider === 'guest' || syncInFlightRef.current) return;
       syncInFlightRef.current = true;
       try {
-        const { exists, data } = await readCloudUserDoc(user.uid);
+        const [banStatus, verifiedStatus, docRes] = await Promise.all([
+          readBanStatus(user.uid),
+          readVerifiedStatus(user.uid),
+          readCloudUserDoc(user.uid),
+        ]);
         if (authUserRef.current?.uid !== user.uid) return;
+
+        setAccountVerified(verifiedStatus);
+        if (banStatus.banned) {
+          bannedRef.current = true;
+          setBanInfo(banStatus);
+          engineRef.current?.endOnlineMatch();
+          engineRef.current?.goToTitle();
+          engineRef.current?.setAuthLocked(true);
+          return;
+        }
+        bannedRef.current = false;
+        setBanInfo(null);
+        engineRef.current?.setAuthLocked(false);
+
+        const { exists, data } = docRes;
 
         // First cloud read succeeded — uploads are now safely unlocked for this uid!
         cloudReadSucceededUidRef.current = user.uid;
@@ -512,6 +573,8 @@ export default function App() {
             favoriteLoadoutId: settingsRef.current.favoriteLoadoutId,
             updatedAt: lastLocalUpdatedAtRef.current,
             dirty: localDirtyRef.current,
+            syncedCoins: syncedCoinsRef.current,
+            knownAdminAdjustedAt: knownAdminAdjustedAtRef.current,
           },
           cloud: {
             exists,
@@ -519,6 +582,7 @@ export default function App() {
             cosmetics: parsed.cosmetics,
             favoriteLoadoutId: parsed.favoriteLoadoutId,
             updatedAt: parsed.updatedAt,
+            adminAdjustedAt: parsed.adminAdjustedAt,
           },
         });
 
@@ -549,34 +613,58 @@ export default function App() {
             reconciled.favoriteLoadoutId,
             checkedMissions.changed,
             checkedMissions.changed ? Date.now() : reconciled.updatedAt,
+            reconciled.profile.coins,
+            reconciled.adminAdjustedAt,
           );
-          if (checkedMissions.changed) {
+          if (checkedMissions.changed || reconciled.shouldUpload) {
             void saveUserCloudData({
               user,
               profile: reconciled.profile,
               cosmetics: checkedMissions.state,
               favoriteLoadoutId: reconciled.favoriteLoadoutId,
               updatedAt: lastLocalUpdatedAtRef.current,
-            }).catch(() => {});
+              syncedCoins: reconciled.profile.coins,
+              knownAdminAdjustedAt: reconciled.adminAdjustedAt,
+            })
+              .then((saved) => {
+                if (authUserRef.current?.uid === user.uid) {
+                  syncedCoinsRef.current = saved.coins;
+                  knownAdminAdjustedAtRef.current = saved.adminAdjustedAt;
+                }
+              })
+              .catch(() => {});
           }
           setCloudNoticeFa((prev) => (prev && prev.includes('آفلاین') ? null : prev));
         } else {
           // Local is newer or cloud doc does not exist -> push local safely
-          await saveUserCloudData({
+          const saved = await saveUserCloudData({
             user,
             profile: reconciled.profile,
             cosmetics: checkedMissions.state,
             favoriteLoadoutId: reconciled.favoriteLoadoutId,
             updatedAt: reconciled.updatedAt,
             createdAt: !exists ? Date.now() : undefined,
+            syncedCoins: reconciled.profile.coins,
+            knownAdminAdjustedAt: reconciled.adminAdjustedAt,
           });
           if (authUserRef.current?.uid !== user.uid) return;
+          const finalProfile =
+            saved.coins !== reconciled.profile.coins
+              ? { ...reconciled.profile, coins: saved.coins }
+              : reconciled.profile;
+          if (saved.coins !== reconciled.profile.coins) {
+            setProfile(finalProfile);
+            profileRef.current = finalProfile;
+            engineRef.current?.setProfile(finalProfile);
+          }
           persistUidLocal(
-            reconciled.profile,
+            finalProfile,
             checkedMissions.state,
             reconciled.favoriteLoadoutId,
             false,
             reconciled.updatedAt,
+            saved.coins,
+            saved.adminAdjustedAt,
           );
           if (reconciled.migrated) {
             showTransientCloudNotice('اطلاعات محلی شما با حساب ابری همگام شد!');
@@ -683,7 +771,7 @@ export default function App() {
       );
       engine.setProfile(profileRef.current);
       engine.setCosmetics(cosmeticsRef.current);
-      engine.setAuthLocked(authUserRef.current === null);
+      engine.setAuthLocked(authUserRef.current === null || bannedRef.current);
       engine.setShopOpen(shopOpenRef.current);
       createdEngine = engine;
       engineRef.current = engine;
@@ -734,8 +822,13 @@ export default function App() {
       const nextLoadout = cached ? cached.favoriteLoadoutId : settingsRef.current.favoriteLoadoutId;
       const nextUpdatedAt = cached?.updatedAt ?? 0;
       const nextDirty = options?.isNewEmailAccount ? true : (cached?.dirty ?? false);
+      const nextSyncedCoins = cached?.syncedCoins ?? nextProfile.coins;
+      const nextKnownAdminAdjustedAt = cached?.knownAdminAdjustedAt ?? 0;
 
       authUserRef.current = appUser;
+      bannedRef.current = false;
+      setBanInfo(null);
+      setAccountVerified(false);
       setAuthUser(appUser);
       setAvatarFailed(false);
       setAuthErrorFa(null);
@@ -746,6 +839,8 @@ export default function App() {
       cosmeticsRef.current = nextCosmetics;
       lastLocalUpdatedAtRef.current = nextUpdatedAt;
       localDirtyRef.current = nextDirty;
+      syncedCoinsRef.current = nextSyncedCoins;
+      knownAdminAdjustedAtRef.current = nextKnownAdminAdjustedAt;
       cloudReadSucceededUidRef.current = null;
 
       if (nextLoadout !== settingsRef.current.favoriteLoadoutId) {
@@ -773,6 +868,8 @@ export default function App() {
         favoriteLoadoutId: nextLoadout,
         updatedAt: nextUpdatedAt,
         dirty: nextDirty,
+        syncedCoins: nextSyncedCoins,
+        knownAdminAdjustedAt: nextKnownAdminAdjustedAt,
       });
 
       engineRef.current?.setProfile(nextProfile);
@@ -889,6 +986,11 @@ export default function App() {
             if (current) {
               clearActiveSession();
               cloudReadSucceededUidRef.current = null;
+              bannedRef.current = false;
+              syncedCoinsRef.current = 0;
+              knownAdminAdjustedAtRef.current = 0;
+              setBanInfo(null);
+              setAccountVerified(false);
               authUserRef.current = null;
               setAuthUser(null);
               setAvatarFailed(false);
@@ -923,7 +1025,7 @@ export default function App() {
               provider: appUser.provider,
               updatedAt: Date.now(),
             });
-            engineRef.current?.setAuthLocked(false);
+            engineRef.current?.setAuthLocked(bannedRef.current);
             setAuthStatus('signed_in');
             void syncUserWithCloud(appUser);
           } else {
@@ -959,11 +1061,92 @@ export default function App() {
     };
   }, [activateLocalUserSession, closeAllOverlays, syncUserWithCloud]);
 
+  // Real-time listeners for ban status, verified badge, and admin coin adjustments
+  useEffect(() => {
+    if (authStatus !== 'signed_in' || !authUser || authUser.provider === 'guest') {
+      return;
+    }
+    let active = true;
+    let unsub: (() => void) | null = null;
+
+    void subscribeAccountStatus({
+      uid: authUser.uid,
+      onBanChange: (ban) => {
+        if (!active || authUserRef.current?.uid !== authUser.uid) return;
+        bannedRef.current = ban.banned;
+        if (ban.banned) {
+          setBanInfo(ban);
+          engineRef.current?.endOnlineMatch();
+          engineRef.current?.goToTitle();
+          engineRef.current?.setAuthLocked(true);
+          closeAllOverlays();
+        } else {
+          setBanInfo(null);
+          engineRef.current?.setAuthLocked(false);
+        }
+      },
+      onVerifiedChange: (verified) => {
+        if (!active || authUserRef.current?.uid !== authUser.uid) return;
+        setAccountVerified(verified);
+      },
+      onAdminBalanceUpdate: (serverCoins, serverAdminAdjustedAt) => {
+        if (!active || authUserRef.current?.uid !== authUser.uid) return;
+        if (serverAdminAdjustedAt <= knownAdminAdjustedAtRef.current) return;
+
+        const delta = localDirtyRef.current ? profileRef.current.coins - syncedCoinsRef.current : 0;
+        const resolvedCoins = Math.max(0, serverCoins + delta);
+        knownAdminAdjustedAtRef.current = serverAdminAdjustedAt;
+        syncedCoinsRef.current = serverCoins;
+
+        const nextProfile = { ...profileRef.current, coins: resolvedCoins };
+        setProfile(nextProfile);
+        profileRef.current = nextProfile;
+        saveProfile(nextProfile);
+        engineRef.current?.setProfile(nextProfile);
+
+        const nextTs =
+          delta === 0
+            ? Math.max(lastLocalUpdatedAtRef.current, serverAdminAdjustedAt)
+            : lastLocalUpdatedAtRef.current;
+        if (delta === 0) {
+          lastLocalUpdatedAtRef.current = nextTs;
+        }
+        saveUidCache({
+          uid: authUser.uid,
+          profile: nextProfile,
+          cosmetics: cosmeticsRef.current,
+          favoriteLoadoutId: settingsRef.current.favoriteLoadoutId,
+          updatedAt: nextTs,
+          dirty: delta !== 0,
+          syncedCoins: serverCoins,
+          knownAdminAdjustedAt: serverAdminAdjustedAt,
+        });
+        if (delta !== 0) {
+          scheduleCloudSave();
+        }
+        showTransientCloudNotice('موجودی پوکه شما توسط مدیریت به‌روزرسانی شد.');
+      },
+    })
+      .then((fn) => {
+        if (!active) {
+          fn();
+          return;
+        }
+        unsub = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (unsub) unsub();
+    };
+  }, [authStatus, authUser?.uid, authUser?.provider, closeAllOverlays, scheduleCloudSave, showTransientCloudNotice]);
+
   // Automatic retry when connection comes back or periodically while offline/dirty
   useEffect(() => {
     const retryIfNeeded = () => {
       const user = authUserRef.current;
-      if (!user || user.provider === 'guest') return;
+      if (!user || user.provider === 'guest' || bannedRef.current) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         setIsOffline(true);
         return;
@@ -1398,6 +1581,11 @@ export default function App() {
     authUserRef.current = null;
     lastLocalUpdatedAtRef.current = 0;
     localDirtyRef.current = false;
+    syncedCoinsRef.current = 0;
+    knownAdminAdjustedAtRef.current = 0;
+    bannedRef.current = false;
+    setBanInfo(null);
+    setAccountVerified(false);
     setAuthUser(null);
     setAvatarFailed(false);
     setAuthErrorFa(null);
@@ -1436,6 +1624,7 @@ export default function App() {
   // Keyboard shortcuts: Tab scoreboard + B buy menu toggle
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
+      if (banInfo?.banned) return;
       if (e.code === 'Tab' && hud.mode === 'playing') {
         e.preventDefault();
         setTabHeld(true);
@@ -1447,6 +1636,7 @@ export default function App() {
         !mapModalOpen &&
         !loadoutOpen &&
         !galaxyDrawOpen &&
+        !emberDragonOpen &&
         !missionsOpen &&
         !profileOpen &&
         !coinShopOpen &&
@@ -1473,7 +1663,20 @@ export default function App() {
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
     };
-  }, [hud.mode, buyMenuOpen, settingsOpen, mapModalOpen, loadoutOpen, galaxyDrawOpen, missionsOpen, profileOpen]);
+  }, [
+    banInfo?.banned,
+    hud.mode,
+    buyMenuOpen,
+    settingsOpen,
+    mapModalOpen,
+    loadoutOpen,
+    galaxyDrawOpen,
+    emberDragonOpen,
+    missionsOpen,
+    profileOpen,
+    coinShopOpen,
+    redeemOpen,
+  ]);
 
   // Close buy menu automatically once round enters live phase? Keep accessible so user can inspect prices anytime!
   const handleSettingsChange = (next: GameSettings) => {
@@ -1683,7 +1886,7 @@ export default function App() {
       )}
 
       {/* Main Menu Overlay over live animated 3D background */}
-      {authStatus === 'signed_in' && hud.mode === 'title' && !anyModalOpen && !lobby && (
+      {authStatus === 'signed_in' && !banInfo?.banned && hud.mode === 'title' && !anyModalOpen && !lobby && (
         <div className="fixed inset-0 z-20 pointer-events-none">
           {/* Top-Left: Account + Coins with '+' + Stacked Equal-Size Draw Banners */}
           <div
@@ -1699,7 +1902,7 @@ export default function App() {
               {authUser && (
                 <div
                   data-testid="menu-user-card"
-                  className="relative z-40 flex items-center gap-1.5 comic-box bg-[#FFFDF2]/95 text-[#1A1820] rounded-2xl pl-1.5 pr-2 py-1 shadow-lg max-w-[195px]"
+                  className="relative z-40 flex items-center gap-1.5 comic-box bg-[#FFFDF2]/95 text-[#1A1820] rounded-2xl pl-1.5 pr-2 py-1 shadow-lg max-w-[220px]"
                 >
                   {authUser.photoURL && !avatarFailed ? (
                     <img
@@ -1717,6 +1920,11 @@ export default function App() {
                   <span className="text-[10px] sm:text-xs font-black truncate max-w-[82px]">
                     {authUser.displayName || 'بازیکن'}
                   </span>
+                  {accountVerified && (
+                    <span title="حساب تاییدشده" className="inline-flex items-center shrink-0">
+                      <BadgeCheck className="w-4 h-4 text-[#0EA5E9]" />
+                    </span>
+                  )}
                   <button
                     type="button"
                     data-testid="btn-logout"
@@ -1746,19 +1954,19 @@ export default function App() {
                   className="comic-box bg-[#FFFDF2]/95 text-[#1A1820] px-2 py-1 rounded-2xl inline-flex items-center gap-1 text-[10px] sm:text-xs font-black tabular-nums"
                   data-testid="menu-coins"
                 >
-                  <Coins className="w-3.5 h-3.5 text-[#F39C12] shrink-0" />
+                  <PookehIcon className="w-4 h-4 shrink-0" />
                   <span>{formatCoinsFa(profile.coins)}</span>
                 </span>
                 <button
                   type="button"
                   data-testid="btn-open-coin-shop"
-                  aria-label="فروشگاه سکه"
+                  aria-label="فروشگاه پوکه"
                   onClick={() => setCoinShopOpen(true)}
                   style={{ touchAction: 'manipulation' }}
                   className="comic-btn h-7 px-2 rounded-xl bg-[#FFD54F] hover:bg-[#FFE082] text-[#1A1820] flex items-center justify-center gap-1 text-[10px] sm:text-xs font-black cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5 stroke-[3] shrink-0" />
-                  <span>فروشگاه سکه</span>
+                  <span>فروشگاه پوکه</span>
                 </button>
               </div>
             </div>
@@ -2151,13 +2359,24 @@ export default function App() {
         {redeemOpen && (
           <RedeemModal
             coins={profile.coins}
-            onCoinsGranted={(nextCoins) => {
-              const nextProfile = { ...profile, coins: nextCoins };
+            authUser={authUser}
+            profile={profile}
+            cosmetics={cosmetics}
+            favoriteLoadoutId={settings.favoriteLoadoutId}
+            onRedeemSuccess={(_reward, nextCoins, updatedAt) => {
+              const nextProfile = { ...profileRef.current, coins: nextCoins };
               setProfile(nextProfile);
               profileRef.current = nextProfile;
-              saveProfile(nextProfile);
               engineRef.current?.setProfile(nextProfile);
-              void flushCloudSave({ profile: nextProfile });
+              persistUidLocal(
+                nextProfile,
+                cosmeticsRef.current,
+                settingsRef.current.favoriteLoadoutId,
+                false,
+                updatedAt,
+                nextCoins,
+                knownAdminAdjustedAtRef.current,
+              );
             }}
             onSuccessSound={() => engineRef.current?.playDrawWin('legendary')}
             onClose={() => setRedeemOpen(false)}
@@ -2192,6 +2411,10 @@ export default function App() {
             onSendQuickChat={(text) => void netRef.current?.sendQuickChat(text)}
             onLeaveLobby={() => void handleLeaveLobby()}
           />
+        )}
+
+        {authStatus === 'signed_in' && banInfo?.banned && (
+          <BanScreen ban={banInfo} user={authUser} onLogout={handleConfirmLogout} />
         )}
       </Suspense>
 
@@ -2238,7 +2461,7 @@ export default function App() {
       )}
 
       {/* Portrait Rotate-Your-Phone Overlay (only after sign-in; login works in both portrait & landscape) */}
-      <RotateOverlay visible={authStatus === 'signed_in' && isPortrait} />
+      <RotateOverlay visible={authStatus === 'signed_in' && !banInfo?.banned && isPortrait} />
     </main>
   );
 }

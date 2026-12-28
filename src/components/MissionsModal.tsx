@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Clock, Coins, Target, X } from 'lucide-react';
+import { Check, Clock, Target, X } from 'lucide-react';
 import {
   CosmeticSaveState,
   DailyMissionDef,
@@ -8,6 +8,7 @@ import {
   getMsUntilNextTehranMidnight,
 } from '../game/cosmetics';
 import { formatCoinsFa, toFaDigits } from '../game/rules';
+import { PookehIcon } from './Icons';
 
 interface MissionsModalProps {
   coins: number;
@@ -70,7 +71,7 @@ export function MissionsModal({
               data-testid="missions-coins-balance"
               className="comic-box bg-[#FFD54F] text-[#1A1820] px-2.5 py-0.5 rounded-xl text-xs font-black inline-flex items-center gap-1 tabular-nums"
             >
-              <Coins className="w-3.5 h-3.5 text-[#D35400]" />
+              <PookehIcon className="w-3.5 h-3.5 shrink-0" />
               <span>{formatCoinsFa(coins)}</span>
             </span>
             <button
@@ -108,7 +109,7 @@ export function MissionsModal({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-black text-[#1A1820]">{mission.titleFa}</span>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FFD54F] border border-[#1A1820] text-[#1A1820] text-[11px] font-black shrink-0 tabular-nums">
-                      <Coins className="w-3 h-3 text-[#D35400]" />
+                      <PookehIcon className="w-3.5 h-3.5 shrink-0" />
                       +{formatCoinsFa(mission.rewardCoins)}
                     </span>
                   </div>
@@ -160,7 +161,7 @@ export function MissionsModal({
           <div className="text-xs font-bold text-[#2D3436]">
             {claimableCount > 0
               ? `${toFaDigits(claimableCount)} پاداش آماده دریافت است!`
-              : 'در مسابقات بازی کن تا مأموریت‌ها پر شوند و سکه بگیری.'}
+              : 'در مسابقات بازی کن تا مأموریت‌ها پر شوند و پوکه بگیری.'}
           </div>
 
           <div

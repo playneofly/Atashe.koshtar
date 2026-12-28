@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Coins, Gift, Lock, X } from 'lucide-react';
+import { Gift, Lock, X } from 'lucide-react';
 import { formatCoinsFa } from '../game/rules';
+import { PookehIcon } from './Icons';
 
 interface CoinPackDef {
   id: string;
@@ -14,34 +15,34 @@ interface CoinPackDef {
 const COIN_PACKS: CoinPackDef[] = [
   {
     id: 'pack_pouch',
-    titleFa: 'کیسه سکه',
+    titleFa: 'کیسه پوکه',
     coins: 500,
     imageSrc: '/src/assets/images/coin_pack_pouch_1798477606346.jpg',
-    imageAlt: 'کیسه پر از سکه‌های طلایی',
+    imageAlt: 'کیسه پر از پوکه‌های طلایی',
     accentBg: 'from-[#FFF4D6] to-[#FFE29A]',
   },
   {
     id: 'pack_stack',
-    titleFa: 'پشته طلا',
+    titleFa: 'پشته پوکه طلایی',
     coins: 1500,
     imageSrc: '/src/assets/images/coin_pack_stack_1798477607486.jpg',
-    imageAlt: 'دسته‌های سکه و شمش طلا',
+    imageAlt: 'دسته‌های پوکه و شمش طلا',
     accentBg: 'from-[#2A2D36] to-[#1A1C22]',
   },
   {
     id: 'pack_chest',
-    titleFa: 'صندوق گنج',
+    titleFa: 'صندوق پوکه',
     coins: 5000,
     imageSrc: '/src/assets/images/coin_pack_chest_1798477607528.jpg',
-    imageAlt: 'صندوقچه بازشده پر از سکه طلا',
+    imageAlt: 'صندوقچه بازشده پر از پوکه طلا',
     accentBg: 'from-[#263238] to-[#171E22]',
   },
   {
     id: 'pack_vault',
-    titleFa: 'خزانه سلطنتی',
+    titleFa: 'خزانه پوکه',
     coins: 12000,
     imageSrc: '/src/assets/images/coin_pack_vault_1798477607657.jpg',
-    imageAlt: 'خزانه سلطنتی مملو از سکه و تاج طلا',
+    imageAlt: 'خزانه سلطنتی مملو از پوکه‌های طلا',
     accentBg: 'from-[#1B2336] to-[#111622]',
   },
 ];
@@ -64,22 +65,22 @@ export function CoinShopModal({ coins, onOpenRedeem, onClose }: CoinShopModalPro
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="فروشگاه سکه"
+        aria-label="فروشگاه پوکه"
         data-testid="coin-shop-modal"
         className="comic-box-lg bg-[#FFFDF2] text-[#1A1820] rounded-3xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3 bg-[#2D3436] text-[#FFFDF2] border-b-[3px] border-[#1A1820]">
           <div className="flex items-center gap-2.5">
-            <Coins className="w-5 h-5 text-[#FFD54F] shrink-0" />
+            <PookehIcon className="w-5 h-5 shrink-0" />
             <h2 className="text-lg sm:text-xl font-black text-[#FFD54F] whitespace-nowrap">
-              فروشگاه سکه
+              فروشگاه پوکه
             </h2>
           </div>
 
           <div className="flex items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-black text-[#FFFDF2] tabular-nums whitespace-nowrap">
-              <Coins className="w-4 h-4 text-[#FFD54F]" />
+              <PookehIcon className="w-4 h-4 shrink-0" />
               <span>{formatCoinsFa(coins)}</span>
             </span>
             <button
@@ -95,7 +96,7 @@ export function CoinShopModal({ coins, onOpenRedeem, onClose }: CoinShopModalPro
 
         <div className="modal-scroll overflow-y-auto p-4 sm:p-5 flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#4A5568]">
-            <span>بسته‌های سکه برای ارتقای سریع‌تر تجهیزات و شرکت در قرعه‌کشی</span>
+            <span>بسته‌های پوکه برای ارتقای سریع‌تر تجهیزات و شرکت در قرعه‌کشی</span>
             {onOpenRedeem && (
               <button
                 type="button"
@@ -134,7 +135,7 @@ export function CoinShopModal({ coins, onOpenRedeem, onClose }: CoinShopModalPro
                       />
                     ) : (
                       <div className="flex flex-col items-center justify-center gap-1.5 p-3 text-center">
-                        <Coins className="w-10 h-10 text-[#FFD54F]" />
+                        <PookehIcon className="w-10 h-10" />
                         <span className="text-xs font-black text-[#FFFDF2]">{pack.titleFa}</span>
                       </div>
                     )}
@@ -143,7 +144,7 @@ export function CoinShopModal({ coins, onOpenRedeem, onClose }: CoinShopModalPro
                   <div className="flex flex-col gap-0.5 text-center">
                     <div className="text-xs font-black text-[#4A5568] truncate">{pack.titleFa}</div>
                     <div className="text-base sm:text-lg font-black text-[#1A1820] tabular-nums flex items-center justify-center gap-1">
-                      <Coins className="w-4 h-4 text-[#F39C12] shrink-0" />
+                      <PookehIcon className="w-4 h-4 shrink-0" />
                       <span>{formatCoinsFa(pack.coins)}</span>
                     </div>
                   </div>

@@ -229,3 +229,58 @@ test('buildCloudPayload and parseCloudPayload round-trip coins, skins, loadout, 
   assert.equal(restored.cosmetics.equippedKnifeId, 'knife_karambit');
   assert.equal(restored.cosmetics.equippedSkins.awp, 'awp_saturn');
 });
+
+test('reconcileCloudAndLocal preserves admin coin additions and subtractions over stale or dirty local cache', () => {
+  const emptyCos = getDefaultCosmeticState();
+
+  // Case A: Admin added +5000 while local cache was stale (dirty: false) even with higher local updatedAt
+  const localCacheProfile = { ...getEmptyProfile(), coins: 2000, kills: 5 };
+  const adminAddedCloud = { ...getEmptyProfile(), coins: 7000, kills: 5 };
+  const rA = reconcileCloudAndLocal({
+    local: {
+      profile: localCacheProfile,
+      cosmetics: emptyCos,
+      favoriteLoadoutId: 'ak47',
+      updatedAt: 9000,
+      dirty: false,
+      syncedCoins: 2000,
+      knownAdminAdjustedAt: 0,
+    },
+    cloud: {
+      exists: true,
+      profile: adminAddedCloud,
+      cosmetics: emptyCos,
+      favoriteLoadoutId: 'ak47',
+      updatedAt: 5000,
+      adminAdjustedAt: 5000,
+    },
+  });
+  assert.equal(rA.profile.coins, 7000);
+  assert.equal(rA.adminAdjustedAt, 5000);
+
+  // Case B: Admin subtracted coins down to 0 while player played offline (+2000 dirty delta since syncedCoins)
+  const localOfflineWin = { ...getEmptyProfile(), coins: 4000, kills: 10 }; // syncedCoins was 2000 -> +2000 offline delta
+  const adminWipedCloud = { ...getEmptyProfile(), coins: 0, kills: 8 };
+  const rB = reconcileCloudAndLocal({
+    local: {
+      profile: localOfflineWin,
+      cosmetics: emptyCos,
+      favoriteLoadoutId: 'ak47',
+      updatedAt: 9500,
+      dirty: true,
+      syncedCoins: 2000,
+      knownAdminAdjustedAt: 1000,
+    },
+    cloud: {
+      exists: true,
+      profile: adminWipedCloud,
+      cosmetics: emptyCos,
+      favoriteLoadoutId: 'ak47',
+      updatedAt: 6000,
+      adminAdjustedAt: 6000,
+    },
+  });
+  // Cloud became 0 after admin subtraction; only the +2000 offline delta applies cleanly on top of 0 (not old 4000!)
+  assert.equal(rB.profile.coins, 2000);
+  assert.equal(rB.adminAdjustedAt, 6000);
+});

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { WeaponSubType } from '../game/arsenal';
 
 export function ArenaTitleEmblem() {
@@ -232,6 +232,83 @@ export function HeadshotIcon({ className = 'w-4 h-4' }: { className?: string }) 
       <circle cx="12" cy="12" r="8" fill="#FFD54F" stroke="#1A1820" strokeWidth="2.2" />
       <circle cx="12" cy="12" r="3" fill="#FF3838" />
       <path d="M12 1v5M12 18v5M1 12h5M18 12h5" stroke="#1A1820" strokeWidth="2.2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function PookehIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  const uid = useId().replace(/:/g, '');
+  const bodyGradId = `pookeh-body-${uid}`;
+  const rimGradId = `pookeh-rim-${uid}`;
+
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id={bodyGradId} x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#A65E0A" />
+          <stop offset="28%" stopColor="#FFD54F" />
+          <stop offset="48%" stopColor="#FFF8C4" />
+          <stop offset="72%" stopColor="#F59E0B" />
+          <stop offset="100%" stopColor="#92400E" />
+        </linearGradient>
+        <linearGradient id={rimGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#FFF9C4" />
+          <stop offset="55%" stopColor="#FBBF24" />
+          <stop offset="100%" stopColor="#B45309" />
+        </linearGradient>
+      </defs>
+
+      <g transform="rotate(28 12 12.5)">
+        {/* Casing main silhouette: neck, shoulder, cylindrical body, extractor groove, base rim */}
+        <path
+          d="M9.1 3.6 L14.9 3.6 L14.9 6.2 L15.7 7.6 L15.7 17.1 L14.8 17.7 L14.8 18.6 L16.2 19.1 L16.2 20.7 C16.2 21.3 8 21.3 7.8 20.7 L7.8 19.1 L9.2 18.6 L9.2 17.7 L8.3 17.1 L8.3 7.6 L9.1 6.2 Z"
+          fill={`url(#${bodyGradId})`}
+          stroke="#1A1820"
+          strokeWidth="1.65"
+          strokeLinejoin="round"
+        />
+
+        {/* Specular shine strip */}
+        <path
+          d="M10.4 7.7 L11.7 7.7 L11.7 16.9 L10.4 16.9 Z"
+          fill="#FFFDE7"
+          opacity="0.72"
+        />
+
+        {/* Shoulder gleam */}
+        <path
+          d="M9.7 4.4 L10.8 4.4 L10.6 6.2 L9.7 7.3 Z"
+          fill="#FFFDE7"
+          opacity="0.65"
+        />
+
+        {/* Extractor groove shadow line */}
+        <rect x="9.1" y="17.5" width="5.8" height="1.15" fill="#78350F" opacity="0.88" />
+
+        {/* Base rim highlight */}
+        <rect x="8.3" y="19.15" width="7.4" height="1.25" rx="0.4" fill={`url(#${rimGradId})`} />
+
+        {/* Hollow open casing mouth (spent brass shell) */}
+        <ellipse
+          cx="12"
+          cy="3.6"
+          rx="3.05"
+          ry="1.05"
+          fill="#6E3B08"
+          stroke="#1A1820"
+          strokeWidth="1.35"
+        />
+        <ellipse cx="12" cy="3.55" rx="2.1" ry="0.55" fill="#3B1D04" />
+      </g>
+
+      {/* Gold gleam sparkle */}
+      <path
+        d="M19 3.6 L19.55 5.05 L21 5.6 L19.55 6.15 L19 7.6 L18.45 6.15 L17 5.6 L18.45 5.05 Z"
+        fill="#FFF59D"
+        stroke="#1A1820"
+        strokeWidth="0.75"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Coins, Info, Sparkles, Star, X } from 'lucide-react';
+import { Check, Info, Sparkles, Star, X } from 'lucide-react';
 import { getItem } from '../game/arsenal';
 import {
   CHARACTER_MAP,
@@ -17,6 +17,7 @@ import {
   TIER_META,
 } from '../game/cosmetics';
 import { formatCoinsFa, toFaDigits } from '../game/rules';
+import { PookehIcon } from './Icons';
 import { WeaponPreview3D } from './WeaponPreview3D';
 
 interface GalaxyDrawModalProps {
@@ -77,7 +78,7 @@ export function GalaxyDrawModal({
 
     const res = performGalaxyDrawSpin(cosmetics, coins);
     if (!res.ok || !res.wonSlot || !res.wonSkin) {
-      setErrorMsg(res.reasonFa ?? 'سکه کافی نیست!');
+      setErrorMsg(res.reasonFa ?? 'پوکه کافی نیست!');
       return;
     }
 
@@ -173,7 +174,7 @@ export function GalaxyDrawModal({
               data-testid="draw-coins-balance"
               className="comic-box bg-[#FFD54F] text-[#1A1820] px-2.5 py-0.5 rounded-xl text-xs font-black inline-flex items-center gap-1 tabular-nums"
             >
-              <Coins className="w-3.5 h-3.5 text-[#D35400]" />
+              <PookehIcon className="w-3.5 h-3.5 shrink-0" />
               <span>{formatCoinsFa(coins)}</span>
             </span>
             <button

@@ -25,10 +25,10 @@ import {
   getRemainingGalaxyPool,
   getTehranDayKey,
   KNIVES,
+  normalizePromoCode,
   performEmberDragonDrawSpin,
   performGalaxyDrawSpin,
   recordMissionProgress,
-  redeemPromoCode,
   sanitizeCosmeticState,
   SKIN_MAP,
 } from './cosmetics';
@@ -129,26 +129,11 @@ test('Knives, characters, skin equipping, and daily missions behave accurately',
   assert.equal(doubleClaim.ok, false);
 });
 
-test('Redeem code coinadtioko grants 40000 reusable coins and rejects invalid codes', () => {
-  const empty = redeemPromoCode('   ', 1200);
-  assert.equal(empty.ok, false);
-  assert.equal(empty.nextCoins, 1200);
-
-  const wrong = redeemPromoCode('wrongcode', 1200);
-  assert.equal(wrong.ok, false);
-  assert.equal(wrong.reward, 0);
-  assert.equal(wrong.nextCoins, 1200);
-
-  const first = redeemPromoCode('  coinadtioko ', 1200);
-  assert.equal(first.ok, true);
-  assert.equal(first.reward, 40000);
-  assert.equal(first.nextCoins, 41200);
-
-  // Reusable code works repeatedly
-  const second = redeemPromoCode('COINADTIOKO', first.nextCoins);
-  assert.equal(second.ok, true);
-  assert.equal(second.reward, 40000);
-  assert.equal(second.nextCoins, 81200);
+test('normalizePromoCode trims, uppercases, and validates allowed promo code characters', () => {
+  assert.equal(normalizePromoCode('   '), null);
+  assert.equal(normalizePromoCode('a'), null);
+  assert.equal(normalizePromoCode('bad code!'), null);
+  assert.equal(normalizePromoCode('  eid_1405-vip '), 'EID_1405-VIP');
 });
 
 test('Ember Dragon Lucky Draw has 10 unique items, exact weights (sum 100), exact prices, AK-47 Lava, and NO AWP', () => {

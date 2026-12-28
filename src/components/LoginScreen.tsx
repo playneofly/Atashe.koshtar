@@ -557,7 +557,7 @@ export function LoginScreen({
             </div>
 
             <p className="text-[10px] sm:text-[11px] font-bold text-[#FFFDF2]/90 bg-[#1A1820]/65 px-3 py-1 rounded-xl text-center">
-              ذخیره محلی و همگام‌سازی خودکار سکه‌ها، اسکین‌ها و آمار
+              ذخیره محلی و همگام‌سازی خودکار پوکه‌ها، اسکین‌ها و آمار
             </p>
           </div>
         )}

@@ -1,6 +1,13 @@
+export const ADMIN_UID = 'ADMIN_UID';
+
+export function isConfiguredAdminUid(uid: string | null | undefined): boolean {
+  return Boolean(uid) && ADMIN_UID !== 'ADMIN_UID' && uid === ADMIN_UID;
+}
+
 export const GAME_CONFIG = {
   appNameFa: 'میدان آتش',
   version: '1.0.0',
+  adminUid: ADMIN_UID,
   firebase: {
     apiKey: 'AIzaSyA17dkfnPS2JBMoOO0H8fbzfbxySrhJ2yY',
     authDomain: 'atashekoshtar.firebaseapp.com',

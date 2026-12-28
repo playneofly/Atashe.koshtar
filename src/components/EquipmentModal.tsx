@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Coins, Flame, Shield, Sparkles, Star, Swords, User, X } from 'lucide-react';
+import { Check, Flame, Shield, Sparkles, Star, Swords, User, X } from 'lucide-react';
 import { ARSENAL, ArsenalItem, WeaponCategory } from '../game/arsenal';
 import {
   CHARACTER_SKINS,
@@ -13,7 +13,7 @@ import {
   TIER_META,
 } from '../game/cosmetics';
 import { formatCoinsFa, toFaDigits } from '../game/rules';
-import { WeaponSilhouette } from './Icons';
+import { PookehIcon, WeaponSilhouette } from './Icons';
 import { WeaponPreview3D } from './WeaponPreview3D';
 
 type EquipTab = 'weapons' | 'knives' | 'grenades' | 'characters';
@@ -249,11 +249,11 @@ export function EquipmentModal({
             canBuy ? 'bg-[#FFD54F] text-[#1A1820] cursor-pointer' : 'bg-[#ECEFF1] text-[#7F8C8D] cursor-not-allowed'
           }`}
         >
-          <Coins className="w-4 h-4 shrink-0" />
+          <PookehIcon className="w-4 h-4 shrink-0" />
           <span className="truncate">
             {canBuy
               ? `خرید و تجهیز (${formatCoinsFa(activePreviewSkin.shopPriceCoins)})`
-              : `سکه کافی نیست (${formatCoinsFa(activePreviewSkin.shopPriceCoins)})`}
+              : `پوکه کافی نیست (${formatCoinsFa(activePreviewSkin.shopPriceCoins)})`}
           </span>
         </button>
       );
@@ -303,7 +303,7 @@ export function EquipmentModal({
           <h2 className="text-sm sm:text-lg font-black text-[#FFD54F] truncate">تجهیزات و پوسته‌ها</h2>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <span className="comic-box bg-[#FFD54F] text-[#1A1820] px-2 sm:px-2.5 py-0.5 rounded-xl text-[11px] sm:text-xs font-black inline-flex items-center gap-1 tabular-nums">
-              <Coins className="w-3.5 h-3.5 text-[#D35400]" />
+              <PookehIcon className="w-3.5 h-3.5 shrink-0" />
               <span>{formatCoinsFa(coins)}</span>
             </span>
             <button
@@ -672,11 +672,11 @@ export function EquipmentModal({
                           : 'bg-[#ECEFF1] text-[#7F8C8D] cursor-not-allowed'
                       }`}
                     >
-                      <Coins className="w-4 h-4" />
+                      <PookehIcon className="w-4 h-4 shrink-0" />
                       <span>
                         {coins >= selectedKnife.unlockCoins
                           ? `خرید چاقو (${formatCoinsFa(selectedKnife.unlockCoins)})`
-                          : `سکه کافی نیست (${formatCoinsFa(selectedKnife.unlockCoins)})`}
+                          : `پوکه کافی نیست (${formatCoinsFa(selectedKnife.unlockCoins)})`}
                       </span>
                     </button>
                   )}
@@ -757,11 +757,11 @@ export function EquipmentModal({
                           : 'bg-[#ECEFF1] text-[#7F8C8D] cursor-not-allowed'
                       }`}
                     >
-                      <Coins className="w-4 h-4" />
+                      <PookehIcon className="w-4 h-4 shrink-0" />
                       <span>
                         {coins >= selectedChar.unlockCoins
                           ? `خرید کاراکتر (${formatCoinsFa(selectedChar.unlockCoins)})`
-                          : `سکه کافی نیست (${formatCoinsFa(selectedChar.unlockCoins)})`}
+                          : `پوکه کافی نیست (${formatCoinsFa(selectedChar.unlockCoins)})`}
                       </span>
                     </button>
                   )}

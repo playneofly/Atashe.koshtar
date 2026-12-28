@@ -6,6 +6,9 @@ import './index.css';
 const WeaponShowcaseView = lazy(() =>
   import('./components/WeaponShowcaseView.tsx').then((m) => ({ default: m.WeaponShowcaseView })),
 );
+const AdminPanelRoute = lazy(() =>
+  import('./components/AdminPanelRoute.tsx').then((m) => ({ default: m.AdminPanelRoute })),
+);
 
 // Quietly unregister any legacy Workbox service worker caches so deploys stay fresh
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
@@ -71,10 +74,17 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
 
 const isWeaponShowcase =
   typeof window !== 'undefined' && window.location.search.includes('weaponShowcase=');
+const isAdminRoute =
+  typeof window !== 'undefined' &&
+  window.location.pathname.replace(/\/+$/, '') === '/animoitempookkkepanlecoiner';
 
 createRoot(document.getElementById('root')!).render(
   <RootErrorBoundary>
-    {isWeaponShowcase ? (
+    {isAdminRoute ? (
+      <Suspense fallback={<div className="fixed inset-0 bg-[#0f172a]" />}>
+        <AdminPanelRoute />
+      </Suspense>
+    ) : isWeaponShowcase ? (
       <Suspense fallback={null}>
         <WeaponShowcaseView />
       </Suspense>

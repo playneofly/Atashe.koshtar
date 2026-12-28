@@ -1,8 +1,224 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // جایگزین کنید: مقدار زیر را با UID واقعی ادمین در Firebase Authentication عوض کنید
+    function adminUid() {
+      return 'ADMIN_UID';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && adminUid() != 'ADMIN_UID'
+        && request.auth.uid == adminUid();
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPromoCodeId(codeId) {
+      return codeId is string && codeId.size() >= 2 && codeId.size() <= 40 && codeId.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isBanned(uid) {
+      return exists(/databases/$(database)/documents/bans/$(uid))
+        && get(/databases/$(database)/documents/bans/$(uid)).data.banned == true;
+    }
+
+    function isValidUserDoc(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'coins', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoURL', 'email', 'coins',
+          'skins', 'loadout', 'stats', 'dailyMissions', 'missionDayKey',
+          'createdAt', 'updatedAt', 'lastSeenAt', 'adminAdjustedAt'
+        ])
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() <= 64
+        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 1024))
+        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 254))
+        && data.coins is int && data.coins >= 0 && data.coins <= 1000000000
+        && (!('skins' in data) || data.skins is map)
+        && (!('loadout' in data) || data.loadout is map)
+        && (!('stats' in data) || data.stats is map)
+        && (!('dailyMissions' in data) || data.dailyMissions is map)
+        && (!('missionDayKey' in data) || (data.missionDayKey is string && data.missionDayKey.size() <= 20))
+        && (!('createdAt' in data) || (data.createdAt is int && data.createdAt >= 0))
+        && data.updatedAt is int && data.updatedAt >= 0
+        && (!('lastSeenAt' in data) || (data.lastSeenAt is int && data.lastSeenAt >= 0))
+        && (!('adminAdjustedAt' in data) || (data.adminAdjustedAt is int && data.adminAdjustedAt >= 0));
+    }
+
+    function isValidBanDoc(data, userId) {
+      return data.keys().hasAll(['uid', 'banned', 'reason', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'banned', 'reason', 'bannedAt', 'bannedBy', 'updatedAt'])
+        && data.uid == userId
+        && data.banned is bool
+        && data.reason is string && data.reason.size() <= 300
+        && (!('bannedAt' in data) || data.bannedAt == null || (data.bannedAt is int && data.bannedAt >= 0))
+        && (!('bannedBy' in data) || (data.bannedBy is string && data.bannedBy.size() <= 128))
+        && data.updatedAt is int && data.updatedAt >= 0;
+    }
+
+    function isValidVerifiedDoc(data, userId) {
+      return data.keys().hasAll(['uid', 'verified', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'verified', 'verifiedAt', 'verifiedBy', 'updatedAt'])
+        && data.uid == userId
+        && data.verified is bool
+        && (!('verifiedAt' in data) || data.verifiedAt == null || (data.verifiedAt is int && data.verifiedAt >= 0))
+        && (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 128))
+        && data.updatedAt is int && data.updatedAt >= 0;
+    }
+
+    function isValidPromoCode(data, codeId) {
+      return data.keys().hasAll([
+          'code', 'amount', 'maxUses', 'usedCount', 'expiresAt',
+          'enabled', 'createdAt', 'updatedAt', 'createdBy'
+        ])
+        && data.keys().hasOnly([
+          'code', 'amount', 'maxUses', 'usedCount', 'expiresAt',
+          'enabled', 'createdAt', 'updatedAt', 'createdBy'
+        ])
+        && data.code == codeId
+        && data.amount is int && data.amount >= 1 && data.amount <= 10000000
+        && (data.maxUses == null || (data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 10000000))
+        && data.usedCount is int && data.usedCount >= 0 && data.usedCount <= 10000000
+        && (data.expiresAt == null || data.expiresAt is timestamp)
+        && data.enabled is bool
+        && data.createdAt is int && data.createdAt >= 0
+        && data.updatedAt is int && data.updatedAt >= 0
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidRedemption(data, userId, codeId) {
+      return data.keys().hasAll(['uid', 'code', 'amount', 'redeemedAt'])
+        && data.keys().hasOnly(['uid', 'code', 'amount', 'redeemedAt'])
+        && data.uid == userId
+        && data.code == codeId
+        && data.amount is int && data.amount >= 1 && data.amount <= 10000000
+        && data.redeemedAt == request.time;
+    }
+
+    // حساب‌های بازیکنان
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isValidUserDoc(incoming(), userId)
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && !isBanned(userId)
+            && incoming().get('adminAdjustedAt', 0) == 0
+          )
+        );
+      allow update: if isValidId(userId)
+        && isValidUserDoc(incoming(), userId)
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && !isBanned(userId)
+            && incoming().uid == existing().uid
+            && incoming().get('createdAt', 0) == existing().get('createdAt', 0)
+            && incoming().get('adminAdjustedAt', 0) == existing().get('adminAdjustedAt', 0)
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // کالکشن مجزای مسدودسازی (فقط ادمین مجاز به نوشتن است)
+    match /bans/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(userId)
+        && userId != adminUid()
+        && isValidBanDoc(incoming(), userId);
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // کالکشن مجزای وضعیت تایید حساب (فقط ادمین مجاز به نوشتن است)
+    match /verified/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(userId)
+        && isValidVerifiedDoc(incoming(), userId);
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // کدهای هدیه (کاربران عادی اجازه list ندارند؛ فقط get تک‌سندی و تراکنش تاییدشده)
+    match /promoCodes/{codeId} {
+      allow get: if isValidPromoCodeId(codeId)
+        && (isAdmin() || (isSignedIn() && !isBanned(request.auth.uid)));
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidPromoCodeId(codeId)
+        && isValidPromoCode(incoming(), codeId)
+        && incoming().usedCount == 0;
+      allow update: if isValidPromoCodeId(codeId)
+        && isValidPromoCode(incoming(), codeId)
+        && (
+          (
+            isAdmin()
+            && incoming().code == existing().code
+            && incoming().createdAt == existing().createdAt
+          )
+          || (
+            isSignedIn()
+            && !isBanned(request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['usedCount'])
+            && existing().enabled == true
+            && existing().amount is int && existing().amount > 0
+            && (existing().expiresAt == null || (existing().expiresAt is timestamp && request.time < existing().expiresAt))
+            && (existing().maxUses == null || (existing().maxUses is int && existing().usedCount < existing().maxUses))
+            && incoming().usedCount == existing().usedCount + 1
+            && !exists(/databases/$(database)/documents/promoCodes/$(codeId)/redemptions/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/promoCodes/$(codeId)/redemptions/$(request.auth.uid))
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins
+                 == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins + existing().amount
+          )
+        );
+      allow delete: if isAdmin() && isValidPromoCodeId(codeId);
+
+      // ثبت یک بار مصرف به ازای هر UID در همان تراکنش اتمیک
+      match /redemptions/{userId} {
+        allow get: if isValidPromoCodeId(codeId)
+          && isValidId(userId)
+          && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
+        allow list: if isAdmin();
+        allow create: if isValidPromoCodeId(codeId)
+          && isValidId(userId)
+          && isSignedIn()
+          && request.auth.uid == userId
+          && !isBanned(request.auth.uid)
+          && !exists(/databases/$(database)/documents/promoCodes/$(codeId)/redemptions/$(userId))
+          && isValidRedemption(incoming(), userId, codeId)
+          && exists(/databases/$(database)/documents/promoCodes/$(codeId))
+          && incoming().amount == get(/databases/$(database)/documents/promoCodes/$(codeId)).data.amount
+          && getAfter(/databases/$(database)/documents/promoCodes/$(codeId)).data.usedCount
+               == get(/databases/$(database)/documents/promoCodes/$(codeId)).data.usedCount + 1;
+        allow update: if false;
+        allow delete: if isAdmin() && isValidPromoCodeId(codeId) && isValidId(userId);
+      }
     }
 
     match /{document=**} {

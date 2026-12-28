@@ -559,7 +559,7 @@ export function getBombBeepInterval(bombTimerRemaining: number, totalDuration: n
 }
 
 export function formatCoinsFa(coins: number): string {
-  return `${toFaDigits(Math.max(0, Math.floor(coins)).toLocaleString('en-US'))} سکه`;
+  return `${toFaDigits(Math.max(0, Math.floor(coins)).toLocaleString('en-US'))} پوکه`;
 }
 
 export interface RoundMvpCandidate {

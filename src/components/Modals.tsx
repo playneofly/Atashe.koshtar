@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Check, Coins, Map, Maximize2, Minimize2, RotateCcw, Star, X } from 'lucide-react';
+import { Award, Check, Map, Maximize2, Minimize2, RotateCcw, Star, X } from 'lucide-react';
 import { ArsenalItem, CATEGORY_META, getByCategory, getItem, WeaponCategory } from '../game/arsenal';
 import { MAP_LIST } from '../game/map';
 import { formatCoinsFa, formatMoneyFa, toFaDigits } from '../game/rules';
@@ -12,7 +12,7 @@ import {
   ProfileStats,
   QualityLevel,
 } from '../game/types';
-import { WeaponSilhouette } from './Icons';
+import { PookehIcon, WeaponSilhouette } from './Icons';
 import { WeaponPreview3D } from './WeaponPreview3D';
 
 interface SettingsModalProps {
@@ -735,8 +735,8 @@ export function ProfileModal({ profile, favoriteLoadoutId, onReset, onClose }: P
             </div>
             <div className="comic-box bg-[#FFF8E1] rounded-2xl px-3 py-2 flex items-center justify-between">
               <span className="text-xs flex items-center gap-1">
-                <Coins className="w-3.5 h-3.5 text-[#F39C12]" />
-                سکه
+                <PookehIcon className="w-3.5 h-3.5 shrink-0" />
+                پوکه
               </span>
               <span className="text-[#B7791F] tabular-nums">{formatCoinsFa(profile.coins)}</span>
             </div>
@@ -967,7 +967,7 @@ export function MatchEndModal({ hud, onRestart, onTitle }: MatchEndModalProps) {
           data-testid="match-coin-reward"
         >
           <span className="flex items-center gap-1.5">
-            <Coins className="w-5 h-5 text-[#D35400]" />
+            <PookehIcon className="w-5 h-5 shrink-0" />
             <span>
               {hud.matchRewardCoins > 0
                 ? `+${formatCoinsFa(hud.matchRewardCoins)} پاداش پیروزی!`
