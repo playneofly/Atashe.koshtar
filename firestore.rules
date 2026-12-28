@@ -1,9 +1,8 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // جایگزین کنید: مقدار زیر را با UID واقعی ادمین در Firebase Authentication عوض کنید
     function adminUid() {
-      return 'ADMIN_UID';
+      return 'AhCVIBTst1OvWS8IpZbQKaqfNz33';
     }
 
     function incoming() {
@@ -29,11 +28,11 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function isValidPromoCodeId(codeId) {
-      return codeId is string && codeId.size() >= 2 && codeId.size() <= 40 && codeId.matches('^[A-Z0-9_\\-]+$');
+      return codeId is string && codeId.size() >= 2 && codeId.size() <= 40 && codeId.matches('^[A-Z0-9_-]+$');
     }
 
     function isBanned(uid) {
@@ -114,7 +113,6 @@ service cloud.firestore {
         && data.redeemedAt == request.time;
     }
 
-    // حساب‌های بازیکنان
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -143,7 +141,6 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // کالکشن مجزای مسدودسازی (فقط ادمین مجاز به نوشتن است)
     match /bans/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -154,7 +151,6 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // کالکشن مجزای وضعیت تایید حساب (فقط ادمین مجاز به نوشتن است)
     match /verified/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -164,7 +160,6 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // کدهای هدیه (کاربران عادی اجازه list ندارند؛ فقط get تک‌سندی و تراکنش تاییدشده)
     match /promoCodes/{codeId} {
       allow get: if isValidPromoCodeId(codeId)
         && (isAdmin() || (isSignedIn() && !isBanned(request.auth.uid)));
@@ -199,7 +194,6 @@ service cloud.firestore {
         );
       allow delete: if isAdmin() && isValidPromoCodeId(codeId);
 
-      // ثبت یک بار مصرف به ازای هر UID در همان تراکنش اتمیک
       match /redemptions/{userId} {
         allow get: if isValidPromoCodeId(codeId)
           && isValidId(userId)

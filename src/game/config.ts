@@ -1,4 +1,4 @@
-export const ADMIN_UID = 'ADMIN_UID';
+export const ADMIN_UID: string = 'AhCVIBTst1OvWS8IpZbQKaqfNz33';
 
 export function isConfiguredAdminUid(uid: string | null | undefined): boolean {
   return Boolean(uid) && ADMIN_UID !== 'ADMIN_UID' && uid === ADMIN_UID;
