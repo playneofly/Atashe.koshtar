@@ -50,10 +50,11 @@ const COIN_PACKS: CoinPackDef[] = [
 interface CoinShopModalProps {
   coins: number;
   onOpenRedeem?: () => void;
+  onOpenAtashiVizheh?: () => void;
   onClose: () => void;
 }
 
-export function CoinShopModal({ coins, onOpenRedeem, onClose }: CoinShopModalProps) {
+export function CoinShopModal({ coins, onOpenRedeem, onOpenAtashiVizheh, onClose }: CoinShopModalProps) {
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   return (
@@ -74,7 +75,7 @@ export function CoinShopModal({ coins, onOpenRedeem, onClose }: CoinShopModalPro
           <div className="flex items-center gap-2.5">
             <PookehIcon className="w-5 h-5 shrink-0" />
             <h2 className="text-lg sm:text-xl font-black text-[#FFD54F] whitespace-nowrap">
-              فروشگاه پوکه
+              فروشگاه پوکه و اشتراک ویژه
             </h2>
           </div>
 
@@ -96,7 +97,7 @@ export function CoinShopModal({ coins, onOpenRedeem, onClose }: CoinShopModalPro
 
         <div className="modal-scroll overflow-y-auto p-4 sm:p-5 flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#4A5568]">
-            <span>بسته‌های پوکه برای ارتقای سریع‌تر تجهیزات و شرکت در قرعه‌کشی</span>
+            <span>بسته‌های پوکه و اشتراک ۳۰ روزه آتشی ویژه</span>
             {onOpenRedeem && (
               <button
                 type="button"
@@ -112,6 +113,29 @@ export function CoinShopModal({ coins, onOpenRedeem, onClose }: CoinShopModalPro
               </button>
             )}
           </div>
+
+          {/* Atashi Vizheh Subscription Promo Card */}
+          {onOpenAtashiVizheh && (
+            <div className="rounded-2xl border-[2.5px] border-[#1A1820] bg-gradient-to-r from-[#FF6B6B] to-[#FF4757] p-4 text-white shadow-md flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="flex flex-col gap-1 text-center sm:text-right">
+                <div className="inline-flex items-center justify-center sm:justify-start gap-1 text-[11px] font-black bg-white/20 px-2.5 py-0.5 rounded-lg w-fit">
+                  <span>🔥 اشتراک آتشی ویژه (۳۰ روزه)</span>
+                </div>
+                <h3 className="text-sm sm:text-base font-black">۱۲ مزیت انحصاری: آتش متحرک، 2x پوکه، چرخ ایموت، موزیک MVP و...</h3>
+              </div>
+              <button
+                type="button"
+                data-testid="btn-open-atashi-from-shop"
+                onClick={() => {
+                  onClose();
+                  onOpenAtashiVizheh();
+                }}
+                className="comic-btn px-4 py-2.5 rounded-xl bg-[#FFD54F] hover:bg-[#FFE082] text-[#1A1820] text-xs sm:text-sm font-black shrink-0 cursor-pointer whitespace-nowrap"
+              >
+                مشاهده و خرید (۳۵۰,۰۰۰ پوکه)
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4">
             {COIN_PACKS.map((pack) => {

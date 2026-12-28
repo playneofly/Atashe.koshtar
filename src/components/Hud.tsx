@@ -133,17 +133,17 @@ export function Hud({
             <svg
               key={hud.hitMarker.seq}
               viewBox="0 0 40 40"
-              className="absolute left-1/2 top-1/2 w-10 h-10 animate-hit-pop"
+              className="absolute left-1/2 top-1/2 w-8 h-8 -translate-x-1/2 -translate-y-1/2 opacity-95 transition-opacity duration-150"
             >
               <g
-                stroke={hud.hitMarker.headshot || hud.hitMarker.kill ? '#FFD54F' : '#FFFFFF'}
-                strokeWidth={hud.hitMarker.headshot ? 4 : 3}
+                stroke={hud.hitMarker.headshot || hud.hitMarker.kill ? '#FFD54F' : '#FFFDF2'}
+                strokeWidth={hud.hitMarker.headshot ? 3.5 : 2.5}
                 strokeLinecap="round"
               >
-                <line x1="8" y1="8" x2="15" y2="15" />
-                <line x1="32" y1="8" x2="25" y2="15" />
-                <line x1="8" y1="32" x2="15" y2="25" />
-                <line x1="32" y1="32" x2="25" y2="25" />
+                <line x1="10" y1="10" x2="16" y2="16" />
+                <line x1="30" y1="10" x2="24" y2="16" />
+                <line x1="10" y1="30" x2="16" y2="24" />
+                <line x1="30" y1="30" x2="24" y2="24" />
               </g>
             </svg>
           )}

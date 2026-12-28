@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Award, BadgeCheck, Crosshair, LogOut, Play, Plus, Settings, Target, Users, WifiOff } from 'lucide-react';
+import { Award, BadgeCheck, Crosshair, Flame, LogOut, Play, Plus, Settings, Target, Users, WifiOff } from 'lucide-react';
 import { EmberDragonBanner } from './components/EmberDragonBanner';
 import { GalaxyDrawBanner } from './components/GalaxyDrawBanner';
 import { ArenaTitleEmblem, PookehIcon } from './components/Icons';
@@ -126,6 +126,7 @@ const OnlineLobbyView = lazy(() =>
 );
 const OnlineModal = lazy(() => import('./components/OnlineModal').then((m) => ({ default: m.OnlineModal })));
 const RedeemModal = lazy(() => import('./components/RedeemModal').then((m) => ({ default: m.RedeemModal })));
+const AtashiVizhehModal = lazy(() => import('./components/AtashiVizhehModal').then((m) => ({ default: m.AtashiVizhehModal })));
 const BanScreen = lazy(() => import('./components/BanScreen').then((m) => ({ default: m.BanScreen })));
 const TouchControls = lazy(() =>
   import('./components/TouchControls').then((m) => ({ default: m.TouchControls })),
@@ -382,6 +383,30 @@ export default function App() {
   const onlineLoadedSentCodeRef = useRef<string | null>(null);
   const inviteAutoJoinedRef = useRef(false);
 
+  const [isSubscribed, setIsSubscribed] = useState(false);
+  const [subDaysLeft, setSubDaysLeft] = useState(0);
+  const [atashiVizhehOpen, setAtashiVizhehOpen] = useState(false);
+
+  useEffect(() => {
+    if (!authUser || authUser.provider === 'guest') {
+      setIsSubscribed(false);
+      setSubDaysLeft(0);
+      return;
+    }
+    let active = true;
+    void import('./game/subscriptionService').then(({ readSubscriptionStatus }) => {
+      if (!active) return;
+      readSubscriptionStatus(authUser.uid).then((st) => {
+        if (!active) return;
+        setIsSubscribed(st.verified);
+        setSubDaysLeft(st.daysLeft);
+      }).catch(() => {});
+    });
+    return () => {
+      active = false;
+    };
+  }, [authUser?.uid]);
+
   const [isTouchDevice] = useState(() => detectDefaultTouch());
   const [isPortrait, setIsPortrait] = useState(() =>
     typeof window !== 'undefined' ? isPortraitViewport(window.innerWidth, window.innerHeight) : false,
@@ -400,6 +425,7 @@ export default function App() {
     redeemOpen ||
     onlineModalOpen ||
     logoutConfirmOpen ||
+    atashiVizhehOpen ||
     buyMenuOpen;
 
   const persistUidLocal = useCallback(
@@ -1973,6 +1999,16 @@ export default function App() {
 
             {/* Equal-Size Non-Overlapping Draw Banners */}
             <div className="flex flex-col gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                data-testid="btn-open-atashi-menu"
+                onClick={() => setAtashiVizhehOpen(true)}
+                className="comic-btn w-full py-2 px-3 rounded-2xl bg-gradient-to-r from-[#FF4757] to-[#FF6B6B] hover:from-[#FF6B6B] hover:to-[#FF4757] text-white text-xs font-black comic-outline-sm flex items-center justify-center gap-1.5 cursor-pointer shadow"
+              >
+                <Flame className="w-4 h-4 fill-current animate-pulse text-[#FFD54F]" />
+                <span>اشتراک آتشی ویژه</span>
+                {isSubscribed && <span className="text-[9px] bg-white/20 px-1 rounded">فعال</span>}
+              </button>
               <GalaxyDrawBanner onClick={() => setGalaxyDrawOpen(true)} />
               <EmberDragonBanner onClick={() => setEmberDragonOpen(true)} />
             </div>
@@ -2352,7 +2388,37 @@ export default function App() {
           <CoinShopModal
             coins={profile.coins}
             onOpenRedeem={() => setRedeemOpen(true)}
+            onOpenAtashiVizheh={() => setAtashiVizhehOpen(true)}
             onClose={() => setCoinShopOpen(false)}
+          />
+        )}
+
+        {atashiVizhehOpen && (
+          <AtashiVizhehModal
+            coins={profile.coins}
+            authUser={authUser}
+            isSubscribed={isSubscribed}
+            daysLeft={subDaysLeft}
+            onSubscriptionSuccess={(nextCoins, newExpiresAtMs) => {
+              const nextProfile = { ...profileRef.current, coins: nextCoins };
+              setProfile(nextProfile);
+              profileRef.current = nextProfile;
+              saveProfile(nextProfile);
+              engineRef.current?.setProfile(nextProfile);
+              setIsSubscribed(true);
+              setSubDaysLeft(Math.max(1, Math.ceil((newExpiresAtMs - Date.now()) / (1000 * 60 * 60 * 24))));
+              persistUidLocal(
+                nextProfile,
+                cosmeticsRef.current,
+                settingsRef.current.favoriteLoadoutId,
+                false,
+                Date.now(),
+                nextCoins,
+                knownAdminAdjustedAtRef.current,
+              );
+            }}
+            onSuccessSound={() => engineRef.current?.playDrawWin('legendary')}
+            onClose={() => setAtashiVizhehOpen(false)}
           />
         )}
 

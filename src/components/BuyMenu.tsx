@@ -6,6 +6,7 @@ import { formatMoneyFa, toFaDigits } from '../game/rules';
 import { BuyFeedback, FPS_CONSTANTS, HudSnapshot } from '../game/types';
 import { getCachedWeaponPreview } from '../game/weaponPreviewCache';
 import { WeaponSilhouette } from './Icons';
+import { WeaponPreviewImage } from './WeaponPreviewImage';
 
 interface BuyMenuProps {
   visible?: boolean;
@@ -318,27 +319,13 @@ export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onCl
         </div>
       </div>
 
-      {(() => {
-        const cachedImg = getCachedWeaponPreview(item.id);
-        return (
           <div
             className={`w-full shrink-0 flex items-center justify-center bg-gradient-to-b from-[#2D3436]/5 to-[#1A1820]/15 rounded-xl border border-[#1A1820]/20 p-1 overflow-hidden relative ${
               compactSheet ? 'h-24' : 'h-[78px] lg:h-36'
             }`}
           >
-            {cachedImg ? (
-              <img
-                src={cachedImg}
-                alt={item.shortFa}
-                className="w-full h-full object-contain pointer-events-none drop-shadow-md select-none"
-                loading="eager"
-              />
-            ) : (
-              <WeaponSilhouette subType={item.subType} className="w-24 h-12 text-[#1A1820] opacity-80" />
-            )}
+            <WeaponPreviewImage itemId={item.id} cosmetics={cosmetics} className="w-full h-full object-contain pointer-events-none drop-shadow-md select-none" />
           </div>
-        );
-      })()}
 
       {statRows.length > 0 ? (
         <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[10px] font-black text-[#1A1820]">
@@ -587,8 +574,8 @@ export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onCl
                   {/* Readable weapon content */}
                   <div className="relative z-[2] shrink-0 flex flex-col gap-1 p-2 pb-1.5 w-full">
                     <div className="flex items-center justify-between gap-1">
-                      <div className="bg-white/94 rounded-lg px-1.5 py-0.5 border border-[#1A1820]/15 flex items-center gap-1 shrink-0">
-                        <WeaponSilhouette subType={item.subType} className="w-8 h-4 shrink-0" />
+                      <div className="bg-white/94 rounded-lg px-1.5 py-0.5 border border-[#1A1820]/15 flex items-center gap-1 shrink-0 w-12 h-9 overflow-hidden">
+                        <WeaponPreviewImage itemId={item.id} cosmetics={cosmetics} className="w-full h-full object-contain" />
                         {grenadeCount > 0 && (
                           <span className="text-[9px] font-black text-[#0652A3] tabular-nums">
                             ×{toFaDigits(grenadeCount)}
