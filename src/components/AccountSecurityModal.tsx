@@ -24,6 +24,17 @@ import {
 
 const PHONE_QUOTA_EXHAUSTED_MSG = 'ورود با شماره موبایل برای امروز تمام شده است.';
 
+function normalizeIranLocalDigits(raw: string): string {
+  let digits = normalizeDigitsToAscii(raw).replace(/\D/g, '');
+  if (digits.startsWith('0098')) {
+    digits = digits.slice(4);
+  } else if (digits.startsWith('98') && digits.length > 10) {
+    digits = digits.slice(2);
+  }
+  digits = digits.replace(/^0+/, '');
+  return digits.slice(0, 10);
+}
+
 interface AccountSecurityModalProps {
   user: User;
   onClose: () => void;
@@ -78,23 +89,28 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
       onError(PHONE_QUOTA_EXHAUSTED_MSG);
       return;
     }
-    const cleanPhone = normalizePhoneNumberE164(phoneInput);
+    const localDigits = normalizeIranLocalDigits(phoneInput);
+    const cleanPhone = localDigits.length === 10 && localDigits.startsWith('9')
+      ? normalizePhoneNumberE164(`+98${localDigits}`)
+      : null;
     if (!cleanPhone) {
-      onError('لطفاً شماره را با فرمت بین‌المللی (مثلاً +989123456789 یا 09123456789) وارد کنید.');
+      onError('لطفاً شماره موبایل ۱۰ رقمی خود را بدون صفر اول وارد کنید (مثال: 9123456789).');
       return;
     }
     setBusy('phone_send');
     let quotaConsumed = false;
     try {
       const quotaRes = await consumeSmsQuotaDetailed();
-      setRemainingSms(Math.max(0, quotaRes.remaining));
-      setQuotaLoaded(true);
+      if (typeof quotaRes.remaining === 'number') {
+        setRemainingSms(Math.max(0, quotaRes.remaining));
+        setQuotaLoaded(true);
+      }
 
       if (!quotaRes.allowed) {
         onError(
-          quotaRes.remaining <= 0
+          quotaRes.error === 'quota_exhausted'
             ? PHONE_QUOTA_EXHAUSTED_MSG
-            : quotaRes.error || 'خطا در بررسی سهمیه پیامک روزانه.',
+            : quotaRes.messageFa || 'خطا در بررسی سهمیه پیامک روزانه.',
         );
         return;
       }
@@ -316,18 +332,25 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
                 {!confirmationResult ? (
                   <>
                     <div className="text-[11px] text-slate-300">
-                      شماره موبایل خود را با فرمت بین‌المللی وارد کنید (مثال: +989123456789):
+                      شماره موبایل خود را بدون صفر اول وارد کنید (مثال: 9123456789):
                     </div>
                     <div className="flex gap-2">
-                      <input
-                        type="tel"
-                        value={phoneInput}
-                        disabled={busy === 'phone_send' || phoneQuotaExhausted}
-                        onChange={(e) => setPhoneInput(e.target.value)}
-                        placeholder="+989123456789"
-                        className="flex-1 bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm text-white disabled:opacity-50 focus:outline-none focus:border-emerald-400"
-                        dir="ltr"
-                      />
+                      <div className="flex-1 flex items-center bg-black/40 border border-white/15 rounded-xl overflow-hidden focus-within:border-emerald-400" dir="ltr">
+                        <span className="px-2.5 py-2 text-xs font-black text-emerald-300 bg-white/5 border-r border-white/10 select-none shrink-0">
+                          +98
+                        </span>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={14}
+                          value={phoneInput}
+                          disabled={busy === 'phone_send' || phoneQuotaExhausted}
+                          onChange={(e) => setPhoneInput(normalizeIranLocalDigits(e.target.value))}
+                          placeholder="9123456789"
+                          className="flex-1 min-w-0 bg-transparent px-3 py-2 text-sm text-white disabled:opacity-50 focus:outline-none text-left"
+                          dir="ltr"
+                        />
+                      </div>
                       <button
                         disabled={busy === 'phone_send' || phoneQuotaExhausted}
                         onClick={handleStartPhoneLink}
