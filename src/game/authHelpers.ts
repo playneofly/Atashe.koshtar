@@ -28,6 +28,8 @@ export interface CachedUidData {
   favoriteLoadoutId: string;
   updatedAt: number;
   dirty: boolean;
+  syncedCoins?: number;
+  knownAdminAdjustedAt?: number;
 }
 
 export const GUEST_UID = 'guest_local';
@@ -402,6 +404,14 @@ export function loadUidCache(uid: string): CachedUidData | null {
           : 'ak47',
       updatedAt: typeof p.updatedAt === 'number' && Number.isFinite(p.updatedAt) ? p.updatedAt : 0,
       dirty: Boolean(p.dirty),
+      syncedCoins:
+        typeof p.syncedCoins === 'number' && Number.isFinite(p.syncedCoins)
+          ? p.syncedCoins
+          : undefined,
+      knownAdminAdjustedAt:
+        typeof p.knownAdminAdjustedAt === 'number' && Number.isFinite(p.knownAdminAdjustedAt)
+          ? p.knownAdminAdjustedAt
+          : undefined,
     };
   } catch {
     return null;
@@ -422,6 +432,8 @@ export function saveUidCache(record: CachedUidData): void {
         favoriteLoadoutId: record.favoriteLoadoutId || 'ak47',
         updatedAt: record.updatedAt,
         dirty: record.dirty,
+        syncedCoins: record.syncedCoins,
+        knownAdminAdjustedAt: record.knownAdminAdjustedAt,
       }),
     );
   } catch {
@@ -450,6 +462,8 @@ export interface ReconcileInput {
     favoriteLoadoutId: string;
     updatedAt: number;
     dirty: boolean;
+    syncedCoins?: number;
+    knownAdminAdjustedAt?: number;
   };
   cloud: {
     exists: boolean;
@@ -457,6 +471,7 @@ export interface ReconcileInput {
     cosmetics: CosmeticSaveState;
     favoriteLoadoutId: string;
     updatedAt: number;
+    adminAdjustedAt?: number | null;
   };
 }
 
@@ -468,6 +483,7 @@ export interface ReconcileResult {
   updatedAt: number;
   shouldUpload: boolean;
   migrated: boolean;
+  adminAdjustedAt?: number | null;
 }
 
 /**
@@ -475,6 +491,7 @@ export interface ReconcileResult {
  * 1) Never overwrite newer local data with older cloud data.
  * 2) Never overwrite populated progress with empty defaults.
  * 3) If cloud is missing, keep local and upload it (first-time migration).
+ * 4) Respect server-side admin coin adjustments.
  */
 export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): ReconcileResult {
   const localHasData = hasMeaningfulProgress(local.profile, local.cosmetics);
@@ -488,7 +505,53 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
       updatedAt: local.updatedAt || Date.now(),
       shouldUpload: true,
       migrated: true,
+      adminAdjustedAt: null,
     };
+  }
+
+  const cloudAdminAdjustedAt =
+    typeof cloud.adminAdjustedAt === 'number' && Number.isFinite(cloud.adminAdjustedAt)
+      ? cloud.adminAdjustedAt
+      : null;
+  const localKnownAdminAdjustedAt =
+    typeof local.knownAdminAdjustedAt === 'number' && Number.isFinite(local.knownAdminAdjustedAt)
+      ? local.knownAdminAdjustedAt
+      : 0;
+  const isAdminNewer =
+    cloudAdminAdjustedAt !== null && cloudAdminAdjustedAt > localKnownAdminAdjustedAt;
+
+  if (isAdminNewer) {
+    const finalAdminAdjustedAt = cloudAdminAdjustedAt;
+    if (local.dirty) {
+      const syncedCoins =
+        typeof local.syncedCoins === 'number' && Number.isFinite(local.syncedCoins)
+          ? local.syncedCoins
+          : local.profile.coins;
+      const offlineDelta = local.profile.coins - syncedCoins;
+      const mergedCoins = Math.max(0, cloud.profile.coins + offlineDelta);
+      const mergedProfile = { ...local.profile, coins: mergedCoins };
+      return {
+        source: 'local',
+        profile: mergedProfile,
+        cosmetics: sanitizeCosmeticState(local.cosmetics),
+        favoriteLoadoutId: local.favoriteLoadoutId || 'ak47',
+        updatedAt: Math.max(local.updatedAt, cloud.updatedAt),
+        shouldUpload: true,
+        migrated: false,
+        adminAdjustedAt: finalAdminAdjustedAt,
+      };
+    } else {
+      return {
+        source: 'cloud',
+        profile: cloud.profile,
+        cosmetics: sanitizeCosmeticState(cloud.cosmetics),
+        favoriteLoadoutId: cloud.favoriteLoadoutId || 'ak47',
+        updatedAt: Math.max(local.updatedAt, cloud.updatedAt),
+        shouldUpload: false,
+        migrated: false,
+        adminAdjustedAt: finalAdminAdjustedAt,
+      };
+    }
   }
 
   const cloudHasData = hasMeaningfulProgress(cloud.profile, cloud.cosmetics);
@@ -503,6 +566,7 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
       updatedAt: Math.max(local.updatedAt, Date.now()),
       shouldUpload: true,
       migrated: false,
+      adminAdjustedAt: cloudAdminAdjustedAt,
     };
   }
 
@@ -516,6 +580,7 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
       updatedAt: local.updatedAt,
       shouldUpload: true,
       migrated: false,
+      adminAdjustedAt: cloudAdminAdjustedAt,
     };
   }
 
@@ -529,6 +594,7 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
       updatedAt: cloud.updatedAt,
       shouldUpload: false,
       migrated: false,
+      adminAdjustedAt: cloudAdminAdjustedAt,
     };
   }
 
@@ -542,6 +608,7 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
       updatedAt: local.updatedAt || Date.now(),
       shouldUpload: true,
       migrated: false,
+      adminAdjustedAt: cloudAdminAdjustedAt,
     };
   }
 
@@ -554,6 +621,7 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
       updatedAt: cloud.updatedAt || local.updatedAt || Date.now(),
       shouldUpload: false,
       migrated: false,
+      adminAdjustedAt: cloudAdminAdjustedAt,
     };
   }
 
@@ -565,5 +633,6 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
     updatedAt: local.updatedAt || Date.now(),
     shouldUpload: true,
     migrated: false,
+    adminAdjustedAt: cloudAdminAdjustedAt,
   };
 }

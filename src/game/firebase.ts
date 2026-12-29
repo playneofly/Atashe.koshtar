@@ -1,4 +1,4 @@
-import type { Auth, GoogleAuthProvider, User } from 'firebase/auth';
+import type { Auth, ConfirmationResult, GoogleAuthProvider, User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
   AppAuthUser,
@@ -247,7 +247,7 @@ export async function logoutUser(): Promise<void> {
 }
 
 export { detectInAppBrowser, mapFirebaseAuthErrorFa };
-export type { AppAuthUser, AuthProviderKind, User };
+export type { AppAuthUser, AuthProviderKind, ConfirmationResult, User };
 
 export async function linkGoogleAccount(): Promise<User> {
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
@@ -259,13 +259,44 @@ export async function linkGoogleAccount(): Promise<User> {
   throw new Error('کاربر وارد نشده است');
 }
 
-export async function linkPhoneAccount(phoneNumber: string, containerId: string): Promise<any> {
+let phoneRecaptchaVerifier: import('firebase/auth').RecaptchaVerifier | null = null;
+
+export function clearPhoneRecaptcha(): void {
+  if (phoneRecaptchaVerifier) {
+    try {
+      phoneRecaptchaVerifier.clear();
+    } catch {
+      // ignore widget clear error
+    }
+    phoneRecaptchaVerifier = null;
+  }
+}
+
+export async function sendPhoneSignInCode(
+  phoneNumber: string,
+  containerId: string,
+): Promise<import('firebase/auth').ConfirmationResult> {
+  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+  clearPhoneRecaptcha();
+  phoneRecaptchaVerifier = new authMod.RecaptchaVerifier(auth, containerId, {
+    size: 'invisible',
+  });
+  return authMod.signInWithPhoneNumber(auth, phoneNumber, phoneRecaptchaVerifier);
+}
+
+export async function linkPhoneAccount(
+  phoneNumber: string,
+  containerId: string,
+): Promise<import('firebase/auth').ConfirmationResult> {
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
   if (!auth.currentUser) {
     throw new Error('کاربر وارد نشده است');
   }
-  const appVerifier = new authMod.RecaptchaVerifier(auth, containerId, { size: 'invisible' });
-  return authMod.linkWithPhoneNumber(auth.currentUser, phoneNumber, appVerifier);
+  clearPhoneRecaptcha();
+  phoneRecaptchaVerifier = new authMod.RecaptchaVerifier(auth, containerId, {
+    size: 'invisible',
+  });
+  return authMod.linkWithPhoneNumber(auth.currentUser, phoneNumber, phoneRecaptchaVerifier);
 }
 
 export async function unlinkAccount(providerId: string): Promise<User> {
@@ -275,3 +306,4 @@ export async function unlinkAccount(providerId: string): Promise<User> {
   }
   return authMod.unlink(auth.currentUser, providerId);
 }
+

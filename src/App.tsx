@@ -61,6 +61,7 @@ import { GAME_CONFIG } from './game/config';
 import {
   createAccountWithEmail,
   detectUserProvider,
+  isCloudflareHost,
   logoutUser,
   sendPasswordReset,
   signInWithEmail,
@@ -69,6 +70,16 @@ import {
   toAppAuthUser,
   type User,
 } from './game/firebase';
+import {
+  CfApiError,
+  cfLogin,
+  cfLogout,
+  cfMe,
+  cfRegister,
+  hasCfSessionToken,
+  isCfApiHost,
+  setCfSessionToken,
+} from './game/cfApi';
 import {
   BanStatusInfo,
   mapFirestoreErrorFa,
@@ -1069,6 +1080,41 @@ export default function App() {
           }, 10000)
         : null;
 
+    // Check if returning from Cloudflare Google OAuth or if we have a CF token
+    if (typeof window !== 'undefined' && window.location) {
+      const searchParams = new URLSearchParams(window.location.search);
+      const urlToken = searchParams.get('token');
+      const authErr = searchParams.get('auth_error');
+      if (authErr) {
+        setAuthErrorFa('ورود با حساب گوگل با خطا مواجه شد.');
+        const cleanUrl = window.location.pathname;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+      if (urlToken) {
+        setCfSessionToken(urlToken);
+        const cleanUrl = window.location.pathname;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    }
+
+    if (hasCfSessionToken() || (initialUser && initialUser.uid.startsWith('u_'))) {
+      void cfMe()
+        .then((res) => {
+          if (!active || !res?.user) return;
+          sessionResolvedOnceRef.current = true;
+          if (watchdogTimer !== null) window.clearTimeout(watchdogTimer);
+          const appUser: AppAuthUser = {
+            uid: res.user.uid,
+            displayName: res.user.displayName,
+            email: res.user.email,
+            photoURL: res.user.photoURL,
+            provider: (res.user.provider === 'google' ? 'google' : 'email') as AuthProviderKind,
+          };
+          activateLocalUserSession(appUser, { syncCloud: true });
+        })
+        .catch(() => {});
+    }
+
     // Start Cloudflare edge proxy probe immediately (non-blocking) and defer Firebase SDK load slightly
     void ensureCloudflareProxyReady();
     const deferTimer = window.setTimeout(() => {
@@ -1082,8 +1128,8 @@ export default function App() {
           const current = authUserRef.current;
 
           if (!fbUser) {
-            // Guest users never need a Firebase session
-            if (current?.provider === 'guest') return;
+            // Guest or Cloudflare D1 users never need a Firebase session
+            if (current?.provider === 'guest' || current?.uid?.startsWith('u_') || hasCfSessionToken()) return;
             // Ignore transient null while an explicit sign-in call is finishing
             if (explicitSignInRef.current) return;
             // If offline, keep cached local session active instead of kicking user out
@@ -1317,6 +1363,10 @@ export default function App() {
     setAuthNoticeFa(null);
     explicitSignInRef.current = true;
     try {
+      if (isCloudflareHost()) {
+        window.location.href = '/api/auth/google';
+        return;
+      }
       const fbUser = await signInWithGoogle();
       if (fbUser) {
         setFirebaseUser(fbUser);
@@ -1324,6 +1374,10 @@ export default function App() {
         activateLocalUserSession(appUser, { syncCloud: true });
       }
     } catch (err) {
+      if (isCfApiHost()) {
+        window.location.href = '/api/auth/google';
+        return;
+      }
       setAuthErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'google' }));
     } finally {
       explicitSignInRef.current = false;
@@ -1338,14 +1392,38 @@ export default function App() {
     setAuthNoticeFa(null);
     explicitSignInRef.current = true;
     try {
+      if (isCfApiHost()) {
+        try {
+          const res = await cfLogin({ email, password });
+          if (res?.user) {
+            const appUser: AppAuthUser = {
+              uid: res.user.uid,
+              displayName: res.user.displayName,
+              email: res.user.email,
+              photoURL: res.user.photoURL,
+              provider: 'email',
+            };
+            activateLocalUserSession(appUser, { syncCloud: true });
+            return;
+          }
+        } catch (cfErr) {
+          if (cfErr instanceof CfApiError && cfErr.status !== 503) {
+            throw cfErr;
+          }
+        }
+      }
       const fbUser = await signInWithEmail(email, password);
       setFirebaseUser(fbUser);
       const appUser = toAppAuthUser(fbUser, 'email');
       activateLocalUserSession(appUser, { syncCloud: true });
     } catch (err) {
-      const isGoogleEmail =
-        Boolean(err && typeof err === 'object' && 'isGoogleEmail' in err && (err as { isGoogleEmail?: boolean }).isGoogleEmail);
-      setAuthErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'signin', isGoogleEmail }));
+      if (err instanceof CfApiError) {
+        setAuthErrorFa(err.messageFa);
+      } else {
+        const isGoogleEmail =
+          Boolean(err && typeof err === 'object' && 'isGoogleEmail' in err && (err as { isGoogleEmail?: boolean }).isGoogleEmail);
+        setAuthErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'signin', isGoogleEmail }));
+      }
     } finally {
       explicitSignInRef.current = false;
       setAuthBusyAction(null);
@@ -1359,15 +1437,39 @@ export default function App() {
     setAuthNoticeFa(null);
     explicitSignInRef.current = true;
     try {
+      if (isCfApiHost()) {
+        try {
+          const res = await cfRegister({ email, password, displayName: name });
+          if (res?.user) {
+            const appUser: AppAuthUser = {
+              uid: res.user.uid,
+              displayName: res.user.displayName,
+              email: res.user.email,
+              photoURL: res.user.photoURL,
+              provider: 'email',
+            };
+            activateLocalUserSession(appUser, { syncCloud: true, isNewEmailAccount: true });
+            return;
+          }
+        } catch (cfErr) {
+          if (cfErr instanceof CfApiError && cfErr.status !== 503) {
+            throw cfErr;
+          }
+        }
+      }
       const fbUser = await createAccountWithEmail(name, email, password);
       setFirebaseUser(fbUser);
       const appUser = toAppAuthUser(fbUser, 'email');
       appUser.displayName = name.trim() || appUser.displayName;
       activateLocalUserSession(appUser, { syncCloud: true, isNewEmailAccount: true });
     } catch (err) {
-      const isGoogleEmail =
-        Boolean(err && typeof err === 'object' && 'isGoogleEmail' in err && (err as { isGoogleEmail?: boolean }).isGoogleEmail);
-      setAuthErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'signup', isGoogleEmail }));
+      if (err instanceof CfApiError) {
+        setAuthErrorFa(err.messageFa);
+      } else {
+        const isGoogleEmail =
+          Boolean(err && typeof err === 'object' && 'isGoogleEmail' in err && (err as { isGoogleEmail?: boolean }).isGoogleEmail);
+        setAuthErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'signup', isGoogleEmail }));
+      }
     } finally {
       explicitSignInRef.current = false;
       setAuthBusyAction(null);
@@ -1722,6 +1824,9 @@ export default function App() {
     }
     if (prevUser && prevUser.provider !== 'guest') {
       void logoutUser();
+      if (isCfApiHost() || hasCfSessionToken()) {
+        void cfLogout();
+      }
     }
   };
 

@@ -811,6 +811,160 @@ async function handleApiRequest(request, env, url) {
       });
     }
 
+    // GET /api/auth/google
+    if (path === '/api/auth/google' && method === 'GET') {
+      if (!env.GOOGLE_CLIENT_ID) {
+        return jsonResponse(request, url, 503, {
+          ok: false,
+          error: 'google_not_configured',
+          messageFa: 'ورود با حساب گوگل در سرور تنظیم نشده است.',
+        });
+      }
+
+      const stateNonce = randomHex(16);
+      const stateExp = Date.now() + 10 * 60 * 1000;
+      const statePayload = `${stateNonce}.${stateExp}`;
+      const stateSig = await hmacSignBase64Url(env.AUTH_SECRET, statePayload);
+      const state = `${statePayload}.${stateSig}`;
+
+      const redirectUri = `${url.origin}/api/auth/google/callback`;
+      const googleAuthUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      googleAuthUrl.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
+      googleAuthUrl.searchParams.set('redirect_uri', redirectUri);
+      googleAuthUrl.searchParams.set('response_type', 'code');
+      googleAuthUrl.searchParams.set('scope', 'openid email profile');
+      googleAuthUrl.searchParams.set('state', state);
+      googleAuthUrl.searchParams.set('prompt', 'select_account');
+
+      return Response.redirect(googleAuthUrl.toString(), 302);
+    }
+
+    // GET /api/auth/google/callback
+    if (path === '/api/auth/google/callback' && method === 'GET') {
+      const code = url.searchParams.get('code');
+      const state = url.searchParams.get('state');
+      const errorParam = url.searchParams.get('error');
+
+      if (errorParam) {
+        return Response.redirect(`${url.origin}/?auth_error=${encodeURIComponent(errorParam)}`, 302);
+      }
+
+      if (!code || !state) {
+        return Response.redirect(`${url.origin}/?auth_error=missing_code_or_state`, 302);
+      }
+
+      const stateParts = state.split('.');
+      if (stateParts.length !== 3) {
+        return Response.redirect(`${url.origin}/?auth_error=invalid_state`, 302);
+      }
+      const [nonce, expStr, sig] = stateParts;
+      const exp = Number(expStr);
+      if (!Number.isFinite(exp) || exp <= Date.now()) {
+        return Response.redirect(`${url.origin}/?auth_error=expired_state`, 302);
+      }
+      const expectedSig = await hmacSignBase64Url(env.AUTH_SECRET, `${nonce}.${expStr}`);
+      if (!timingSafeEqualStr(sig, expectedSig)) {
+        return Response.redirect(`${url.origin}/?auth_error=tampered_state`, 302);
+      }
+
+      if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+        return Response.redirect(`${url.origin}/?auth_error=google_secrets_missing`, 302);
+      }
+
+      const redirectUri = `${url.origin}/api/auth/google/callback`;
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: env.GOOGLE_CLIENT_ID,
+          client_secret: env.GOOGLE_CLIENT_SECRET,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      });
+
+      if (!tokenRes.ok) {
+        return Response.redirect(`${url.origin}/?auth_error=token_exchange_failed`, 302);
+      }
+
+      const tokenData = await tokenRes.json();
+      const accessToken = tokenData.access_token;
+      if (!accessToken) {
+        return Response.redirect(`${url.origin}/?auth_error=no_access_token`, 302);
+      }
+
+      const userinfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+
+      if (!userinfoRes.ok) {
+        return Response.redirect(`${url.origin}/?auth_error=userinfo_failed`, 302);
+      }
+
+      const gUser = await userinfoRes.json();
+      const email = typeof gUser?.email === 'string' ? gUser.email.trim().toLowerCase() : '';
+      if (!email) {
+        return Response.redirect(`${url.origin}/?auth_error=no_email_in_profile`, 302);
+      }
+
+      const displayName =
+        typeof gUser.name === 'string' && gUser.name.trim()
+          ? gUser.name.trim().slice(0, 32)
+          : (email.split('@')[0] || 'بازیکن').slice(0, 32);
+      const photoUrl = typeof gUser.picture === 'string' ? gUser.picture : null;
+      const now = Date.now();
+
+      const existing = await env.DB.prepare(
+        'SELECT uid, email, display_name, provider, photo_url, is_banned, ban_reason, banned_until, created_at, updated_at FROM users WHERE email = ?1',
+      )
+        .bind(email)
+        .first();
+
+      let uid = '';
+      if (existing) {
+        if (existing.is_banned) {
+          return Response.redirect(`${url.origin}/?auth_error=user_banned`, 302);
+        }
+        uid = existing.uid;
+        await env.DB.prepare(
+          'UPDATE users SET photo_url = COALESCE(photo_url, ?1), updated_at = ?2 WHERE uid = ?3',
+        )
+          .bind(photoUrl, now, uid)
+          .run();
+      } else {
+        uid = `u_${crypto.randomUUID().replace(/-/g, '')}`;
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO users (
+              uid, email, display_name, password_hash, password_salt,
+              provider, photo_url, is_verified, is_banned, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, NULL, NULL, 'google', ?4, 1, 0, ?5, ?5)`,
+          ).bind(uid, email, displayName, photoUrl, now),
+          env.DB.prepare(
+            `INSERT INTO user_data (
+              uid, profile_json, cosmetics_json, favorite_loadout_id, coins, admin_adjusted_at, updated_at
+            ) VALUES (?1, '{}', '{}', 'ak47', 0, NULL, ?2)`,
+          ).bind(uid, now),
+        ]);
+      }
+
+      const { token, expiresAt } = await issueSessionToken(env.AUTH_SECRET, uid);
+      const tokenHash = await sha256Hex(token);
+      await env.DB.prepare(
+        'INSERT INTO sessions (token_hash, uid, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)',
+      )
+        .bind(tokenHash, uid, expiresAt, now)
+        .run();
+
+      const redirectTarget = `${url.origin}/?auth=cf_google&token=${encodeURIComponent(token)}`;
+      const headers = new Headers({
+        Location: redirectTarget,
+        'set-cookie': buildSetSessionCookie(token, SESSION_TTL_SEC, isHttps),
+      });
+      return new Response(null, { status: 302, headers });
+    }
+
     return jsonResponse(request, url, 404, {
       ok: false,
       error: 'not_found',
