@@ -21,6 +21,8 @@ export interface AdminAccountRow {
   banReason: string;
   bannedAt: number | null;
   verified: boolean;
+  isSubscribed: boolean;
+  subExpiresAtMs: number | null;
 }
 
 export interface AdminPromoCodeRow {
@@ -167,9 +169,17 @@ export async function fetchAdminDashboardData(): Promise<{
   });
 
   const verifiedSet = new Set<string>();
+  const subMap = new Map<string, { isSubscribed: boolean; subExpiresAtMs: number | null }>();
   verifiedSnap.forEach((d) => {
     const data = d.data() as Record<string, unknown>;
     if (data.verified === true) verifiedSet.add(d.id);
+    const rawExp = (data.subExpiresAt ?? data.expiresAt) as { toMillis?: () => number } | number | null | undefined;
+    let expMs: number | null = null;
+    if (rawExp && typeof rawExp === 'object' && typeof rawExp.toMillis === 'function') expMs = rawExp.toMillis();
+    else if (typeof rawExp === 'number') expMs = rawExp;
+    const now = Date.now();
+    const active = expMs !== null && expMs > now;
+    subMap.set(d.id, { isSubscribed: active, subExpiresAtMs: active ? expMs : null });
   });
 
   const accounts: AdminAccountRow[] = [];
@@ -181,6 +191,7 @@ export async function fetchAdminDashboardData(): Promise<{
     const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0;
     const lastSeenAt =
       typeof raw.lastSeenAt === 'number' && Number.isFinite(raw.lastSeenAt) ? raw.lastSeenAt : updatedAt;
+    const subInfo = subMap.get(uid);
 
     accounts.push({
       uid,
@@ -202,6 +213,8 @@ export async function fetchAdminDashboardData(): Promise<{
       banReason: ban?.reason ?? '',
       bannedAt: ban?.bannedAt ?? null,
       verified: verifiedSet.has(uid),
+      isSubscribed: subInfo?.isSubscribed ?? false,
+      subExpiresAtMs: subInfo?.subExpiresAtMs ?? null,
     });
   });
 
@@ -321,17 +334,50 @@ export async function setAccountVerifiedAsAdmin(params: {
   ]);
   const now = Date.now();
   await withTimeout(
-    fsMod.setDoc(fsMod.doc(db, 'verified', params.uid), {
-      uid: params.uid,
-      verified: params.verified,
-      verifiedAt: params.verified ? now : null,
-      verifiedBy: params.adminUid,
-      updatedAt: now,
-    }),
+    fsMod.setDoc(
+      fsMod.doc(db, 'verified', params.uid),
+      {
+        uid: params.uid,
+        verified: params.verified,
+        verifiedAt: params.verified ? now : null,
+        verifiedBy: params.adminUid,
+        updatedAt: now,
+      },
+      { merge: true },
+    ),
     GAME_CONFIG.authTimeoutMs,
     'admin-ver-write',
   );
   return params.verified;
+}
+
+export async function setAccountSubscriptionAsAdmin(params: {
+  uid: string;
+  days: number;
+  adminUid: string;
+}): Promise<boolean> {
+  const [db, fsMod] = await Promise.all([
+    withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'admin-sub-db'),
+    import('firebase/firestore'),
+  ]);
+  const now = Date.now();
+  const subExpiresAt =
+    params.days > 0 ? fsMod.Timestamp.fromMillis(now + params.days * 24 * 60 * 60 * 1000) : null;
+  await withTimeout(
+    fsMod.setDoc(
+      fsMod.doc(db, 'verified', params.uid),
+      {
+        uid: params.uid,
+        subExpiresAt,
+        subSubscribedAt: params.days > 0 ? now : null,
+        updatedAt: now,
+      },
+      { merge: true },
+    ),
+    GAME_CONFIG.authTimeoutMs,
+    'admin-sub-write',
+  );
+  return params.days > 0;
 }
 
 export interface SavePromoCodeInput {

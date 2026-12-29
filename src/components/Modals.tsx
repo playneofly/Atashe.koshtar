@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Check, Map, Maximize2, Minimize2, RotateCcw, Star, X } from 'lucide-react';
+import { Award, BadgeCheck, Check, Flame, Map, Maximize2, Minimize2, RotateCcw, Star, X } from 'lucide-react';
 import { ArsenalItem, CATEGORY_META, getByCategory, getItem, WeaponCategory } from '../game/arsenal';
 import { MAP_LIST } from '../game/map';
 import { formatCoinsFa, formatMoneyFa, toFaDigits } from '../game/rules';
@@ -767,11 +767,13 @@ export function ProfileModal({ profile, favoriteLoadoutId, onReset, onClose }: P
 
 interface ScoreboardOverlayProps {
   hud: HudSnapshot;
+  isSubscribed?: boolean;
+  isVerified?: boolean;
   onClose?: () => void;
   title?: string;
 }
 
-export function ScoreboardTable({ hud, onClose, title = 'جدول امتیازات' }: ScoreboardOverlayProps) {
+export function ScoreboardTable({ hud, isSubscribed, isVerified, onClose, title = 'جدول امتیازات' }: ScoreboardOverlayProps) {
   const blueTeam = hud.scoreboard.filter((r) => r.team === 'blue');
   const redTeam = hud.scoreboard.filter((r) => r.team === 'red');
 
@@ -803,7 +805,17 @@ export function ScoreboardTable({ hud, onClose, title = 'جدول امتیازا
             >
               <td className="py-1 px-2 flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full border border-[#1A1820]" style={{ backgroundColor: row.colorHex }} />
-                <span>{row.nameFa}</span>
+                <span className="truncate max-w-[120px]">{row.nameFa}</span>
+                {row.isPlayer && isVerified && (
+                  <span title="حساب تاییدشده (ادمین)" className="inline-flex items-center shrink-0">
+                    <BadgeCheck className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                  </span>
+                )}
+                {row.isPlayer && isSubscribed && (
+                  <span title="اشتراک آتشی ویژه" className="inline-flex items-center shrink-0">
+                    <Flame className="w-3.5 h-3.5 fill-current text-[#FF4757] animate-pulse" />
+                  </span>
+                )}
               </td>
               <td className="py-1 px-1.5 text-center tabular-nums">{toFaDigits(row.kills)}</td>
               <td className="py-1 px-1.5 text-center tabular-nums">{toFaDigits(row.deaths)}</td>

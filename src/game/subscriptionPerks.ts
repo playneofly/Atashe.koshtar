@@ -1,0 +1,173 @@
+import { toFaDigits } from './rules';
+
+export interface SubscriptionPerksConfig {
+  fireTick: boolean;
+  gradientName: boolean;
+  mvpEntrance: boolean;
+  doubleRewards: boolean;
+  extraMissions: boolean;
+  emotesEnabled: boolean;
+  activeEmoteId: string;
+  profileCard: boolean;
+  killSound: 'default' | 'laser' | 'katana' | 'dragon' | 'golden_coin';
+  mvpMusic: 'default' | 'fire_anthem' | 'epic_synth' | 'cyber_victory';
+  lastDailyGiftDateKey?: string;
+  lastFreeSpinDateKey?: string;
+  lastSkipMissionDateKey?: string;
+}
+
+export interface EmoteDef {
+  id: string;
+  nameFa: string;
+  emoji: string;
+  color: string;
+}
+
+export const CARTOON_EMOTES: EmoteDef[] = [
+  { id: 'laugh', nameFa: 'خنده شیطانی', emoji: '🤣', color: '#FFD54F' },
+  { id: 'fire', nameFa: 'خشم آتشین', emoji: '🔥', color: '#FF4757' },
+  { id: 'cool', nameFa: 'عینک خفن', emoji: '😎', color: '#2ED573' },
+  { id: 'shocked', nameFa: 'وحشت‌زده', emoji: '😱', color: '#70A1FF' },
+  { id: 'chicken', nameFa: 'مرغ ترسو', emoji: '🍗', color: '#FFA502' },
+  { id: 'crown', nameFa: 'پادشاه میدان', emoji: '👑', color: '#ECCC68' },
+];
+
+export const KILL_SOUND_OPTIONS = [
+  { id: 'default', nameFa: 'پیش‌فرض (چایم متالیک)', descFa: 'صدای کلاسیک تایید کیل' },
+  { id: 'laser', nameFa: 'لیزر سایبری', descFa: 'شلیک لیزر کوتاه با فرکانس بالا' },
+  { id: 'katana', nameFa: 'برش کاتانا', descFa: 'برخورد و چرخش تیغه برنده' },
+  { id: 'dragon', nameFa: 'غرش اژدها', descFa: 'انفجار آتشین با بیس عمیق' },
+  { id: 'golden_coin', nameFa: 'سکه آرکید طلایی', descFa: 'صدای شیرین دریافت سکه دوتایی' },
+] as const;
+
+export const MVP_MUSIC_OPTIONS = [
+  { id: 'default', nameFa: 'سرود پیروزی کلاسیک', descFa: 'سه‌صدایی برنجی پیروزمندانه' },
+  { id: 'fire_anthem', nameFa: 'مارش آتشین آتشی ویژه', descFa: 'آرپژهای شورانگیز پرانرژی و افتخارآمیز' },
+  { id: 'epic_synth', nameFa: 'سینت‌ویو حماسی', descFa: 'تم رترو سایبرپانک با بیس کوبنده' },
+  { id: 'cyber_victory', nameFa: 'فانفار سایبری', descFa: 'پژواک پیروزی مدرن و کریستالی' },
+] as const;
+
+const PERKS_STORAGE_KEY = 'atashi_vizheh_perks_v1';
+
+export const DEFAULT_PERKS_CONFIG: SubscriptionPerksConfig = {
+  fireTick: true,
+  gradientName: true,
+  mvpEntrance: true,
+  doubleRewards: true,
+  extraMissions: true,
+  emotesEnabled: true,
+  activeEmoteId: 'laugh',
+  profileCard: true,
+  killSound: 'default',
+  mvpMusic: 'default',
+};
+
+/**
+ * Computes calendar date key YYYY-MM-DD in Asia/Tehran timezone.
+ * Resets daily at 00:00 Tehran time.
+ */
+export function getTehranDateKey(nowMs = Date.now()): string {
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Tehran',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    return formatter.format(new Date(nowMs));
+  } catch {
+    // Fallback if timezone unavailable: add UTC+3:30 offset
+    const tehranOffsetMs = (3 * 60 + 30) * 60 * 1000;
+    const d = new Date(nowMs + tehranOffsetMs);
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+export function loadSubscriptionPerks(): SubscriptionPerksConfig {
+  if (typeof window === 'undefined') return { ...DEFAULT_PERKS_CONFIG };
+  try {
+    const raw = localStorage.getItem(PERKS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_PERKS_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<SubscriptionPerksConfig>;
+    return {
+      ...DEFAULT_PERKS_CONFIG,
+      ...parsed,
+    };
+  } catch {
+    return { ...DEFAULT_PERKS_CONFIG };
+  }
+}
+
+export function saveSubscriptionPerks(updates: Partial<SubscriptionPerksConfig>): SubscriptionPerksConfig {
+  const current = loadSubscriptionPerks();
+  const next: SubscriptionPerksConfig = {
+    ...current,
+    ...updates,
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(PERKS_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+  }
+  return next;
+}
+
+export function canClaimDailyGift(perks: SubscriptionPerksConfig, nowMs = Date.now()): boolean {
+  const todayKey = getTehranDateKey(nowMs);
+  return perks.lastDailyGiftDateKey !== todayKey;
+}
+
+export function claimDailyGift(
+  currentCoins: number,
+  nowMs = Date.now(),
+): {
+  ok: boolean;
+  coinsAwarded: number;
+  nextCoins: number;
+  messageFa: string;
+} {
+  const perks = loadSubscriptionPerks();
+  const todayKey = getTehranDateKey(nowMs);
+  if (perks.lastDailyGiftDateKey === todayKey) {
+    return {
+      ok: false,
+      coinsAwarded: 0,
+      nextCoins: currentCoins,
+      messageFa: 'جعبه هدیه امروز قبلاً دریافت شده است. لطفاً فردا ساعت ۰۰:۰۰ بامداد تهران مراجعه کنید.',
+    };
+  }
+
+  // Random reward between 5,000 and 25,000 in steps of 500
+  const step = Math.floor(Math.random() * 41); // 0 to 40
+  const coinsAwarded = 5000 + step * 500;
+  const nextCoins = currentCoins + coinsAwarded;
+
+  saveSubscriptionPerks({ lastDailyGiftDateKey: todayKey });
+
+  return {
+    ok: true,
+    coinsAwarded,
+    nextCoins,
+    messageFa: `جعبه هدیه روزانه باز شد! ${toFaDigits(coinsAwarded.toLocaleString('en-US'))} پوکه دریافت کردید!`,
+  };
+}
+
+export function canClaimDailyFreeSpin(perks: SubscriptionPerksConfig, nowMs = Date.now()): boolean {
+  const todayKey = getTehranDateKey(nowMs);
+  return perks.lastFreeSpinDateKey !== todayKey;
+}
+
+export function recordFreeSpinClaimed(nowMs = Date.now()): void {
+  const todayKey = getTehranDateKey(nowMs);
+  saveSubscriptionPerks({ lastFreeSpinDateKey: todayKey });
+}
+
+export function canSkipDailyMission(perks: SubscriptionPerksConfig, nowMs = Date.now()): boolean {
+  const todayKey = getTehranDateKey(nowMs);
+  return perks.lastSkipMissionDateKey !== todayKey;
+}
+
+export function recordDailyMissionSkipped(nowMs = Date.now()): void {
+  const todayKey = getTehranDateKey(nowMs);
+  saveSubscriptionPerks({ lastSkipMissionDateKey: todayKey });
+}

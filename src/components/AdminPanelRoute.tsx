@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   Edit3,
+  Flame,
   Gift,
   Loader2,
   Minus,
@@ -33,6 +34,7 @@ import {
   fromDatetimeLocalValue,
   mapAdminFirestoreErrorFa,
   setAccountBanAsAdmin,
+  setAccountSubscriptionAsAdmin,
   setAccountVerifiedAsAdmin,
   toDatetimeLocalValue,
   togglePromoCodeEnabledAsAdmin,
@@ -400,6 +402,32 @@ export function AdminPanelRoute() {
       );
       showToast(
         nextVerified ? `حساب ${acc.displayName} تایید شد.` : `تایید حساب ${acc.displayName} برداشته شد.`,
+      );
+    } catch (err) {
+      setErrorMsg(mapAdminFirestoreErrorFa(err));
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const handleToggleSubscription = async (acc: AdminAccountRow) => {
+    if (!adminUser || busyUid) return;
+    setBusyUid(acc.uid);
+    setErrorMsg(null);
+    try {
+      const nextSub = !acc.isSubscribed;
+      await setAccountSubscriptionAsAdmin({
+        uid: acc.uid,
+        days: nextSub ? 30 : 0,
+        adminUid: adminUser.uid,
+      });
+      setAccounts((prev) =>
+        prev.map((a) => (a.uid === acc.uid ? { ...a, isSubscribed: nextSub } : a)),
+      );
+      showToast(
+        nextSub
+          ? `اشتراک ۳۰ روزه برای ${acc.displayName} فعال شد.`
+          : `اشتراک ویژه ${acc.displayName} لغو شد.`,
       );
     } catch (err) {
       setErrorMsg(mapAdminFirestoreErrorFa(err));
@@ -787,6 +815,12 @@ export function AdminPanelRoute() {
                                   تاییدشده
                                 </span>
                               )}
+                              {acc.isSubscribed && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#FFEAA7] border border-[#FF4757] text-[#D63031] text-[10px] font-black">
+                                  <Flame className="w-3 h-3 text-[#FF4757] fill-current animate-pulse" />
+                                  آتشی ویژه
+                                </span>
+                              )}
                               {acc.banned && (
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#FFEBEE] border border-[#EF4444] text-[#B91C1C] text-[10px] font-black">
                                   <Ban className="w-3 h-3" />
@@ -877,6 +911,20 @@ export function AdminPanelRoute() {
                         >
                           <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
                           <span>{acc.verified ? 'لغو تایید' : 'تایید حساب'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={rowBusy}
+                          onClick={() => void handleToggleSubscription(acc)}
+                          className={`comic-btn py-1.5 px-2.5 rounded-xl text-xs font-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                            acc.isSubscribed
+                              ? 'bg-[#FF7675] text-white hover:bg-[#D63031]'
+                              : 'bg-[#FFF3CD] text-[#7D4E00] hover:bg-[#FFEAA7]'
+                          }`}
+                        >
+                          <Flame className="w-3.5 h-3.5 shrink-0" />
+                          <span>{acc.isSubscribed ? 'لغو اشتراک ویژه' : 'اعطای اشتراک ۳۰ روزه'}</span>
                         </button>
 
                         {!isSelfAdmin &&

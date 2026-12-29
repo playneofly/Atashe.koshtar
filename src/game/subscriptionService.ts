@@ -3,8 +3,8 @@ import { GAME_CONFIG } from './config';
 import { getFirebaseDb } from './firebase';
 
 export interface SubscriptionStatusInfo {
-  verified: boolean;
-  expiresAtMs: number | null;
+  isSubscribed: boolean;
+  subExpiresAtMs: number | null;
   daysLeft: number;
 }
 
@@ -25,11 +25,10 @@ export async function readSubscriptionStatus(uid: string): Promise<SubscriptionS
       'sub-status-read',
     );
     if (!snap.exists()) {
-      return { verified: false, expiresAtMs: null, daysLeft: 0 };
+      return { isSubscribed: false, subExpiresAtMs: null, daysLeft: 0 };
     }
     const d = snap.data() as Record<string, unknown>;
-    const verified = d.verified === true;
-    const rawExp = d.expiresAt as { toMillis?: () => number } | number | null | undefined;
+    const rawExp = (d.subExpiresAt ?? d.expiresAt) as { toMillis?: () => number } | number | null | undefined;
     let expiresAtMs: number | null = null;
     if (rawExp && typeof rawExp === 'object' && typeof rawExp.toMillis === 'function') {
       expiresAtMs = rawExp.toMillis();
@@ -38,16 +37,16 @@ export async function readSubscriptionStatus(uid: string): Promise<SubscriptionS
     }
 
     const now = Date.now();
-    const active = verified && expiresAtMs !== null && expiresAtMs > now;
+    const active = expiresAtMs !== null && expiresAtMs > now;
     const daysLeft = active ? calculateDaysLeft(expiresAtMs, now) : 0;
 
     return {
-      verified: active,
-      expiresAtMs: active ? expiresAtMs : null,
+      isSubscribed: active,
+      subExpiresAtMs: active ? expiresAtMs : null,
       daysLeft,
     };
   } catch {
-    return { verified: false, expiresAtMs: null, daysLeft: 0 };
+    return { isSubscribed: false, subExpiresAtMs: null, daysLeft: 0 };
   }
 }
 
@@ -81,9 +80,19 @@ export async function purchaseAtashiVizhehSubscription(params: {
     };
   }
 
-  try {
+  // 12-second overall timeout wrapping dynamic imports, network, and transaction
+  const OVERALL_TIMEOUT_MS = 12000;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('مهلت اتصال به سرور (۱۲ ثانیه) به پایان رسید. لطفاً اتصال اینترنت خود را بررسی کنید.'));
+    }, OVERALL_TIMEOUT_MS);
+  });
+
+  const purchaseWorker = async (): Promise<PurchaseSubscriptionResult> => {
     const [db, fsMod] = await Promise.all([
-      withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'db-init-buy-sub'),
+      withTimeout(getFirebaseDb(), 6000, 'db-init-buy-sub'),
       import('firebase/firestore'),
     ]);
 
@@ -109,7 +118,7 @@ export async function purchaseAtashiVizhehSubscription(params: {
         const userData = userSnap.data() as Record<string, unknown>;
         const currentCoins = Math.max(0, Math.floor(Number(userData.coins) || 0));
         if (currentCoins < COST) {
-          throw new Error('موجودی پوکه کافی نیست.');
+          throw new Error('موجودی پوکه برای خرید اشتراک کافی نیست.');
         }
 
         const nextCoins = currentCoins - COST;
@@ -117,19 +126,21 @@ export async function purchaseAtashiVizhehSubscription(params: {
         const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
 
         let baseExpiry = now;
-        if (verifiedSnap.exists()) {
-          const vData = verifiedSnap.data() as Record<string, unknown>;
-          if (vData.verified === true) {
-            const rawExp = vData.expiresAt as { toMillis?: () => number } | number | null | undefined;
-            let existingExp = 0;
-            if (rawExp && typeof rawExp === 'object' && typeof rawExp.toMillis === 'function') {
-              existingExp = rawExp.toMillis();
-            } else if (typeof rawExp === 'number' && Number.isFinite(rawExp)) {
-              existingExp = rawExp;
-            }
-            if (existingExp > now) {
-              baseExpiry = existingExp;
-            }
+        const existingData = verifiedSnap.exists() ? (verifiedSnap.data() as Record<string, unknown>) : null;
+        if (existingData) {
+          const rawExp = existingData.subExpiresAt as
+            | { toMillis?: () => number }
+            | number
+            | null
+            | undefined;
+          let existingExp = 0;
+          if (rawExp && typeof rawExp === 'object' && typeof rawExp.toMillis === 'function') {
+            existingExp = rawExp.toMillis();
+          } else if (typeof rawExp === 'number' && Number.isFinite(rawExp)) {
+            existingExp = rawExp;
+          }
+          if (existingExp > now) {
+            baseExpiry = existingExp;
           }
         }
 
@@ -142,22 +153,26 @@ export async function purchaseAtashiVizhehSubscription(params: {
           lastSeenAt: now,
         });
 
-        tx.set(
-          verifiedRef,
-          {
-            uid: params.user.uid,
-            verified: true,
-            expiresAt: expiresAtTimestamp,
-            verifiedAt: now,
-            verifiedBy: params.user.uid,
-            updatedAt: now,
-          },
-          { merge: true },
-        );
+        // Separate admin verified badge from subscription fire tick
+        const docPayload: Record<string, unknown> = {
+          uid: params.user.uid,
+          subExpiresAt: expiresAtTimestamp,
+          subSubscribedAt: now,
+          updatedAt: now,
+        };
+
+        // Preserve admin verified status if set
+        if (existingData && existingData.verified === true) {
+          docPayload.verified = true;
+          if (existingData.verifiedAt !== undefined) docPayload.verifiedAt = existingData.verifiedAt;
+          if (existingData.verifiedBy !== undefined) docPayload.verifiedBy = existingData.verifiedBy;
+        }
+
+        tx.set(verifiedRef, docPayload, { merge: true });
 
         return { nextCoins, newExpiresAtMs };
       }),
-      GAME_CONFIG.authTimeoutMs + 3000,
+      8000,
       'buy-sub-tx',
     );
 
@@ -167,13 +182,25 @@ export async function purchaseAtashiVizhehSubscription(params: {
       newExpiresAtMs: res.newExpiresAtMs,
       messageFa: 'اشتراک ۳۰ روزه «آتشی ویژه» با موفقیت فعال شد!',
     };
+  };
+
+  try {
+    return await Promise.race([purchaseWorker(), timeoutPromise]);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'خطا در خرید اشتراک.';
+    const rawMsg = err instanceof Error ? err.message : 'خطای ناشناخته در خرید اشتراک.';
+    let faMsg = rawMsg;
+    if (rawMsg.includes('permission-denied') || rawMsg.includes('PERMISSION_DENIED')) {
+      faMsg = 'خطای دسترسی سرور: قوانین امنیتی یا کسر پوکه تأیید نشد.';
+    } else if (rawMsg.includes('unavailable') || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('network')) {
+      faMsg = 'سرور در دسترس نیست یا اتصال اینترنت با وقفه مواجه شد.';
+    }
     return {
       ok: false,
       nextCoins: params.currentCoins,
       newExpiresAtMs: 0,
-      messageFa: msg,
+      messageFa: faMsg,
     };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }

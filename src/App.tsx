@@ -1,8 +1,9 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Award, BadgeCheck, Crosshair, Flame, LogOut, Play, Plus, Settings, Target, Users, WifiOff } from 'lucide-react';
+import { Award, BadgeCheck, Crosshair, Flame, LogOut, Play, Plus, Settings, Sliders, Target, Users, WifiOff } from 'lucide-react';
 import { EmberDragonBanner } from './components/EmberDragonBanner';
 import { GalaxyDrawBanner } from './components/GalaxyDrawBanner';
 import { ArenaTitleEmblem, PookehIcon } from './components/Icons';
+import { SubscriptionSettingsModal } from './components/SubscriptionSettingsModal';
 import { LoginScreen } from './components/LoginScreen';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RotateOverlay } from './components/RotateOverlay';
@@ -386,6 +387,7 @@ export default function App() {
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [subDaysLeft, setSubDaysLeft] = useState(0);
   const [atashiVizhehOpen, setAtashiVizhehOpen] = useState(false);
+  const [subSettingsOpen, setSubSettingsOpen] = useState(false);
 
   useEffect(() => {
     if (!authUser || authUser.provider === 'guest') {
@@ -398,7 +400,7 @@ export default function App() {
       if (!active) return;
       readSubscriptionStatus(authUser.uid).then((st) => {
         if (!active) return;
-        setIsSubscribed(st.verified);
+        setIsSubscribed(st.isSubscribed);
         setSubDaysLeft(st.daysLeft);
       }).catch(() => {});
     });
@@ -426,6 +428,7 @@ export default function App() {
     onlineModalOpen ||
     logoutConfirmOpen ||
     atashiVizhehOpen ||
+    subSettingsOpen ||
     buyMenuOpen;
 
   const persistUidLocal = useCallback(
@@ -836,6 +839,8 @@ export default function App() {
     setRedeemOpen(false);
     setOnlineModalOpen(false);
     setLogoutConfirmOpen(false);
+    setAtashiVizhehOpen(false);
+    setSubSettingsOpen(false);
   }, []);
 
   const activateLocalUserSession = useCallback(
@@ -1114,6 +1119,11 @@ export default function App() {
       onVerifiedChange: (verified) => {
         if (!active || authUserRef.current?.uid !== authUser.uid) return;
         setAccountVerified(verified);
+      },
+      onSubscriptionChange: (subInfo) => {
+        if (!active || authUserRef.current?.uid !== authUser.uid) return;
+        setIsSubscribed(subInfo.isSubscribed);
+        setSubDaysLeft(subInfo.daysLeft);
       },
       onAdminBalanceUpdate: (serverCoins, serverAdminAdjustedAt) => {
         if (!active || authUserRef.current?.uid !== authUser.uid) return;
@@ -1947,9 +1957,28 @@ export default function App() {
                     {authUser.displayName || 'بازیکن'}
                   </span>
                   {accountVerified && (
-                    <span title="حساب تاییدشده" className="inline-flex items-center shrink-0">
+                    <span title="حساب تاییدشده (ادمین)" className="inline-flex items-center shrink-0">
                       <BadgeCheck className="w-4 h-4 text-[#0EA5E9]" />
                     </span>
+                  )}
+                  {isSubscribed && (
+                    <span title="اشتراک آتشی ویژه" className="inline-flex items-center shrink-0 text-[#FF4757]">
+                      <Flame className="w-4 h-4 fill-current text-[#FF4757] animate-pulse" />
+                    </span>
+                  )}
+                  {isSubscribed && (
+                    <button
+                      type="button"
+                      data-testid="btn-open-sub-settings"
+                      onClick={() => setSubSettingsOpen(true)}
+                      title="تنظیمات اشتراک آتشی ویژه"
+                      aria-label="تنظیمات اشتراک"
+                      style={{ touchAction: 'manipulation' }}
+                      className="relative z-50 pointer-events-auto comic-btn px-2 py-0.5 rounded-xl bg-gradient-to-r from-[#FF4757] to-[#FF6B6B] hover:from-[#FF6B6B] hover:to-[#FF4757] text-white flex items-center gap-1 text-[10px] font-black cursor-pointer shrink-0 shadow-sm"
+                    >
+                      <Sliders className="w-3 h-3 text-[#FFD54F]" />
+                      <span>تنظیمات اشتراک</span>
+                    </button>
                   )}
                   <button
                     type="button"
@@ -1998,12 +2027,13 @@ export default function App() {
             </div>
 
             {/* Equal-Size Non-Overlapping Draw Banners */}
-            <div className="flex flex-col gap-1.5 sm:gap-2">
+            <div className="pointer-events-auto flex flex-col gap-1.5 sm:gap-2">
               <button
                 type="button"
                 data-testid="btn-open-atashi-menu"
+                style={{ touchAction: 'manipulation' }}
                 onClick={() => setAtashiVizhehOpen(true)}
-                className="comic-btn w-full py-2 px-3 rounded-2xl bg-gradient-to-r from-[#FF4757] to-[#FF6B6B] hover:from-[#FF6B6B] hover:to-[#FF4757] text-white text-xs font-black comic-outline-sm flex items-center justify-center gap-1.5 cursor-pointer shadow"
+                className="pointer-events-auto comic-btn w-full py-2 px-3 rounded-2xl bg-gradient-to-r from-[#FF4757] to-[#FF6B6B] hover:from-[#FF6B6B] hover:to-[#FF4757] text-white text-xs font-black comic-outline-sm flex items-center justify-center gap-1.5 cursor-pointer shadow"
               >
                 <Flame className="w-4 h-4 fill-current animate-pulse text-[#FFD54F]" />
                 <span>اشتراک آتشی ویژه</span>
@@ -2235,6 +2265,8 @@ export default function App() {
           {(tabHeld || scoreboardOpen) && !buyMenuOpen && (
             <ScoreboardTable
               hud={hud}
+              isSubscribed={isSubscribed}
+              isVerified={accountVerified}
               onClose={scoreboardOpen ? () => setScoreboardOpen(false) : undefined}
             />
           )}
@@ -2419,6 +2451,34 @@ export default function App() {
             }}
             onSuccessSound={() => engineRef.current?.playDrawWin('legendary')}
             onClose={() => setAtashiVizhehOpen(false)}
+          />
+        )}
+
+        {subSettingsOpen && (
+          <SubscriptionSettingsModal
+            coins={profile.coins}
+            daysLeft={subDaysLeft}
+            profile={profile}
+            audio={engineRef.current?.getAudio()}
+            onCoinsChange={(nextCoins) => {
+              const nextProfile = { ...profileRef.current, coins: nextCoins };
+              setProfile(nextProfile);
+              profileRef.current = nextProfile;
+              saveProfile(nextProfile);
+              engineRef.current?.setProfile(nextProfile);
+              persistUidLocal(
+                nextProfile,
+                cosmeticsRef.current,
+                settingsRef.current.favoriteLoadoutId,
+                false,
+                Date.now(),
+                nextCoins,
+                knownAdminAdjustedAtRef.current,
+              );
+            }}
+            onOpenGalaxyDraw={() => setGalaxyDrawOpen(true)}
+            onOpenProfileStats={() => setProfileOpen(true)}
+            onClose={() => setSubSettingsOpen(false)}
           />
         )}
 

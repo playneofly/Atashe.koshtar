@@ -1,5 +1,6 @@
 import { ArsenalItem, GrenadeKind } from './arsenal';
 import { SkinTier } from './cosmetics';
+import { loadSubscriptionPerks } from './subscriptionPerks';
 
 export interface WeaponSoundProfile {
   clickHz: number;
@@ -393,7 +394,94 @@ export class FpsAudio {
       this.toneOut(ctx, out, t, 'triangle', 680, 460, 0.045, 0.14);
     }
     if (kill) {
-      this.toneOut(ctx, out, t + 0.055, 'sine', 880, 1320, 0.16, 0.18);
+      try {
+        const perks = loadSubscriptionPerks();
+        this.playCustomKillSound(perks.killSound);
+      } catch {
+        this.playCustomKillSound('default');
+      }
+    }
+  }
+
+  public playCustomKillSound(killSoundId: 'default' | 'laser' | 'katana' | 'dragon' | 'golden_coin' = 'default'): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+
+    switch (killSoundId) {
+      case 'laser': {
+        this.toneOut(ctx, out, t, 'sawtooth', 2200, 320, 0.14, 0.22);
+        this.noiseOut(ctx, out, t + 0.02, 0.08, 3200, 1.4, 0.16);
+        break;
+      }
+      case 'katana': {
+        this.toneOut(ctx, out, t, 'triangle', 2800, 3400, 0.09, 0.26);
+        this.toneOut(ctx, out, t + 0.03, 'sine', 1960, 2480, 0.18, 0.18);
+        this.noiseOut(ctx, out, t, 0.06, 4200, 2.0, 0.14);
+        break;
+      }
+      case 'dragon': {
+        this.toneOut(ctx, out, t, 'sawtooth', 140, 48, 0.35, 0.32);
+        this.noiseOut(ctx, out, t, 0.28, 620, 0.8, 0.28);
+        this.toneOut(ctx, out, t + 0.05, 'triangle', 280, 120, 0.22, 0.24);
+        break;
+      }
+      case 'golden_coin': {
+        this.toneOut(ctx, out, t, 'sine', 987, 990, 0.09, 0.22);
+        this.toneOut(ctx, out, t + 0.08, 'sine', 1318, 1320, 0.15, 0.24);
+        this.toneOut(ctx, out, t + 0.16, 'triangle', 1975, 1980, 0.22, 0.2);
+        break;
+      }
+      case 'default':
+      default: {
+        this.toneOut(ctx, out, t, 'sine', 880, 1320, 0.16, 0.2);
+        break;
+      }
+    }
+  }
+
+  public playCustomMvpMusic(mvpMusicId: 'default' | 'fire_anthem' | 'epic_synth' | 'cyber_victory' = 'default'): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+
+    switch (mvpMusicId) {
+      case 'fire_anthem': {
+        this.toneOut(ctx, out, t, 'sawtooth', 110, 55, 0.45, 0.32);
+        [440, 554.37, 659.25, 880, 1108.73].forEach((f, i) => {
+          this.toneOut(ctx, out, t + i * 0.085, 'triangle', f, f * 1.01, 0.28, 0.22);
+        });
+        this.toneOut(ctx, out, t + 0.42, 'sine', 1318.5, 1320, 0.6, 0.18);
+        break;
+      }
+      case 'epic_synth': {
+        this.toneOut(ctx, out, t, 'sawtooth', 130.8, 65.4, 0.6, 0.28);
+        [261.63, 329.63, 392.0, 523.25].forEach((f, i) => {
+          this.toneOut(ctx, out, t + i * 0.1, 'sawtooth', f, f, 0.3, 0.14);
+        });
+        [523.25, 659.25, 783.99].forEach((f, i) => {
+          this.toneOut(ctx, out, t + 0.35 + i * 0.08, 'square', f, f, 0.22, 0.12);
+        });
+        break;
+      }
+      case 'cyber_victory': {
+        [587.33, 739.99, 880, 1174.66, 1479.98].forEach((f, i) => {
+          this.toneOut(ctx, out, t + i * 0.075, 'sine', f, f * 1.008, 0.35, 0.2);
+          this.toneOut(ctx, out, t + i * 0.075, 'triangle', f * 0.5, f * 0.5, 0.3, 0.12);
+        });
+        break;
+      }
+      case 'default':
+      default: {
+        this.toneOut(ctx, out, t, 'sine', 130.8, 98, 0.42, 0.24);
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+          this.toneOut(ctx, out, t + i * 0.095, 'triangle', f, f * 1.005, 0.36, 0.2);
+        });
+        this.toneOut(ctx, out, t + 0.28, 'sine', 1046.5, 1052, 0.55, 0.14);
+        break;
+      }
     }
   }
 
@@ -478,6 +566,13 @@ export class FpsAudio {
     const t = ctx.currentTime;
     const out = this.getOutput(ctx);
     if (won) {
+      try {
+        const perks = loadSubscriptionPerks();
+        if (perks.mvpMusic && perks.mvpMusic !== 'default') {
+          this.playCustomMvpMusic(perks.mvpMusic);
+          return;
+        }
+      } catch {}
       // Crisp triumphant brassy triad + warm low hit
       this.toneOut(ctx, out, t, 'sine', 130.8, 98, 0.42, 0.24);
       [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {

@@ -1459,6 +1459,10 @@ export class FpsEngine {
     this.emitHud(true);
   }
 
+  public getAudio(): FpsAudio {
+    return this.audio;
+  }
+
   public setAuthLocked(locked: boolean): void {
     this.authLocked = locked;
     if (locked && this.mode !== 'title') {
@@ -3784,7 +3788,7 @@ export class FpsEngine {
       const site = this.map.bombSites.find((s) => s.id === event.siteId) ?? this.map.bombSites[0];
       this.triggerBigBombExplosion(site);
     } else if (event.kind === 'hit' && event.targetUid === this.onlineMyUid) {
-      this.hitMarkerTimer = 0.2;
+      this.hitMarkerTimer = 0.15;
       this.hitMarkerHeadshot = Boolean(event.headshot);
       this.hitMarkerKill = Boolean(event.killed);
       this.hitMarkerSeq += 1;
@@ -4039,6 +4043,7 @@ export class FpsEngine {
     this.alive = false;
     this.deaths += 1;
     this.profile.deaths += 1;
+    this.hitMarkerTimer = 0;
     this.scopeZoomLevel = 0;
     this.spectateDelayTimer = 2.0;
     this.spectating = false;
@@ -5568,7 +5573,7 @@ export class FpsEngine {
     this.yaw += yawKick;
 
     if (anyHit) {
-      this.hitMarkerTimer = 0.2;
+      this.hitMarkerTimer = 0.15;
       this.hitMarkerHeadshot = anyHeadshot;
       this.hitMarkerKill = anyKill;
       this.hitMarkerSeq += 1;
@@ -5652,7 +5657,7 @@ export class FpsEngine {
       const killed = this.damageBot(hitBot, dmg, hitHead || isBackstab, knifeSpec, 'شما', true);
       this.audio.playKnifeHit(true);
       this.spawnParticles(endX, endY, endZ, isBackstab ? 12 : 7, isBackstab ? 0xffd54f : 0xff5252, 5.2);
-      this.hitMarkerTimer = 0.22;
+      this.hitMarkerTimer = 0.15;
       this.hitMarkerHeadshot = isBackstab || hitHead;
       this.hitMarkerKill = killed;
       this.hitMarkerSeq += 1;

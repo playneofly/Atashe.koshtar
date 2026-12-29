@@ -280,6 +280,7 @@ export async function subscribeAccountStatus(params: {
   uid: string;
   onBanChange: (ban: BanStatusInfo) => void;
   onVerifiedChange: (verified: boolean) => void;
+  onSubscriptionChange?: (info: { isSubscribed: boolean; subExpiresAtMs: number | null; daysLeft: number }) => void;
   onAdminBalanceUpdate: (serverCoins: number, serverAdminAdjustedAt: number) => void;
 }): Promise<() => void> {
   const [db, fsMod] = await Promise.all([
@@ -309,7 +310,28 @@ export async function subscribeAccountStatus(params: {
   const unsubVerified = fsMod.onSnapshot(
     fsMod.doc(db, 'verified', params.uid),
     (snap) => {
-      params.onVerifiedChange(snap.exists() && snap.data()?.verified === true);
+      if (!snap.exists()) {
+        params.onVerifiedChange(false);
+        params.onSubscriptionChange?.({ isSubscribed: false, subExpiresAtMs: null, daysLeft: 0 });
+        return;
+      }
+      const d = snap.data() as Record<string, unknown>;
+      params.onVerifiedChange(d.verified === true);
+      const rawExp = (d.subExpiresAt ?? d.expiresAt) as { toMillis?: () => number } | number | null | undefined;
+      let expMs: number | null = null;
+      if (rawExp && typeof rawExp === 'object' && typeof rawExp.toMillis === 'function') {
+        expMs = rawExp.toMillis();
+      } else if (typeof rawExp === 'number' && Number.isFinite(rawExp)) {
+        expMs = rawExp;
+      }
+      const now = Date.now();
+      const active = expMs !== null && expMs > now;
+      const daysLeft = active && expMs ? Math.ceil((expMs - now) / (1000 * 60 * 60 * 24)) : 0;
+      params.onSubscriptionChange?.({
+        isSubscribed: active,
+        subExpiresAtMs: active ? expMs : null,
+        daysLeft,
+      });
     },
     () => {
       // ignore transient listener errors

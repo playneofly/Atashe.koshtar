@@ -35,19 +35,25 @@ export function AtashiVizhehModal({
     setSubmitting(true);
     setStatus(null);
 
-    const res = await purchaseAtashiVizhehSubscription({
-      user: authUser,
-      currentCoins: coins,
-    });
+    try {
+      const res = await purchaseAtashiVizhehSubscription({
+        user: authUser,
+        currentCoins: coins,
+      });
 
-    const seq = (status?.seq ?? 0) + 1;
-    setStatus({ ok: res.ok, messageFa: res.messageFa, seq });
+      const seq = (status?.seq ?? 0) + 1;
+      setStatus({ ok: res.ok, messageFa: res.messageFa, seq });
 
-    if (res.ok) {
-      onSubscriptionSuccess(res.nextCoins, res.newExpiresAtMs);
-      onSuccessSound?.();
+      if (res.ok) {
+        onSubscriptionSuccess(res.nextCoins, res.newExpiresAtMs);
+        onSuccessSound?.();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطای غیرمنتظره در پردازش خرید.';
+      setStatus({ ok: false, messageFa: msg, seq: (status?.seq ?? 0) + 1 });
+    } finally {
+      setSubmitting(false);
     }
-    setSubmitting(false);
   };
 
   const perksList = [

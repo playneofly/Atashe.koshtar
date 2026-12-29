@@ -574,10 +574,10 @@ export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onCl
                   {/* Readable weapon content */}
                   <div className="relative z-[2] shrink-0 flex flex-col gap-1 p-2 pb-1.5 w-full">
                     <div className="flex items-center justify-between gap-1">
-                      <div className="bg-white/94 rounded-lg px-1.5 py-0.5 border border-[#1A1820]/15 flex items-center gap-1 shrink-0 w-12 h-9 overflow-hidden">
+                      <div className="bg-gradient-to-br from-white/95 to-slate-100/90 rounded-xl px-1.5 py-0.5 border border-[#1A1820]/20 flex items-center justify-center shrink-0 w-20 h-13 sm:w-24 sm:h-14 overflow-hidden shadow-inner">
                         <WeaponPreviewImage itemId={item.id} cosmetics={cosmetics} className="w-full h-full object-contain" />
                         {grenadeCount > 0 && (
-                          <span className="text-[9px] font-black text-[#0652A3] tabular-nums">
+                          <span className="text-[9px] font-black text-[#0652A3] tabular-nums mr-1">
                             ×{toFaDigits(grenadeCount)}
                           </span>
                         )}

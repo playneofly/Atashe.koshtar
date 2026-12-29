@@ -75,13 +75,15 @@ service cloud.firestore {
     }
 
     function isValidVerifiedDoc(data, userId) {
-      return data.keys().hasAll(['uid', 'verified', 'expiresAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'verified', 'expiresAt', 'verifiedAt', 'verifiedBy', 'updatedAt'])
+      return data.keys().hasAll(['uid', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'verified', 'verifiedAt', 'verifiedBy', 'subExpiresAt', 'subSubscribedAt', 'expiresAt', 'updatedAt'])
         && data.uid == userId
-        && data.verified is bool
-        && (data.expiresAt == null || data.expiresAt is timestamp)
+        && (!('verified' in data) || data.verified is bool)
         && (!('verifiedAt' in data) || data.verifiedAt == null || (data.verifiedAt is int && data.verifiedAt >= 0))
-        && (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 128))
+        && (!('verifiedBy' in data) || data.verifiedBy == null || (data.verifiedBy is string && data.verifiedBy.size() <= 128))
+        && (!('subExpiresAt' in data) || data.subExpiresAt == null || data.subExpiresAt is timestamp)
+        && (!('subSubscribedAt' in data) || data.subSubscribedAt == null || (data.subSubscribedAt is int && data.subSubscribedAt >= 0))
+        && (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp)
         && data.updatedAt is int && data.updatedAt >= 0;
     }
 
@@ -164,23 +166,31 @@ service cloud.firestore {
         && isOwner(userId)
         && !isBanned(userId)
         && isValidVerifiedDoc(incoming(), userId)
-        && incoming().verified == true
-        && incoming().expiresAt is timestamp
+        && incoming().subExpiresAt is timestamp
         && exists(/databases/$(database)/documents/users/$(userId))
         && get(/databases/$(database)/documents/users/$(userId)).data.coins >= 350000
         && existsAfter(/databases/$(database)/documents/users/$(userId))
         && getAfter(/databases/$(database)/documents/users/$(userId)).data.coins
              == get(/databases/$(database)/documents/users/$(userId)).data.coins - 350000
+        && incoming().get('verified', false) == (resource != null ? existing().get('verified', false) : false)
+        && incoming().get('verifiedBy', '') == (resource != null ? existing().get('verifiedBy', '') : '')
+        && incoming().get('expiresAt', null) == (resource != null ? existing().get('expiresAt', null) : null)
         && (
-          !exists(/databases/$(database)/documents/verified/$(userId))
-          || (
-            existing().verified == true
-            && existing().expiresAt is timestamp
-            && incoming().expiresAt == timestamp.date(existing().expiresAt.toMillis() + 30 * 24 * 60 * 60 * 1000)
+          (
+            (resource == null
+              || !('subExpiresAt' in existing())
+              || existing().subExpiresAt == null
+              || request.time >= existing().subExpiresAt)
+            && incoming().subExpiresAt >= request.time + duration.value(29, 'd')
+            && incoming().subExpiresAt <= request.time + duration.value(30, 'd') + duration.value(15, 'm')
           )
           || (
-            (existing().verified == false || request.time >= existing().expiresAt)
-            && incoming().expiresAt == timestamp.date(request.time.toMillis() + 30 * 24 * 60 * 60 * 1000)
+            resource != null
+            && ('subExpiresAt' in existing())
+            && existing().subExpiresAt is timestamp
+            && request.time < existing().subExpiresAt
+            && incoming().subExpiresAt >= existing().subExpiresAt + duration.value(29, 'd')
+            && incoming().subExpiresAt <= existing().subExpiresAt + duration.value(30, 'd') + duration.value(15, 'm')
           )
         )
       );
