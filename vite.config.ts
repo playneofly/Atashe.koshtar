@@ -30,6 +30,68 @@ export default defineConfig(() => {
           }
         },
       },
+      // Automatically scans all built JS/CSS chunks, 3D models, and assets at build time
+      // to generate preload-manifest.json for the preload screen.
+      {
+        name: 'generate-preload-manifest',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distDir = path.resolve(rootDir, 'dist');
+          if (!fs.existsSync(distDir)) return;
+
+          const assets: Array<{ path: string; size: number }> = [];
+
+          // 1. Scan emitted chunks in dist/assets
+          const assetsDir = path.resolve(distDir, 'assets');
+          if (fs.existsSync(assetsDir)) {
+            for (const file of fs.readdirSync(assetsDir)) {
+              if (file.endsWith('.map')) continue;
+              const full = path.join(assetsDir, file);
+              assets.push({ path: '/assets/' + file, size: fs.statSync(full).size });
+            }
+          }
+
+          // 2. Scan all models in dist/models or public/models
+          function scan(dir: string, prefix: string) {
+            if (!fs.existsSync(dir)) return;
+            for (const file of fs.readdirSync(dir)) {
+              const full = path.join(dir, file);
+              const stat = fs.statSync(full);
+              if (stat.isDirectory()) {
+                scan(full, prefix + '/' + file);
+              } else {
+                assets.push({ path: prefix + '/' + file, size: stat.size });
+              }
+            }
+          }
+          scan(path.resolve(distDir, 'models'), '/models');
+
+          // 3. Static icons
+          for (const icon of ['/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png', '/apple-touch-icon.png', '/manifest.webmanifest']) {
+            const full = path.resolve(distDir, icon.slice(1));
+            if (fs.existsSync(full)) {
+              assets.push({ path: icon, size: fs.statSync(full).size });
+            }
+          }
+
+          assets.sort((a, b) => a.path.localeCompare(b.path));
+
+          // Save dist/preload-manifest.json
+          fs.writeFileSync(
+            path.resolve(distDir, 'preload-manifest.json'),
+            JSON.stringify(assets, null, 2),
+            'utf8'
+          );
+
+          // Update public/preload-manifest.json
+          fs.writeFileSync(
+            path.resolve(rootDir, 'public/preload-manifest.json'),
+            JSON.stringify(assets, null, 2),
+            'utf8'
+          );
+        },
+      },
     ],
     build: {
       chunkSizeWarningLimit: 900,

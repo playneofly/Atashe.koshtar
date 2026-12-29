@@ -10,25 +10,14 @@ const AdminPanelRoute = lazy(() =>
   import('./components/AdminPanelRoute.tsx').then((m) => ({ default: m.AdminPanelRoute })),
 );
 
-// Quietly unregister any legacy Workbox service worker caches so deploys stay fresh
+// Register versioned Service Worker for instant offline cache and asset management
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener(
     'load',
     () => {
-      navigator.serviceWorker
-        .getRegistrations()
-        .then((regs) => {
-          for (const reg of regs) {
-            void reg.unregister();
-          }
-        })
-        .catch(() => {});
-      if ('caches' in window) {
-        caches
-          .keys()
-          .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
-          .catch(() => {});
-      }
+      navigator.serviceWorker.register('/sw.js').catch((err) => {
+        console.warn('SW registration warning:', err);
+      });
     },
     { once: true },
   );
@@ -74,22 +63,38 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, { hasError: b
 
 const isWeaponShowcase =
   typeof window !== 'undefined' && window.location.search.includes('weaponShowcase=');
+
 const isAdminRoute =
   typeof window !== 'undefined' &&
   window.location.pathname.replace(/\/+$/, '') === '/animoitempookkkepanlecoiner';
 
-createRoot(document.getElementById('root')!).render(
-  <RootErrorBoundary>
-    {isAdminRoute ? (
-      <Suspense fallback={<div className="fixed inset-0 bg-[#0f172a]" />}>
-        <AdminPanelRoute />
-      </Suspense>
-    ) : isWeaponShowcase ? (
-      <Suspense fallback={null}>
-        <WeaponShowcaseView />
-      </Suspense>
-    ) : (
-      <App />
-    )}
-  </RootErrorBoundary>,
-);
+async function mountApp() {
+  if (typeof window !== 'undefined' && (window as unknown as { __PRELOAD_PROMISE__?: Promise<void> }).__PRELOAD_PROMISE__) {
+    try {
+      await (window as unknown as { __PRELOAD_PROMISE__?: Promise<void> }).__PRELOAD_PROMISE__;
+    } catch {
+      // Non-fatal, mount regardless
+    }
+  }
+
+  const container = document.getElementById('root');
+  if (!container) return;
+
+  createRoot(container).render(
+    <RootErrorBoundary>
+      {isAdminRoute ? (
+        <Suspense fallback={<div className="fixed inset-0 bg-[#0f172a]" />}>
+          <AdminPanelRoute />
+        </Suspense>
+      ) : isWeaponShowcase ? (
+        <Suspense fallback={null}>
+          <WeaponShowcaseView />
+        </Suspense>
+      ) : (
+        <App />
+      )}
+    </RootErrorBoundary>,
+  );
+}
+
+void mountApp();

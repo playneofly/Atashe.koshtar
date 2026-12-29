@@ -1,0 +1,298 @@
+[
+  {
+    "path": "/apple-touch-icon.png",
+    "size": 7647
+  },
+  {
+    "path": "/assets/AdminPanelRoute-eg1fvtAi.js",
+    "size": 55145
+  },
+  {
+    "path": "/assets/arsenal-DzrQXWAR.js",
+    "size": 29888
+  },
+  {
+    "path": "/assets/AtashiVizhehModal-CHqBNZzh.js",
+    "size": 12431
+  },
+  {
+    "path": "/assets/BanScreen-D1_F6m2y.js",
+    "size": 3566
+  },
+  {
+    "path": "/assets/BuyMenu-GcFX-y2E.js",
+    "size": 27448
+  },
+  {
+    "path": "/assets/CoinShopModal-BQAwbMMW.js",
+    "size": 8360
+  },
+  {
+    "path": "/assets/cosmetics-pgu9NihR.js",
+    "size": 26735
+  },
+  {
+    "path": "/assets/EmberDragonModal-IxTR0rKT.js",
+    "size": 17934
+  },
+  {
+    "path": "/assets/engine-ejzZ0WBZ.js",
+    "size": 245389
+  },
+  {
+    "path": "/assets/EquipmentModal-DNWbZrHK.js",
+    "size": 32521
+  },
+  {
+    "path": "/assets/firebase-vendor-D4bVCNFF.js",
+    "size": 759653
+  },
+  {
+    "path": "/assets/GalaxyDrawModal-CcdpT5zb.js",
+    "size": 14365
+  },
+  {
+    "path": "/assets/Hud-8Mk4Tbma.js",
+    "size": 42240
+  },
+  {
+    "path": "/assets/icons-vendor-CzjVCkhu.js",
+    "size": 37779
+  },
+  {
+    "path": "/assets/index-BdFru6pX.css",
+    "size": 93610
+  },
+  {
+    "path": "/assets/index-rrvJI2fi.js",
+    "size": 392536
+  },
+  {
+    "path": "/assets/map-BYoRsNze.js",
+    "size": 30571
+  },
+  {
+    "path": "/assets/MissionsModal-DslAUSEk.js",
+    "size": 8888
+  },
+  {
+    "path": "/assets/Modals-CltsM48B.js",
+    "size": 53006
+  },
+  {
+    "path": "/assets/OnlineLobbyView-CQyJRrx7.js",
+    "size": 28218
+  },
+  {
+    "path": "/assets/OnlineModal-CK1Wva6O.js",
+    "size": 5393
+  },
+  {
+    "path": "/assets/react-vendor-BvKcG6WG.js",
+    "size": 403695
+  },
+  {
+    "path": "/assets/RedeemModal-DQg5f4Ht.js",
+    "size": 6553
+  },
+  {
+    "path": "/assets/rolldown-runtime-BLXQ4ufn.js",
+    "size": 779
+  },
+  {
+    "path": "/assets/settings-BfVJVscU.js",
+    "size": 2985
+  },
+  {
+    "path": "/assets/subscriptionService-JOJfl1GM.js",
+    "size": 5133
+  },
+  {
+    "path": "/assets/three-vendor-Cu6TlUAy.js",
+    "size": 759298
+  },
+  {
+    "path": "/assets/WeaponShowcaseView-duOikhdb.js",
+    "size": 14034
+  },
+  {
+    "path": "/icon.svg",
+    "size": 909
+  },
+  {
+    "path": "/manifest.webmanifest",
+    "size": 862
+  },
+  {
+    "path": "/models/characters/Punk.bin",
+    "size": 934144
+  },
+  {
+    "path": "/models/characters/Punk.gltf",
+    "size": 634565
+  },
+  {
+    "path": "/models/characters/Swat.bin",
+    "size": 1209756
+  },
+  {
+    "path": "/models/characters/Swat.gltf",
+    "size": 634726
+  },
+  {
+    "path": "/models/guns/AssaultRifle_1.fbx",
+    "size": 36748
+  },
+  {
+    "path": "/models/guns/AssaultRifle_2.fbx",
+    "size": 39388
+  },
+  {
+    "path": "/models/guns/AssaultRifle_5.fbx",
+    "size": 38188
+  },
+  {
+    "path": "/models/guns/AssaultRifle2_1.fbx",
+    "size": 52108
+  },
+  {
+    "path": "/models/guns/AssaultRifle2_2.fbx",
+    "size": 48476
+  },
+  {
+    "path": "/models/guns/AssaultRifle2_3.fbx",
+    "size": 46940
+  },
+  {
+    "path": "/models/guns/AssaultRifle2_4.fbx",
+    "size": 40892
+  },
+  {
+    "path": "/models/guns/Bullpup_1.fbx",
+    "size": 48748
+  },
+  {
+    "path": "/models/guns/Bullpup_2.fbx",
+    "size": 47196
+  },
+  {
+    "path": "/models/guns/Bullpup_3.fbx",
+    "size": 49852
+  },
+  {
+    "path": "/models/guns/Grip.fbx",
+    "size": 23916
+  },
+  {
+    "path": "/models/guns/Pistol_1.fbx",
+    "size": 36428
+  },
+  {
+    "path": "/models/guns/Pistol_2.fbx",
+    "size": 37356
+  },
+  {
+    "path": "/models/guns/Pistol_3.fbx",
+    "size": 40956
+  },
+  {
+    "path": "/models/guns/Pistol_4.fbx",
+    "size": 37628
+  },
+  {
+    "path": "/models/guns/Pistol_5.fbx",
+    "size": 31724
+  },
+  {
+    "path": "/models/guns/Pistol_6.fbx",
+    "size": 42348
+  },
+  {
+    "path": "/models/guns/Revolver_3.fbx",
+    "size": 39612
+  },
+  {
+    "path": "/models/guns/Scope_1.fbx",
+    "size": 22636
+  },
+  {
+    "path": "/models/guns/Scope_2.fbx",
+    "size": 24348
+  },
+  {
+    "path": "/models/guns/Shotgun_1.fbx",
+    "size": 36876
+  },
+  {
+    "path": "/models/guns/Shotgun_3.fbx",
+    "size": 33564
+  },
+  {
+    "path": "/models/guns/Shotgun_SawedOff.fbx",
+    "size": 33948
+  },
+  {
+    "path": "/models/guns/Shotgun_ShortStock.fbx",
+    "size": 39756
+  },
+  {
+    "path": "/models/guns/Silencer_1.fbx",
+    "size": 18316
+  },
+  {
+    "path": "/models/guns/Silencer_2.fbx",
+    "size": 23724
+  },
+  {
+    "path": "/models/guns/Silencer_long.fbx",
+    "size": 18444
+  },
+  {
+    "path": "/models/guns/SniperRifle_1.fbx",
+    "size": 40332
+  },
+  {
+    "path": "/models/guns/SniperRifle_2.fbx",
+    "size": 46588
+  },
+  {
+    "path": "/models/guns/SniperRifle_5.fbx",
+    "size": 46284
+  },
+  {
+    "path": "/models/guns/SniperRifle_6.fbx",
+    "size": 38860
+  },
+  {
+    "path": "/models/guns/Stock.fbx",
+    "size": 16956
+  },
+  {
+    "path": "/models/guns/SubmachineGun_1.fbx",
+    "size": 31964
+  },
+  {
+    "path": "/models/guns/SubmachineGun_2.fbx",
+    "size": 34204
+  },
+  {
+    "path": "/models/guns/SubmachineGun_3.fbx",
+    "size": 37612
+  },
+  {
+    "path": "/models/guns/SubmachineGun_4.fbx",
+    "size": 30956
+  },
+  {
+    "path": "/models/guns/SubmachineGun_5.fbx",
+    "size": 34988
+  },
+  {
+    "path": "/pwa-192x192.png",
+    "size": 8352
+  },
+  {
+    "path": "/pwa-512x512.png",
+    "size": 28106
+  }
+]

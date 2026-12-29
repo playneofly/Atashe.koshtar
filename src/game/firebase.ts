@@ -1,4 +1,4 @@
-import type { Auth, ConfirmationResult, GoogleAuthProvider, RecaptchaVerifier, User } from 'firebase/auth';
+import type { Auth, GoogleAuthProvider, User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
   AppAuthUser,
@@ -7,17 +7,6 @@ import {
   mapFirebaseAuthErrorFa,
   withTimeout,
 } from './authHelpers';
-import {
-  CfApiError,
-  cfLogin,
-  cfLogout,
-  cfMe,
-  cfRegister,
-  hasCfSessionToken,
-  isCfApiHost,
-  setCfSessionToken,
-  type CfAuthUser,
-} from './cfApi';
 import { ensureCloudflareProxyReady, isCloudflareProxyActive } from './cfProxy';
 import { GAME_CONFIG } from './config';
 
@@ -28,70 +17,6 @@ let authPromise: Promise<Auth> | null = null;
 let dbPromise: Promise<Firestore> | null = null;
 let googleProviderInstance: GoogleAuthProvider | null = null;
 let persistencePromise: Promise<void> | null = null;
-let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
-let activeRecaptchaContainerId: string | null = null;
-
-const cfAuthListeners = new Set<(user: User | null) => void>();
-
-function notifyCfAuthListeners(user: User | null): void {
-  for (const listener of cfAuthListeners) {
-    try {
-      listener(user);
-    } catch {
-      // ignore listener errors
-    }
-  }
-}
-
-function toCompatFirebaseUser(cfUser: CfAuthUser): User {
-  const providerId =
-    cfUser.provider === 'google'
-      ? 'google.com'
-      : cfUser.provider === 'phone'
-        ? 'phone'
-        : 'password';
-  return {
-    uid: cfUser.uid,
-    email: cfUser.email,
-    displayName: cfUser.displayName,
-    photoURL: cfUser.photoURL,
-    phoneNumber: null,
-    emailVerified: Boolean(cfUser.isVerified),
-    isAnonymous: false,
-    providerData: [
-      {
-        providerId,
-        uid: cfUser.email || cfUser.uid,
-        displayName: cfUser.displayName,
-        email: cfUser.email,
-        phoneNumber: null,
-        photoURL: cfUser.photoURL,
-      },
-    ],
-  } as unknown as User;
-}
-
-function mapCfErrorToFirebaseCode(err: CfApiError): string {
-  switch (err.code) {
-    case 'invalid_credentials':
-      return 'auth/invalid-credential';
-    case 'email_exists':
-      return 'auth/email-already-in-use';
-    case 'weak_password':
-      return 'auth/weak-password';
-    case 'invalid_email':
-      return 'auth/invalid-email';
-    case 'user_banned':
-      return 'auth/user-disabled';
-    case 'rate_limited':
-      return 'auth/too-many-requests';
-    case 'network_error':
-    case 'timeout':
-      return 'auth/network-request-failed';
-    default:
-      return err.code;
-  }
-}
 
 async function getFirebaseApp() {
   if (!appPromise) {
@@ -152,7 +77,6 @@ export function detectUserProvider(user: User, fallback: AuthProviderKind = 'ema
   const providers = user.providerData?.map((p) => p?.providerId) ?? [];
   if (providers.includes('google.com')) return 'google';
   if (providers.includes('password')) return 'email';
-  if (providers.includes('phone')) return 'phone';
   return fallback;
 }
 
@@ -161,7 +85,7 @@ export function toAppAuthUser(user: User, fallbackProvider: AuthProviderKind = '
   const emailName = user.email ? user.email.split('@')[0] : '';
   return {
     uid: user.uid,
-    displayName: user.displayName?.trim() || emailName || user.phoneNumber || 'بازیکن',
+    displayName: user.displayName?.trim() || emailName || 'بازیکن',
     email: user.email ?? null,
     photoURL: user.photoURL ?? null,
     provider,
@@ -197,44 +121,6 @@ function makeAuthError(err: unknown, isGoogleEmail: boolean): AuthActionError {
   return { code, isGoogleEmail, original: err };
 }
 
-export function clearPhoneRecaptcha(): void {
-  if (activeRecaptchaVerifier) {
-    try {
-      activeRecaptchaVerifier.clear();
-    } catch {
-      // ignore clear errors if DOM node already removed
-    }
-    activeRecaptchaVerifier = null;
-  }
-  if (activeRecaptchaContainerId && typeof document !== 'undefined') {
-    const container = document.getElementById(activeRecaptchaContainerId);
-    if (container) {
-      container.innerHTML = '';
-    }
-  }
-  activeRecaptchaContainerId = null;
-}
-
-async function createFreshRecaptchaVerifier(
-  auth: Auth,
-  authMod: typeof import('firebase/auth'),
-  containerId: string,
-): Promise<RecaptchaVerifier> {
-  clearPhoneRecaptcha();
-  const container = typeof document !== 'undefined' ? document.getElementById(containerId) : null;
-  if (!container) {
-    const err = new Error(`reCAPTCHA container #${containerId} not found`) as Error & { code?: string };
-    err.code = 'auth/missing-client-identifier';
-    throw err;
-  }
-  container.innerHTML = '';
-  const verifier = new authMod.RecaptchaVerifier(auth, containerId, { size: 'invisible' });
-  activeRecaptchaVerifier = verifier;
-  activeRecaptchaContainerId = containerId;
-  await verifier.render();
-  return verifier;
-}
-
 export async function signInWithGoogle(): Promise<User | null> {
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
   if (!googleProviderInstance) {
@@ -259,19 +145,6 @@ export async function signInWithGoogle(): Promise<User | null> {
 
 export async function signInWithEmail(email: string, password: string): Promise<User> {
   const cleanEmail = email.trim();
-  if (isCfApiHost()) {
-    try {
-      const res = await cfLogin({ email: cleanEmail, password });
-      const compat = toCompatFirebaseUser(res.user);
-      notifyCfAuthListeners(compat);
-      return compat;
-    } catch (err) {
-      if (err instanceof CfApiError) {
-        throw { code: mapCfErrorToFirebaseCode(err), original: err };
-      }
-      throw err;
-    }
-  }
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
   try {
     const cred = await withTimeout(
@@ -306,19 +179,6 @@ export async function createAccountWithEmail(
 ): Promise<User> {
   const cleanName = name.trim();
   const cleanEmail = email.trim();
-  if (isCfApiHost()) {
-    try {
-      const res = await cfRegister({ email: cleanEmail, password, displayName: cleanName });
-      const compat = toCompatFirebaseUser(res.user);
-      notifyCfAuthListeners(compat);
-      return compat;
-    } catch (err) {
-      if (err instanceof CfApiError) {
-        throw { code: mapCfErrorToFirebaseCode(err), original: err };
-      }
-      throw err;
-    }
-  }
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
   try {
     const cred = await withTimeout(
@@ -359,58 +219,22 @@ export async function sendPasswordReset(email: string): Promise<void> {
   );
 }
 
-export async function sendPhoneSignInCode(
-  phoneNumber: string,
-  containerId: string,
-): Promise<ConfirmationResult> {
-  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
-  try {
-    const appVerifier = await createFreshRecaptchaVerifier(auth, authMod, containerId);
-    return await authMod.signInWithPhoneNumber(auth, phoneNumber, appVerifier);
-  } catch (err) {
-    console.error('[PhoneAuth] sendPhoneSignInCode failed:', err);
-    clearPhoneRecaptcha();
-    throw err;
-  }
+export function isCloudflareHost(): boolean {
+  if (typeof window === 'undefined' || typeof location === 'undefined') return false;
+  const host = location.hostname.toLowerCase();
+  return host.endsWith('.pages.dev') || host.includes('cloudflare');
 }
 
 export async function subscribeAuthState(cb: (user: User | null) => void): Promise<() => void> {
-  cfAuthListeners.add(cb);
-
-  if (isCfApiHost() && hasCfSessionToken()) {
-    void cfMe()
-      .then((res) => {
-        if (!cfAuthListeners.has(cb)) return;
-        cb(toCompatFirebaseUser(res.user));
-      })
-      .catch((err) => {
-        if (!cfAuthListeners.has(cb)) return;
-        if (err instanceof CfApiError && err.status === 401) {
-          setCfSessionToken(null);
-          cb(null);
-        }
-        // On network/timeout errors, preserve existing session token and avoid forced sign-out
-      });
-    return () => {
-      cfAuthListeners.delete(cb);
-    };
+  if (isCloudflareHost()) {
+    cb(null);
+    return () => {};
   }
-
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
-  const unsub = authMod.onAuthStateChanged(auth, cb);
-  return () => {
-    cfAuthListeners.delete(cb);
-    unsub();
-  };
+  return authMod.onAuthStateChanged(auth, cb);
 }
 
 export async function logoutUser(): Promise<void> {
-  if (isCfApiHost() || hasCfSessionToken()) {
-    await cfLogout().catch(() => {
-      setCfSessionToken(null);
-    });
-    notifyCfAuthListeners(null);
-  }
   try {
     const [auth, authMod] = await Promise.all([
       withTimeout(getFirebaseAuth(), 2500, 'auth-init-logout'),
@@ -423,7 +247,7 @@ export async function logoutUser(): Promise<void> {
 }
 
 export { detectInAppBrowser, mapFirebaseAuthErrorFa };
-export type { AppAuthUser, AuthProviderKind, ConfirmationResult, User };
+export type { AppAuthUser, AuthProviderKind, User };
 
 export async function linkGoogleAccount(): Promise<User> {
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
@@ -435,19 +259,13 @@ export async function linkGoogleAccount(): Promise<User> {
   throw new Error('کاربر وارد نشده است');
 }
 
-export async function linkPhoneAccount(phoneNumber: string, containerId: string): Promise<ConfirmationResult> {
+export async function linkPhoneAccount(phoneNumber: string, containerId: string): Promise<any> {
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
   if (!auth.currentUser) {
     throw new Error('کاربر وارد نشده است');
   }
-  try {
-    const appVerifier = await createFreshRecaptchaVerifier(auth, authMod, containerId);
-    return await authMod.linkWithPhoneNumber(auth.currentUser, phoneNumber, appVerifier);
-  } catch (err) {
-    console.error('[PhoneAuth] linkPhoneAccount failed:', err);
-    clearPhoneRecaptcha();
-    throw err;
-  }
+  const appVerifier = new authMod.RecaptchaVerifier(auth, containerId, { size: 'invisible' });
+  return authMod.linkWithPhoneNumber(auth.currentUser, phoneNumber, appVerifier);
 }
 
 export async function unlinkAccount(providerId: string): Promise<User> {
