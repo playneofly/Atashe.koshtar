@@ -30,26 +30,47 @@ export async function getRemainingSmsQuota(): Promise<number> {
   }
 }
 
-export async function subscribeRemainingSmsQuota(
+export function subscribeRemainingSmsQuota(
   onChange: (remaining: number) => void,
-): Promise<() => void> {
-  const db = await getFirebaseDb();
-  const ref = getQuotaRef(db);
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (!snap.exists()) {
-        onChange(SMS_DAILY_LIMIT);
-        return;
-      }
-      const data = snap.data();
-      const used = typeof data.used === 'number' && Number.isFinite(data.used) ? Math.max(0, Math.floor(data.used)) : 0;
-      onChange(Math.max(0, SMS_DAILY_LIMIT - used));
-    },
-    () => {
-      // Ignore transient listener errors; caller keeps last known value
-    },
-  );
+): () => void {
+  let disposed = false;
+  let unsub: (() => void) | null = null;
+
+  void getFirebaseDb()
+    .then((db) => {
+      if (disposed) return;
+      const ref = getQuotaRef(db);
+      unsub = onSnapshot(
+        ref,
+        (snap) => {
+          if (disposed) return;
+          if (!snap.exists()) {
+            onChange(SMS_DAILY_LIMIT);
+            return;
+          }
+          const data = snap.data();
+          const used =
+            typeof data.used === 'number' && Number.isFinite(data.used)
+              ? Math.max(0, Math.floor(data.used))
+              : 0;
+          onChange(Math.max(0, SMS_DAILY_LIMIT - used));
+        },
+        () => {
+          // Ignore transient listener errors; caller keeps last known value
+        },
+      );
+    })
+    .catch(() => {
+      // Ignore init errors; caller keeps last known value
+    });
+
+  return () => {
+    disposed = true;
+    if (unsub) {
+      unsub();
+      unsub = null;
+    }
+  };
 }
 
 export interface ConsumeSmsQuotaResult {
