@@ -99,26 +99,32 @@ class SharedPreviewRenderer {
 
   constructor() {
     this.isMobile = isMobileViewport();
+    const rendererOpts: THREE.WebGLRendererParameters = {
+      antialias: !this.isMobile,
+      alpha: true,
+      powerPreference: 'low-power',
+      preserveDrawingBuffer: true,
+    };
+    try {
+      this.renderer = new THREE.WebGLRenderer(rendererOpts);
+    } catch {
+      this.renderer = new THREE.WebGLRenderer({
+        ...rendererOpts,
+        antialias: false,
+      });
+    }
     this.isSoftwareGl = (() => {
       try {
-        const gl = document.createElement('canvas').getContext('webgl2');
+        const gl = this.renderer.getContext();
         if (!gl) return true;
         const ext = gl.getExtension('WEBGL_debug_renderer_info');
         const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
         const gpu = String(gl.getParameter(param));
-        gl.getExtension('WEBGL_lose_context')?.loseContext();
         return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
       } catch {
         return true;
       }
     })();
-
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && !this.isMobile,
-      alpha: true,
-      powerPreference: 'low-power',
-      preserveDrawingBuffer: true,
-    });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.24;

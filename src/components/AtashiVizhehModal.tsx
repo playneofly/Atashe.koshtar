@@ -37,7 +37,7 @@ export function AtashiVizhehModal({
   const PRICE = 350000;
 
   const handlePurchase = async () => {
-    if (submitting || !authUser || authUser.provider === 'guest') return;
+    if (submitting || isSubscribed || !authUser || authUser.provider === 'guest') return;
     setSubmitting(true);
     setStatus(null);
 
@@ -135,7 +135,7 @@ export function AtashiVizhehModal({
                 <span>مزایای انحصاری آتشی ویژه</span>
               </div>
               <h3 className="text-sm sm:text-base font-black">
-                {isSubscribed ? `اشتراک شما فعال است! (${toFaDigits(daysLeft)} روز باقی مانده)` : 'عضو باشگاه ویژه بازیکنان برتر شو'}
+                {isSubscribed ? `فعال، ${toFaDigits(daysLeft)} روز مانده` : 'عضو باشگاه ویژه بازیکنان برتر شو'}
               </h3>
             </div>
             {!isSubscribed && (
@@ -233,17 +233,21 @@ export function AtashiVizhehModal({
 
           <button
             type="button"
-            disabled={!canBuy || submitting}
+            disabled={!canBuy || submitting || isSubscribed}
             data-testid="btn-purchase-sub"
             onClick={() => void handlePurchase()}
-            className="comic-btn w-full py-3.5 px-4 rounded-2xl bg-[#FF4757] hover:bg-[#FF6B6B] disabled:opacity-55 disabled:cursor-not-allowed text-white text-sm sm:text-base font-black comic-outline-sm flex items-center justify-center gap-2 cursor-pointer"
+            className={`comic-btn w-full py-3.5 px-4 rounded-2xl disabled:cursor-not-allowed text-white text-sm sm:text-base font-black comic-outline-sm flex items-center justify-center gap-2 ${
+              isSubscribed
+                ? 'bg-[#1E8449] opacity-95'
+                : 'bg-[#FF4757] hover:bg-[#FF6B6B] disabled:opacity-55 cursor-pointer'
+            }`}
           >
             {submitting && <Loader2 className="w-5 h-5 animate-spin shrink-0" />}
             <span>
               {submitting
                 ? 'در حال پردازش...'
                 : isSubscribed
-                ? 'تمدید اشتراک آتشی ویژه (۳۵۰,۰۰۰ پوکه)'
+                ? `فعال، ${toFaDigits(daysLeft)} روز مانده`
                 : 'خرید اشتراک آتشی ویژه (۳۵۰,۰۰۰ پوکه)'}
             </span>
           </button>

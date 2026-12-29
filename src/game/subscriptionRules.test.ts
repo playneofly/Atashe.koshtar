@@ -129,16 +129,11 @@ function canBuySubscription(ctx: RuleCtx): { allow: boolean; reason?: string } {
     !isTimestamp(verifiedBefore.subExpiresAt) ||
     requestTimeMs >= verifiedBefore.subExpiresAt.ms;
 
-  if (firstOrExpired) {
-    if (nextExpMs < requestTimeMs + 29 * DAY_MS || nextExpMs > requestTimeMs + 30 * DAY_MS + 15 * MIN_MS) {
-      return { allow: false, reason: 'first-expiry-out-of-range' };
-    }
-    return { allow: true };
+  if (!firstOrExpired) {
+    return { allow: false, reason: 'subscription-already-active' };
   }
-
-  const prevExpMs = (verifiedBefore!.subExpiresAt as TimestampLike).ms;
-  if (nextExpMs < prevExpMs + 29 * DAY_MS || nextExpMs > prevExpMs + 30 * DAY_MS + 15 * MIN_MS) {
-    return { allow: false, reason: 'renew-expiry-out-of-range' };
+  if (nextExpMs < requestTimeMs + 29 * DAY_MS || nextExpMs > requestTimeMs + 30 * DAY_MS + 15 * MIN_MS) {
+    return { allow: false, reason: 'first-expiry-out-of-range' };
   }
   return { allow: true };
 }
@@ -214,7 +209,7 @@ assert.equal(
   'legacy expiresAt doc should pass without touching expiresAt',
 );
 
-// 5. Active renewal adds 30 days on top of subExpiresAt
+// 5. Active subscription CANNOT be purchased again
 const existingActiveExp = now + 12 * DAY_MS;
 assert.equal(
   canBuySubscription({
@@ -223,8 +218,18 @@ assert.equal(
     verifiedBefore: { uid, subExpiresAt: ts(existingActiveExp), subSubscribedAt: now - 18 * DAY_MS, updatedAt: now - 18 * DAY_MS },
     verifiedWritePatch: { ...validPatch, subExpiresAt: ts(existingActiveExp + 30 * DAY_MS) }, merge: true,
   }).allow,
-  true,
-  'renewing active subscription adds 30 days',
+  false,
+  'buying while subscription is active must be rejected',
+);
+assert.equal(
+  canBuySubscription({
+    authUid: uid, requestTimeMs: now, userId: uid,
+    userBefore: baseUser, userAfter: userAfterOk,
+    verifiedBefore: { uid, subExpiresAt: ts(existingActiveExp), subSubscribedAt: now - 18 * DAY_MS, updatedAt: now - 18 * DAY_MS },
+    verifiedWritePatch: validPatch, merge: true,
+  }).allow,
+  false,
+  'overwriting active subscription with now+30d must also be rejected',
 );
 
 // 6. Expired renewal starts from now + 30 days
@@ -314,4 +319,4 @@ assert.equal(
   'large future skew (+20m) should be rejected',
 );
 
-console.log('PASS: all 13 subscription firestore.rules tests passed.');
+console.log('PASS: all 14 subscription firestore.rules tests passed.');

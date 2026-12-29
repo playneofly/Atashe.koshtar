@@ -154,7 +154,6 @@ export async function purchaseAtashiVizhehSubscription(params: {
         const now = Date.now();
         const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
 
-        let baseExpiry = now;
         const existingData = verifiedSnap.exists() ? (verifiedSnap.data() as Record<string, unknown>) : null;
         if (existingData) {
           const rawExp = existingData.subExpiresAt as
@@ -169,11 +168,15 @@ export async function purchaseAtashiVizhehSubscription(params: {
             existingExp = rawExp;
           }
           if (existingExp > now) {
-            baseExpiry = existingExp;
+            const left = calculateDaysLeft(existingExp, now);
+            throw new PurchaseCodedError(
+              'already-active',
+              `اشتراک شما فعال است (${left} روز مانده) و تا پایان دوره امکان خرید مجدد وجود ندارد.`,
+            );
           }
         }
 
-        const newExpiresAtMs = baseExpiry + thirtyDaysMs;
+        const newExpiresAtMs = now + thirtyDaysMs;
         const expiresAtTimestamp = fsMod.Timestamp.fromMillis(newExpiresAtMs);
 
         tx.update(userRef, {

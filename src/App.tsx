@@ -1,8 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Award, BadgeCheck, Crosshair, Flame, LogOut, Play, Plus, Settings, Sliders, Target, Users, WifiOff } from 'lucide-react';
-import { EmberDragonBanner } from './components/EmberDragonBanner';
-import { GalaxyDrawBanner } from './components/GalaxyDrawBanner';
-import { ArenaTitleEmblem, PookehIcon } from './components/Icons';
+import { MenuPromoCarousel } from './components/MenuPromoCarousel';
+import { PookehIcon } from './components/Icons';
 import { SubscriptionSettingsModal } from './components/SubscriptionSettingsModal';
 import {
   getReplacedMissionsToday,
@@ -318,6 +317,8 @@ export default function App() {
   );
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [webglLost, setWebglLost] = useState(false);
+  const [engineError, setEngineError] = useState<string | null>(null);
+  const [engineRetryKey, setEngineRetryKey] = useState(0);
 
   const authUserRef = useRef<AppAuthUser | null>(authUser);
   const profileRef = useRef<ProfileStats>(profile);
@@ -801,55 +802,75 @@ export default function App() {
       });
     };
 
-    void import('./game/engine').then(({ FpsEngine: EngineCtor }) => {
-      if (cancelled || !mountRef.current) return;
-      const engine = new EngineCtor(
-        el,
-        settingsRef.current,
-        (snap) => {
-          if (engineRef.current) mapRef.current = engineRef.current.getArenaMap();
-          modeRef.current = snap.mode;
-          setHud(snap);
-        },
-        (nextProfile, persistCloud) => {
-          setProfile(nextProfile);
-          profileRef.current = nextProfile;
-          if (persistCloud) {
-            gameplayDirtyCloudRef.current = false;
-            void flushCloudSave({ profile: nextProfile, cosmetics: cosmeticsRef.current });
-          } else {
-            gameplayDirtyCloudRef.current = true;
-            persistUidLocal(
-              nextProfile,
-              cosmeticsRef.current,
-              settingsRef.current.favoriteLoadoutId,
-              authUserRef.current?.provider !== 'guest',
-            );
-          }
-        },
-        false,
-        cosmeticsRef.current,
-        handleMissionEvt,
-        (lost) => setWebglLost(lost),
-      );
-      engine.setProfile(profileRef.current);
-      engine.setCosmetics(cosmeticsRef.current);
-      engine.setAuthLocked(authUserRef.current === null || bannedRef.current);
-      engine.setShopOpen(shopOpenRef.current);
-      createdEngine = engine;
-      engineRef.current = engine;
-      (el as HTMLElement & { __fpsEngine?: FpsEngine }).__fpsEngine = engine;
-      mapRef.current = engine.getArenaMap();
+    setEngineError(null);
+    setWebglLost(false);
+    void import('./game/engine')
+      .then(({ FpsEngine: EngineCtor }) => {
+        if (cancelled || !mountRef.current) return;
+        try {
+          const engine = new EngineCtor(
+            el,
+            settingsRef.current,
+            (snap) => {
+              if (engineRef.current) mapRef.current = engineRef.current.getArenaMap();
+              modeRef.current = snap.mode;
+              setHud(snap);
+            },
+            (nextProfile, persistCloud) => {
+              setProfile(nextProfile);
+              profileRef.current = nextProfile;
+              if (persistCloud) {
+                gameplayDirtyCloudRef.current = false;
+                void flushCloudSave({ profile: nextProfile, cosmetics: cosmeticsRef.current });
+              } else {
+                gameplayDirtyCloudRef.current = true;
+                persistUidLocal(
+                  nextProfile,
+                  cosmeticsRef.current,
+                  settingsRef.current.favoriteLoadoutId,
+                  authUserRef.current?.provider !== 'guest',
+                );
+              }
+            },
+            false,
+            cosmeticsRef.current,
+            handleMissionEvt,
+            (lost) => setWebglLost(lost),
+            (fatalMsg) => setEngineError(fatalMsg),
+          );
+          engine.setProfile(profileRef.current);
+          engine.setCosmetics(cosmeticsRef.current);
+          engine.setAuthLocked(authUserRef.current === null || bannedRef.current);
+          engine.setShopOpen(shopOpenRef.current);
+          createdEngine = engine;
+          engineRef.current = engine;
+          (el as HTMLElement & { __fpsEngine?: FpsEngine }).__fpsEngine = engine;
+          mapRef.current = engine.getArenaMap();
+          setEngineError(null);
 
-      if (netRef.current) {
-        wireEngineOnlineCallbacks(netRef.current);
-      }
-      if (pendingStartMapRef.current) {
-        const queuedMap = pendingStartMapRef.current;
-        pendingStartMapRef.current = null;
-        engine.startMatch(queuedMap);
-      }
-    });
+          if (netRef.current) {
+            wireEngineOnlineCallbacks(netRef.current);
+          }
+          if (pendingStartMapRef.current) {
+            const queuedMap = pendingStartMapRef.current;
+            pendingStartMapRef.current = null;
+            engine.startMatch(queuedMap);
+          }
+        } catch (err) {
+          console.error('FpsEngine init failed:', err);
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!cancelled) {
+            setEngineError(msg || 'خطا در راه‌اندازی گرافیک سه‌بعدی (WebGL)');
+          }
+        }
+      })
+      .catch((err) => {
+        console.error('FpsEngine module load failed:', err);
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!cancelled) {
+          setEngineError(msg || 'خطا در بارگذاری موتور سه‌بعدی بازی');
+        }
+      });
 
     return () => {
       cancelled = true;
@@ -857,6 +878,12 @@ export default function App() {
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engineRetryKey]);
+
+  const handleRetryEngine = useCallback(() => {
+    setEngineError(null);
+    setWebglLost(false);
+    setEngineRetryKey((k) => k + 1);
   }, []);
 
   const closeAllOverlays = useCallback(() => {
@@ -1912,6 +1939,8 @@ export default function App() {
     void enterFullscreenAndLandscape();
     if (engineRef.current) {
       engineRef.current.startMatch(settings.mapId);
+    } else if (engineError) {
+      showTransientCloudNotice('خطا در گرافیک سه‌بعدی؛ روی تلاش مجدد بزنید.', 2800);
     } else {
       pendingStartMapRef.current = settings.mapId;
       showTransientCloudNotice('در حال آماده‌سازی نقشه سه‌بعدی...', 2400);
@@ -1920,31 +1949,76 @@ export default function App() {
 
   return (
     <main
-      className="fixed inset-0 w-full h-[100dvh] overflow-hidden overscroll-none bg-[#4FC3F7]"
+      className="fixed inset-0 w-full h-[100dvh] overflow-hidden overscroll-none bg-[#070D19]"
       style={{ touchAction: 'none', userSelect: 'none' }}
       dir="rtl"
       onContextMenu={(e) => e.preventDefault()}
     >
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {webglLost && (
+      {engineError && (
         <div
           dir="rtl"
           role="alert"
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-[#1A1820]/90 p-4 text-center"
+          data-testid="engine-error-overlay"
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-[#070D19]/92 backdrop-blur-md p-4 text-center"
         >
-          <div className="comic-box-lg bg-[#FFFDF2] text-[#1A1820] rounded-3xl max-w-sm w-full p-5 flex flex-col gap-3">
-            <h2 className="text-lg font-black text-[#D63031]">تصویر بازی موقتاً قطع شد</h2>
-            <p className="text-xs font-bold leading-relaxed text-[#2D3436]">
-              گرافیک دستگاه موقتاً از دسترس خارج شد. لطفاً چند لحظه صبر کنید تا تصویر به‌صورت خودکار بازیابی شود یا صفحه را تازه‌سازی کنید.
+          <div className="rounded-3xl bg-[#0D1629]/95 border border-[#FF5722]/45 shadow-[0_18px_48px_rgba(0,0,0,0.65)] max-w-sm w-full p-5 flex flex-col gap-3 text-white">
+            <h2 className="text-base sm:text-lg font-black text-[#FF6B6B]">خطا در راه‌اندازی گرافیک سه‌بعدی</h2>
+            <p className="text-xs font-bold leading-relaxed text-slate-300">
+              نمایشگر سه‌بعدی (WebGL) نتوانست اجرا شود. لطفاً دوباره تلاش کنید.
             </p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="comic-btn py-2.5 px-4 rounded-2xl bg-[#2ED573] text-white text-sm font-black cursor-pointer"
-            >
-              تازه‌سازی صفحه
-            </button>
+            <div className="text-[11px] font-mono bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-orange-200 break-words" dir="ltr">
+              {engineError}
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="btn-retry-engine"
+                onClick={handleRetryEngine}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#FF5722] to-[#FF4757] hover:from-[#FF6B35] hover:to-[#FF5E6C] text-white text-sm font-black cursor-pointer shadow-lg"
+              >
+                تلاش مجدد
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-black cursor-pointer"
+              >
+                بارگذاری مجدد
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {webglLost && !engineError && (
+        <div
+          dir="rtl"
+          role="alert"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-[#070D19]/90 backdrop-blur-md p-4 text-center"
+        >
+          <div className="rounded-3xl bg-[#0D1629]/95 border border-[#FF9F43]/45 shadow-[0_18px_48px_rgba(0,0,0,0.65)] max-w-sm w-full p-5 flex flex-col gap-3 text-white">
+            <h2 className="text-lg font-black text-[#FF9F43]">تصویر بازی موقتاً قطع شد</h2>
+            <p className="text-xs font-bold leading-relaxed text-slate-300">
+              گرافیک دستگاه موقتاً از دسترس خارج شد. می‌توانید صبر کنید تا خودکار برگردد یا دوباره تلاش کنید.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleRetryEngine}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#FF5722] to-[#FF9F43] text-white text-sm font-black cursor-pointer"
+              >
+                تلاش مجدد
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="py-2.5 px-4 rounded-xl bg-white/10 border border-white/15 text-white text-xs font-black cursor-pointer"
+              >
+                تازه‌سازی
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1965,24 +2039,35 @@ export default function App() {
         />
       )}
 
-      {/* Main Menu Overlay over live animated 3D background */}
+      {/* Main Menu Overlay — Night-Tactical Mobile Landscape over live 3D Character Stage */}
       {authStatus === 'signed_in' && !banInfo?.banned && hud.mode === 'title' && !anyModalOpen && !lobby && (
-        <div className="fixed inset-0 z-20 pointer-events-none">
-          {/* Top-Left: Account + Coins with '+' + Stacked Equal-Size Draw Banners */}
+        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between">
+          {/* Subtle top & side vignettes to ensure razor-sharp contrast over the 3D scene */}
           <div
-            dir="ltr"
-            className="fixed z-40 pointer-events-none flex flex-col items-start gap-1.5 sm:gap-2"
+            className="fixed inset-0 pointer-events-none"
             style={{
-              top: 'max(8px, env(safe-area-inset-top))',
-              left: 'max(8px, env(safe-area-inset-left))',
+              background:
+                'radial-gradient(ellipse at 50% 52%, transparent 30%, rgba(5,10,20,0.52) 100%), linear-gradient(180deg, rgba(6,11,22,0.72) 0%, transparent 24%, transparent 82%, rgba(6,11,22,0.55) 100%)',
+            }}
+            aria-hidden="true"
+          />
+
+          {/* TOP BAR: Single crisp non-overlapping glass row */}
+          <header
+            dir="rtl"
+            className="relative z-40 w-full flex items-center justify-between gap-2 pointer-events-none"
+            style={{
+              paddingTop: 'max(8px, env(safe-area-inset-top))',
+              paddingLeft: 'max(10px, env(safe-area-inset-left))',
+              paddingRight: 'max(10px, env(safe-area-inset-right))',
             }}
           >
-            {/* Account + Coins Row */}
-            <div dir="rtl" className="relative z-40 pointer-events-auto flex items-center gap-1.5 flex-wrap">
+            {/* Right cluster (RTL start): Profile chip + پوکه balance */}
+            <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 min-w-0">
               {authUser && (
                 <div
                   data-testid="menu-user-card"
-                  className="relative z-40 flex items-center gap-1.5 comic-box bg-[#FFFDF2]/95 text-[#1A1820] rounded-2xl pl-1.5 pr-2 py-1 shadow-lg max-w-[220px]"
+                  className="flex items-center gap-1.5 bg-[#0B1325]/75 backdrop-blur-md border border-white/12 text-white rounded-2xl pl-2.5 pr-1.5 py-1 shadow-[0_6px_20px_rgba(0,0,0,0.35)] min-w-0 max-w-[205px] sm:max-w-[260px]"
                 >
                   {authUser.photoURL && !avatarFailed ? (
                     <img
@@ -1990,73 +2075,57 @@ export default function App() {
                       alt={authUser.displayName ?? 'آواتار کاربر'}
                       onError={() => setAvatarFailed(true)}
                       referrerPolicy="no-referrer"
-                      className="w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 border-[#1A1820] object-cover shrink-0"
+                      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl object-cover shrink-0 border ${
+                        isSubscribed ? 'border-[#FF7043] shadow-[0_0_10px_rgba(255,87,34,0.45)]' : 'border-white/20'
+                      }`}
                     />
                   ) : (
-                    <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 border-[#1A1820] bg-[#4FC3F7] text-[#1A1820] flex items-center justify-center font-black text-[10px] shrink-0">
+                    <div
+                      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-[#FF5722] to-[#FF9F43] text-white flex items-center justify-center font-black text-xs shrink-0 border ${
+                        isSubscribed ? 'border-[#FFD54F]' : 'border-white/20'
+                      }`}
+                    >
                       {(authUser.displayName || 'ک').slice(0, 1)}
                     </div>
                   )}
-                  <span
-                    className={`text-[10px] sm:text-xs font-black truncate max-w-[82px] ${
-                      isSubscribed && subPerks.gradientName
-                        ? 'bg-gradient-to-r from-[#FF4757] via-[#FFA502] to-[#FF4757] bg-clip-text text-transparent'
-                        : ''
-                    }`}
-                  >
-                    {authUser.displayName || 'بازیکن'}
-                  </span>
-                  {accountVerified && (
-                    <span title="حساب تاییدشده (ادمین)" className="inline-flex items-center shrink-0">
-                      <BadgeCheck className="w-4 h-4 text-[#0EA5E9]" />
-                    </span>
-                  )}
-                  {isSubscribed && subPerks.fireTick && (
-                    <span title="اشتراک آتشی ویژه" className="inline-flex items-center shrink-0 text-[#FF4757]">
-                      <Flame className="w-4 h-4 fill-current text-[#FF4757] animate-pulse" />
-                    </span>
-                  )}
-                  {isSubscribed && (
-                    <button
-                      type="button"
-                      data-testid="btn-open-sub-settings"
-                      onClick={() => setSubSettingsOpen(true)}
-                      title="تنظیمات اشتراک آتشی ویژه"
-                      aria-label="تنظیمات اشتراک"
-                      style={{ touchAction: 'manipulation' }}
-                      className="relative z-50 pointer-events-auto comic-btn px-2 py-0.5 rounded-xl bg-gradient-to-r from-[#FF4757] to-[#FF6B6B] hover:from-[#FF6B6B] hover:to-[#FF4757] text-white flex items-center gap-1 text-[10px] font-black cursor-pointer shrink-0 shadow-sm"
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span
+                      className={`text-[11px] sm:text-xs font-black truncate max-w-[92px] sm:max-w-[132px] ${
+                        isSubscribed && subPerks.gradientName
+                          ? 'bg-gradient-to-r from-[#FF6B6B] via-[#FFD54F] to-[#FF6B35] bg-clip-text text-transparent'
+                          : 'text-white'
+                      }`}
                     >
-                      <Sliders className="w-3 h-3 text-[#FFD54F]" />
-                      <span>تنظیمات اشتراک</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-testid="btn-logout"
-                    onClick={handleRequestLogout}
-                    aria-label="خروج از حساب"
-                    title="خروج از حساب"
-                    style={{ touchAction: 'manipulation' }}
-                    className="relative z-50 pointer-events-auto comic-btn w-6 h-6 rounded-lg bg-[#FF5252] hover:bg-[#FF6B6B] text-white flex items-center justify-center cursor-pointer shrink-0"
-                  >
-                    <LogOut className="w-3 h-3 pointer-events-none" />
-                  </button>
+                      {authUser.displayName || 'بازیکن'}
+                    </span>
+                    {accountVerified && (
+                      <span title="حساب تاییدشده (ادمین)" className="inline-flex items-center shrink-0">
+                        <BadgeCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#38BDF8]" />
+                      </span>
+                    )}
+                    {isSubscribed && subPerks.fireTick && (
+                      <span title="اشتراک آتشی ویژه" className="inline-flex items-center shrink-0">
+                        <Flame className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-[#FF5722] text-[#FF9F43] animate-pulse" />
+                      </span>
+                    )}
+                  </div>
                 </div>
               )}
 
               {(isOffline || authUser?.provider === 'guest') && (
                 <span
                   data-testid="offline-badge"
-                  className="comic-box bg-[#FFF3CD]/95 text-[#7D4E00] px-2 py-0.5 rounded-xl inline-flex items-center gap-1 text-[10px] font-black shadow"
+                  className="bg-amber-500/20 border border-amber-400/35 text-amber-200 px-2 py-1 rounded-xl inline-flex items-center gap-1 text-[10px] font-black shrink-0 backdrop-blur-md"
                 >
                   <WifiOff className="w-3 h-3 shrink-0" />
-                  <span>{authUser?.provider === 'guest' ? 'مهمان' : 'آفلاین'}</span>
+                  <span className="hidden sm:inline">{authUser?.provider === 'guest' ? 'مهمان' : 'آفلاین'}</span>
                 </span>
               )}
 
-              <div className="inline-flex items-center gap-1">
+              {/* پوکه Balance + '+' button */}
+              <div className="flex items-center bg-[#0B1325]/75 backdrop-blur-md border border-white/12 rounded-2xl p-1 pl-1 gap-1 shadow-[0_6px_20px_rgba(0,0,0,0.35)] shrink-0">
                 <span
-                  className="comic-box bg-[#FFFDF2]/95 text-[#1A1820] px-2 py-1 rounded-2xl inline-flex items-center gap-1 text-[10px] sm:text-xs font-black tabular-nums"
+                  className="px-1.5 inline-flex items-center gap-1 text-[11px] sm:text-xs font-black text-[#FFD54F] tabular-nums"
                   data-testid="menu-coins"
                 >
                   <PookehIcon className="w-4 h-4 shrink-0" />
@@ -2065,49 +2134,95 @@ export default function App() {
                 <button
                   type="button"
                   data-testid="btn-open-coin-shop"
-                  aria-label="فروشگاه پوکه"
+                  aria-label="افزایش پوکه و فروشگاه"
+                  title="فروشگاه پوکه"
                   onClick={() => setCoinShopOpen(true)}
                   style={{ touchAction: 'manipulation' }}
-                  className="comic-btn h-7 px-2 rounded-xl bg-[#FFD54F] hover:bg-[#FFE082] text-[#1A1820] flex items-center justify-center gap-1 text-[10px] sm:text-xs font-black cursor-pointer shrink-0 whitespace-nowrap"
+                  className="w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-gradient-to-br from-[#FF9F43] to-[#FF5722] hover:brightness-110 text-white flex items-center justify-center cursor-pointer active:scale-95 shrink-0 shadow-sm"
                 >
-                  <Plus className="w-3.5 h-3.5 stroke-[3] shrink-0" />
-                  <span>فروشگاه پوکه</span>
+                  <Plus className="w-3.5 h-3.5 stroke-[3]" />
                 </button>
               </div>
             </div>
 
-            {/* Equal-Size Non-Overlapping Draw Banners */}
-            <div className="pointer-events-auto flex flex-col gap-1.5 sm:gap-2">
+            {/* Left cluster (RTL end): Icon buttons — Subscription Settings, Missions, Stats, Settings, Logout */}
+            <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+              {isSubscribed && (
+                <button
+                  type="button"
+                  data-testid="btn-open-sub-settings"
+                  onClick={() => setSubSettingsOpen(true)}
+                  title="تنظیمات اشتراک آتشی ویژه"
+                  aria-label="تنظیمات اشتراک"
+                  style={{ touchAction: 'manipulation' }}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-[#FF5722]/90 to-[#FF4757]/90 hover:brightness-110 border border-[#FFD54F]/45 text-white flex items-center justify-center cursor-pointer active:scale-95 shadow-[0_6px_18px_rgba(255,87,34,0.35)]"
+                >
+                  <Sliders className="w-4 h-4 text-[#FFD54F]" />
+                </button>
+              )}
+
               <button
                 type="button"
-                data-testid="btn-open-atashi-menu"
+                data-testid="btn-open-missions"
+                aria-label="مأموریت‌های روزانه"
+                title="مأموریت‌ها"
+                onClick={() => setMissionsOpen(true)}
                 style={{ touchAction: 'manipulation' }}
-                onClick={() => setAtashiVizhehOpen(true)}
-                className="pointer-events-auto comic-btn w-full py-2 px-3 rounded-2xl bg-gradient-to-r from-[#FF4757] to-[#FF6B6B] hover:from-[#FF6B6B] hover:to-[#FF4757] text-white text-xs font-black comic-outline-sm flex items-center justify-center gap-1.5 cursor-pointer shadow"
+                className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#0B1325]/75 hover:bg-[#152340]/90 backdrop-blur-md border border-white/12 text-slate-100 flex items-center justify-center cursor-pointer active:scale-95"
               >
-                <Flame className="w-4 h-4 fill-current animate-pulse text-[#FFD54F]" />
-                <span>اشتراک آتشی ویژه</span>
-                {isSubscribed && <span className="text-[9px] bg-white/20 px-1 rounded">فعال</span>}
+                <Target className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#34D399]" />
+                {claimableMissionsCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FF4757] border border-[#070D19] text-white text-[9px] font-black flex items-center justify-center leading-none tabular-nums">
+                    {toFaDigits(claimableMissionsCount)}
+                  </span>
+                )}
               </button>
-              <GalaxyDrawBanner onClick={() => setGalaxyDrawOpen(true)} />
-              <EmberDragonBanner onClick={() => setEmberDragonOpen(true)} />
+
+              <button
+                type="button"
+                data-testid="btn-open-profile"
+                aria-label="آمار و پروفایل"
+                title="آمار"
+                onClick={() => setProfileOpen(true)}
+                style={{ touchAction: 'manipulation' }}
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#0B1325]/75 hover:bg-[#152340]/90 backdrop-blur-md border border-white/12 text-slate-100 flex items-center justify-center cursor-pointer active:scale-95"
+              >
+                <Award className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#FFD54F]" />
+              </button>
+
+              <button
+                type="button"
+                aria-label="تنظیمات"
+                title="تنظیمات"
+                data-testid="btn-open-settings"
+                onClick={() => setSettingsOpen(true)}
+                style={{ touchAction: 'manipulation' }}
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#0B1325]/75 hover:bg-[#152340]/90 backdrop-blur-md border border-white/12 text-slate-100 flex items-center justify-center cursor-pointer active:scale-95"
+              >
+                <Settings className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+              </button>
+
+              <button
+                type="button"
+                data-testid="btn-logout"
+                onClick={handleRequestLogout}
+                aria-label="خروج از حساب"
+                title="خروج"
+                style={{ touchAction: 'manipulation' }}
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#2A1219]/80 hover:bg-[#FF4757]/90 backdrop-blur-md border border-[#FF4757]/35 text-[#FF8A95] hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
+              >
+                <LogOut className="w-4 h-4 sm:w-[18px] sm:h-[18px] pointer-events-none" />
+              </button>
             </div>
-          </div>
+          </header>
 
-          {/* Top-Center Emblem (subtle, non-intrusive) */}
-          <div
-            className="fixed z-20 left-1/2 -translate-x-1/2 pointer-events-none scale-[0.58] sm:scale-[0.82] origin-top"
-            style={{ top: 'max(8px, env(safe-area-inset-top))' }}
-          >
-            <ArenaTitleEmblem />
-          </div>
-
+          {/* Transient Toasts */}
           {onlineSoonToast && (
             <div
               role="status"
               data-testid="online-soon-toast"
-              className="fixed z-40 left-1/2 -translate-x-1/2 comic-box bg-[#2D3436] text-[#FFD54F] text-xs sm:text-sm font-black px-4 py-2 rounded-2xl shadow-lg pointer-events-none whitespace-nowrap"
-              style={{ top: 'max(64px, calc(env(safe-area-inset-top) + 56px))' }}
+              className="fixed z-40 left-1/2 -translate-x-1/2 bg-[#0B1325]/92 backdrop-blur-md border border-[#FF9F43]/50 text-[#FFD54F] text-xs sm:text-sm font-black px-4 py-2 rounded-2xl shadow-xl pointer-events-none whitespace-nowrap"
+              style={{ top: 'max(58px, calc(env(safe-area-inset-top) + 52px))' }}
             >
               حالت آنلاین به زودی!
             </div>
@@ -2116,141 +2231,106 @@ export default function App() {
           {cloudNoticeFa && (
             <div
               data-testid="cloud-notice-toast"
-              className="fixed z-30 left-1/2 -translate-x-1/2 comic-box bg-[#FFD54F]/95 text-[#1A1820] text-[11px] font-black px-3.5 py-1 rounded-xl shadow pointer-events-none"
-              style={{ top: 'max(58px, calc(env(safe-area-inset-top) + 50px))' }}
+              className="fixed z-40 left-1/2 -translate-x-1/2 bg-[#FF9F43]/95 text-[#0B1325] text-[11px] font-black px-3.5 py-1.5 rounded-xl shadow-lg pointer-events-none"
+              style={{ top: 'max(58px, calc(env(safe-area-inset-top) + 52px))' }}
             >
               {cloudNoticeFa}
             </div>
           )}
 
-          {/* Top-Right Corner: Rotating Gear Icon + Stats Icon (Icons Only) */}
+          {/* MIDDLE ZONE: Left swipeable promo card + unobstructed Center 3D Hero + Right primary action stack */}
           <div
-            className="fixed z-30 pointer-events-auto flex items-center gap-2"
+            dir="rtl"
+            className="relative z-30 flex-1 w-full flex items-center justify-between gap-2 pointer-events-none"
             style={{
-              top: 'max(8px, env(safe-area-inset-top))',
-              right: 'max(8px, env(safe-area-inset-right))',
+              paddingLeft: 'max(10px, env(safe-area-inset-left))',
+              paddingRight: 'max(10px, env(safe-area-inset-right))',
             }}
           >
-            <button
-              type="button"
-              data-testid="btn-open-profile"
-              aria-label="آمار و پروفایل"
-              onClick={() => setProfileOpen(true)}
-              className="comic-btn w-10 h-10 rounded-2xl bg-[#FFFDF2]/95 hover:bg-[#FFD54F] text-[#1A1820] flex items-center justify-center cursor-pointer"
-            >
-              <Award className="w-5 h-5" />
-            </button>
+            {/* Right side (RTL start): Primary CTA stack */}
+            <div className="pointer-events-auto flex flex-col items-stretch gap-2 sm:gap-2.5 w-[166px] sm:w-[214px] shrink-0">
+              <button
+                type="button"
+                data-testid="btn-open-start"
+                onClick={() => setMapModalOpen(true)}
+                style={{ touchAction: 'manipulation' }}
+                className="w-full py-3.5 sm:py-4 px-4 rounded-2xl bg-gradient-to-r from-[#FF5722] via-[#FF4757] to-[#FF6B35] hover:brightness-110 border border-[#FFD54F]/45 text-white text-lg sm:text-2xl font-black flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all shadow-[0_12px_28px_rgba(255,71,87,0.42)]"
+              >
+                <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current shrink-0" />
+                <span>شروع بازی</span>
+              </button>
 
-            <button
-              type="button"
-              aria-label="تنظیمات"
-              data-testid="btn-open-settings"
-              onClick={() => setSettingsOpen(true)}
-              className="comic-btn w-10 h-10 rounded-2xl bg-[#FFFDF2]/95 hover:bg-[#FFD54F] text-[#1A1820] flex items-center justify-center cursor-pointer"
-            >
-              <Settings className="w-5 h-5 animate-spin-slow" />
-            </button>
-          </div>
+              <button
+                type="button"
+                data-testid="btn-open-loadout"
+                onClick={() => setLoadoutOpen(true)}
+                style={{ touchAction: 'manipulation' }}
+                className="w-full py-2.5 sm:py-3 px-4 rounded-2xl bg-[#0B1325]/78 hover:bg-[#16233E]/92 backdrop-blur-md border border-white/14 text-white text-sm sm:text-base font-black flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all shadow-lg"
+              >
+                <Crosshair className="w-4 h-4 sm:w-5 sm:h-5 text-[#38BDF8] shrink-0" />
+                <span>تجهیزات</span>
+              </button>
 
-          {/* Right-Side Column: «شروع بازی» (largest), «آنلاین (بتا)», «تجهیزات من» */}
-          <div
-            className="fixed z-30 pointer-events-auto flex flex-col items-stretch gap-2.5 sm:gap-3 w-[176px] sm:w-[224px] top-1/2 -translate-y-1/2 pt-6"
-            style={{ right: 'max(10px, env(safe-area-inset-right))' }}
-          >
-            <button
-              type="button"
-              data-testid="btn-open-start"
-              onClick={() => setMapModalOpen(true)}
-              className="comic-btn w-full py-3.5 sm:py-4 px-4 rounded-2xl bg-[#2ED573] hover:bg-[#3BE682] text-white text-xl sm:text-2xl font-black comic-outline flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current shrink-0" />
-              <span>شروع بازی</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="btn-open-online"
-              aria-disabled={!ONLINE_FEATURE_ENABLED}
-              onClick={() => {
-                if (!ONLINE_FEATURE_ENABLED) {
-                  showOnlineSoonToast();
-                  return;
+              <button
+                type="button"
+                data-testid="btn-open-online"
+                aria-disabled={!ONLINE_FEATURE_ENABLED}
+                style={{ touchAction: 'manipulation' }}
+                onClick={() => {
+                  if (!ONLINE_FEATURE_ENABLED) {
+                    showOnlineSoonToast();
+                    return;
+                  }
+                  setOnlineErrorFa(null);
+                  setOnlineModalOpen(true);
+                }}
+                className={
+                  ONLINE_FEATURE_ENABLED
+                    ? 'w-full py-2.5 sm:py-3 px-4 rounded-2xl bg-[#6C5CE7]/85 hover:bg-[#7E70F0] backdrop-blur-md border border-violet-300/35 text-white text-sm sm:text-base font-black flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] shadow-lg'
+                    : 'w-full py-2.5 sm:py-3 px-3 rounded-2xl bg-[#0B1325]/62 hover:bg-[#111D35]/78 backdrop-blur-md border border-white/10 text-slate-300 text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]'
                 }
-                setOnlineErrorFa(null);
-                setOnlineModalOpen(true);
-              }}
-              className={
-                ONLINE_FEATURE_ENABLED
-                  ? 'comic-btn w-full py-2.5 sm:py-3 px-4 rounded-2xl bg-[#6C5CE7] hover:bg-[#7E70F0] text-white text-sm sm:text-base font-black comic-outline-sm flex items-center justify-center gap-2 cursor-pointer'
-                  : 'comic-btn w-full py-2.5 sm:py-3 px-3 rounded-2xl bg-[#94A3B8] hover:bg-[#94A3B8] text-[#1E293B] text-sm sm:text-base font-black flex items-center justify-between gap-1.5 cursor-pointer opacity-90'
-              }
-            >
-              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                <Users className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                <span>آنلاین</span>
-              </span>
-              {!ONLINE_FEATURE_ENABLED && (
-                <span className="px-2 py-0.5 rounded-lg bg-[#E2E8F0] border border-[#1A1820]/30 text-[10px] font-black text-[#334155] whitespace-nowrap shrink-0">
-                  به زودی
+              >
+                <Users className="w-4 h-4 shrink-0 text-slate-400" />
+                <span className="whitespace-nowrap">
+                  {ONLINE_FEATURE_ENABLED ? 'آنلاین' : 'آنلاین (به زودی)'}
                 </span>
-              )}
-            </button>
+              </button>
+            </div>
 
-            <button
-              type="button"
-              data-testid="btn-open-loadout"
-              onClick={() => setLoadoutOpen(true)}
-              className="comic-btn w-full py-2.5 sm:py-3 px-4 rounded-2xl bg-[#4FC3F7] hover:bg-[#81D4FA] text-[#1A1820] text-sm sm:text-base font-black flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Crosshair className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-              <span>تجهیزات من</span>
-            </button>
+            {/* Center: Completely unobstructed window for the live 3D Character holding the equipped weapon */}
+            <div className="flex-1 min-w-0 pointer-events-none" aria-hidden="true" />
+
+            {/* Left side (RTL end): Single swipeable card for Galaxy Draw, Ember Dragon, and Atashi Vizheh */}
+            <MenuPromoCarousel
+              onOpenGalaxyDraw={() => setGalaxyDrawOpen(true)}
+              onOpenEmberDragon={() => setEmberDragonOpen(true)}
+              onOpenSubscription={() => setAtashiVizhehOpen(true)}
+              isSubscribed={isSubscribed}
+              daysLeft={subDaysLeft}
+            />
           </div>
 
-          {/* Bottom-Left: Small Missions Icon Button */}
-          <div
-            className="fixed z-30 pointer-events-auto"
+          {/* BOTTOM BAR: Optional PWA Install Button + PC Key Hints (hidden on touch) */}
+          <footer
+            className="relative z-30 w-full flex items-end justify-between pointer-events-none"
             style={{
-              left: 'max(8px, env(safe-area-inset-left))',
-              bottom: 'max(8px, env(safe-area-inset-bottom))',
+              paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
+              paddingLeft: 'max(10px, env(safe-area-inset-left))',
+              paddingRight: 'max(10px, env(safe-area-inset-right))',
             }}
           >
-            <button
-              type="button"
-              data-testid="btn-open-missions"
-              aria-label="مأموریت‌های روزانه"
-              onClick={() => setMissionsOpen(true)}
-              className="relative comic-btn w-11 h-11 rounded-2xl bg-[#FFFDF2]/95 hover:bg-[#E8F8F0] text-[#1A1820] flex items-center justify-center cursor-pointer"
-            >
-              <Target className="w-5 h-5 text-[#1E8449]" />
-              {claimableMissionsCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF3838] border-2 border-[#1A1820] text-white text-[10px] font-black flex items-center justify-center leading-none tabular-nums">
-                  {toFaDigits(claimableMissionsCount)}
-                </span>
-              )}
-            </button>
-          </div>
+            <div className="pointer-events-auto">
+              <PWAInstallButton />
+            </div>
 
-          {/* Bottom-Right: Optional PWA Install Button */}
-          <div
-            className="fixed z-30 pointer-events-auto"
-            style={{
-              right: 'max(10px, env(safe-area-inset-right))',
-              bottom: 'max(8px, env(safe-area-inset-bottom))',
-            }}
-          >
-            <PWAInstallButton />
-          </div>
+            {!touchVisible && !isTouchDevice && (
+              <p className="mx-auto text-[10px] sm:text-[11px] font-bold text-slate-200/80 bg-[#0B1325]/65 backdrop-blur-md border border-white/10 px-3 py-1 rounded-xl text-center whitespace-nowrap">
+                حرکت: WASD · خرید: B · پرش: Space · نشستن/اسلاید: C · خشاب: R · بازرسی: F · ADS: کلیک راست · بمب: E
+              </p>
+            )}
 
-          {/* Bottom-Center: PC Key Hints (HIDDEN on touch devices) */}
-          {!touchVisible && !isTouchDevice && (
-            <p
-              className="fixed left-1/2 -translate-x-1/2 z-20 pointer-events-none text-[11px] font-black text-[#FFFDF2] bg-[#1A1820]/65 px-3 py-1 rounded-lg text-center whitespace-nowrap"
-              style={{ bottom: 'max(8px, env(safe-area-inset-bottom))' }}
-            >
-              حرکت: WASD · خرید: B · پرش: Space · نشستن/اسلاید: C · خشاب: R · بازرسی: F · ADS: کلیک راست · بمب: E
-            </p>
-          )}
+            <div className="w-8 shrink-0" aria-hidden="true" />
+          </footer>
         </div>
       )}
 

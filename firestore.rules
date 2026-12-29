@@ -178,23 +178,13 @@ service cloud.firestore {
         && incoming().get('verifiedBy', null) == (resource != null ? existing().get('verifiedBy', null) : null)
         && incoming().get('expiresAt', null) == (resource != null ? existing().get('expiresAt', null) : null)
         && (
-          (
-            (resource == null
-              || !('subExpiresAt' in existing())
-              || existing().subExpiresAt == null
-              || !(existing().subExpiresAt is timestamp)
-              || request.time >= existing().subExpiresAt)
-            && incoming().subExpiresAt >= request.time + duration.value(29, 'd')
-            && incoming().subExpiresAt <= request.time + duration.value(30, 'd') + duration.value(15, 'm')
-          )
-          || (
-            resource != null
-            && ('subExpiresAt' in existing())
-            && existing().subExpiresAt is timestamp
-            && request.time < existing().subExpiresAt
-            && incoming().subExpiresAt >= existing().subExpiresAt + duration.value(29, 'd')
-            && incoming().subExpiresAt <= existing().subExpiresAt + duration.value(30, 'd') + duration.value(15, 'm')
-          )
+          (resource == null
+            || !('subExpiresAt' in existing())
+            || existing().subExpiresAt == null
+            || !(existing().subExpiresAt is timestamp)
+            || request.time >= existing().subExpiresAt)
+          && incoming().subExpiresAt >= request.time + duration.value(29, 'd')
+          && incoming().subExpiresAt <= request.time + duration.value(30, 'd') + duration.value(15, 'm')
         )
       );
       allow delete: if isAdmin() && isValidId(userId);

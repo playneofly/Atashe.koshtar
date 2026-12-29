@@ -344,6 +344,7 @@ export class FpsEngine {
   private readonly onProfileChange?: (profile: ProfileStats, persistCloud?: boolean) => void;
   private readonly onMissionEvent?: (metric: MissionMetric, delta: number) => void;
   private readonly onContextLostChange?: (lost: boolean) => void;
+  private readonly onFatalError?: (message: string) => void;
   private readonly audio = new FpsAudio();
   private cosmetics: CosmeticSaveState = getDefaultCosmeticState();
 
@@ -532,6 +533,13 @@ export class FpsEngine {
   private lastShopRenderTime = 0;
   private authLocked = false;
   private titleParticles: THREE.Points | null = null;
+  private titleShowcaseGroup: THREE.Group | null = null;
+  private titleHeroRig: BotRig | null = null;
+  private titleHeroKey = '';
+  private titleBgColor = new THREE.Color(0x070d19);
+  private titleFog = new THREE.Fog(0x070d19, 10, 30);
+  private titleRingMat: THREE.MeshBasicMaterial | null = null;
+  private fatalReported = false;
   private damageFlash = 0;
   private flashBlind = 0;
   private kills = 0;
@@ -636,6 +644,7 @@ export class FpsEngine {
     initialCosmetics?: CosmeticSaveState,
     onMissionEvent?: (metric: MissionMetric, delta: number) => void,
     onContextLostChange?: (lost: boolean) => void,
+    onFatalError?: (message: string) => void,
   ) {
     this.container = container;
     this.settings = { ...initialSettings, touchLayout: { ...initialSettings.touchLayout } };
@@ -644,28 +653,37 @@ export class FpsEngine {
     this.onProfileChange = onProfileChange;
     this.onMissionEvent = onMissionEvent;
     this.onContextLostChange = onContextLostChange;
+    this.onFatalError = onFatalError;
     if (initialCosmetics) this.cosmetics = initialCosmetics;
     this.audio.setMuted(initialSettings.muted);
     this.map = buildArenaMap(initialSettings.mapId);
 
+    const preferAa = initialSettings.quality !== 'low';
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: preferAa,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: false,
+        powerPreference: 'default',
+      });
+    }
+
     this.isSoftwareGl = (() => {
       try {
-        const gl = document.createElement('canvas').getContext('webgl2');
+        const gl = this.renderer.getContext();
         if (!gl) return true;
         const ext = gl.getExtension('WEBGL_debug_renderer_info');
         const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
         const gpu = String(gl.getParameter(param));
-        gl.getExtension('WEBGL_lose_context')?.loseContext();
         return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu) || (typeof navigator !== 'undefined' && navigator.webdriver === true);
       } catch {
         return true;
       }
     })();
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && initialSettings.quality !== 'low',
-      powerPreference: 'high-performance',
-    });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
@@ -682,9 +700,13 @@ export class FpsEngine {
     this.scene.background = new THREE.Color(this.map.palette.skyMid);
     this.scene.fog = new THREE.Fog(this.map.palette.fogColor, 46, 128);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmrem.dispose();
+    } catch {
+      // Proceed cleanly without PMREM environment if GPU refuses it
+    }
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
@@ -1054,11 +1076,16 @@ export class FpsEngine {
       }
     }
 
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
-    }
-
     this.buildTitleAmbientParticles();
+    this.buildTitleShowcaseStage();
+
+    if (!this.isSoftwareGl) {
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Non-fatal: shaders will compile lazily on first draw
+      }
+    }
 
     if (autoStart && !this.authLocked) {
       this.startMatch();
@@ -1068,6 +1095,145 @@ export class FpsEngine {
 
     this.lastTs = performance.now();
     this.scheduleNextFrame();
+  }
+
+  private buildTitleShowcaseStage(): void {
+    const group = new THREE.Group();
+    group.visible = false;
+
+    // Dark navy tactical ground disc
+    const floor = new THREE.Mesh(
+      new THREE.CircleGeometry(14, 48),
+      new THREE.MeshStandardMaterial({
+        color: 0x0b1324,
+        roughness: 0.78,
+        metalness: 0.35,
+      }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.02;
+    group.add(floor);
+
+    // Subtle hexagonal/concentric tactical podium
+    const podium = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.45, 1.72, 0.14, 32),
+      new THREE.MeshStandardMaterial({
+        color: 0x121d33,
+        roughness: 0.48,
+        metalness: 0.55,
+      }),
+    );
+    podium.position.y = -0.07;
+    group.add(podium);
+
+    // Glowing fire-accent outer ring
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xff5a26,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    this.titleRingMat = ringMat;
+    const outerRing = new THREE.Mesh(new THREE.RingGeometry(1.48, 1.62, 48), ringMat);
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.y = 0.015;
+    group.add(outerRing);
+
+    const innerRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.35, 2.39, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x3b82f6,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+      }),
+    );
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.01;
+    group.add(innerRing);
+
+    // Moody tactical backdrop ring / light pillars
+    const pillarGeo = new THREE.CylinderGeometry(0.18, 0.22, 6.2, 8);
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x0f1a30, roughness: 0.7, metalness: 0.4 });
+    const stripGeo = new THREE.BoxGeometry(0.06, 4.4, 0.06);
+    const stripMatOrange = new THREE.MeshBasicMaterial({ color: 0xff6b35 });
+    const stripMatBlue = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    [
+      [-3.8, -3.4, true],
+      [3.8, -3.4, false],
+      [-5.6, -1.6, false],
+      [5.6, -1.6, true],
+    ].forEach(([px, pz, isFire]) => {
+      const p = new THREE.Mesh(pillarGeo, pillarMat);
+      p.position.set(px as number, 3.0, pz as number);
+      group.add(p);
+      const s = new THREE.Mesh(stripGeo, isFire ? stripMatOrange : stripMatBlue);
+      s.position.set(px as number, 2.6, (pz as number) + 0.22);
+      group.add(s);
+    });
+
+    // Dedicated warm fire rim + cool tactical key light for hero silhouette
+    const fireRim = new THREE.PointLight(0xff5722, 16, 12, 1.8);
+    fireRim.position.set(-2.4, 2.2, -1.8);
+    group.add(fireRim);
+
+    const coolKey = new THREE.PointLight(0x7cc8ff, 12, 12, 1.8);
+    coolKey.position.set(2.4, 2.8, 2.6);
+    group.add(coolKey);
+
+    this.scene.add(group);
+    this.titleShowcaseGroup = group;
+    this.syncTitleHeroRig();
+  }
+
+  private getTitleHeroWeaponId(): string {
+    const fav = this.settings.favoriteLoadoutId;
+    if (fav && fav !== 'zeus_x27' && ARSENAL_MAP[fav] && ARSENAL_MAP[fav].subType !== 'grenade') {
+      return fav;
+    }
+    return 'ak47';
+  }
+
+  private syncTitleHeroRig(): void {
+    if (!this.titleShowcaseGroup) return;
+    const charId = this.cosmetics.equippedCharacterId || 'char_classic';
+    const weaponId = this.getTitleHeroWeaponId();
+    const eqSkin = getEquippedSkinForTarget(weaponId, this.cosmetics);
+    const key = `${charId}|${weaponId}|${eqSkin?.id ?? 'default'}`;
+    if (this.titleHeroRig && this.titleHeroKey === key) return;
+
+    if (this.titleHeroRig) {
+      while (this.titleHeroRig.customWeaponMount.children.length > 0) {
+        this.titleHeroRig.customWeaponMount.remove(this.titleHeroRig.customWeaponMount.children[0]);
+      }
+      this.titleShowcaseGroup.remove(this.titleHeroRig.root);
+      this.disposeObject3DResources(this.titleHeroRig.root);
+      this.titleHeroRig = null;
+    }
+
+    try {
+      const charDef = getCharacterDef(charId);
+      const rig = this.models.createBotRig({
+        bodyColor: charDef.bodyColor,
+        trimColor: charDef.trimColor,
+        team: 'blue',
+        variant: 0,
+        charSkin: charDef,
+      });
+      rig.hpBarBg.visible = false;
+      rig.hpBarFill.visible = false;
+      rig.shieldDome.visible = false;
+      rig.setCarryingBomb(false);
+      rig.setEquippedWeapon(weaponId, eqSkin?.id ?? null);
+      rig.root.position.set(0, 0, 0);
+      rig.bodyPivot.rotation.y = 0.24;
+      rig.root.scale.setScalar(1.06);
+      this.titleShowcaseGroup.add(rig.root);
+      this.titleHeroRig = rig;
+      this.titleHeroKey = key;
+    } catch {
+      // Non-fatal: hero showcase fallback without crashing engine
+    }
   }
 
   private buildTitleAmbientParticles(): void {
@@ -1449,6 +1615,7 @@ export class FpsEngine {
       this.disposeObject3DResources(rig.root);
     });
     this.viewModelCache.clear();
+    this.syncTitleHeroRig();
     if (this.mode === 'playing') {
       this.applyActiveViewModelVisibility();
       this.emitHud(true);
@@ -2248,6 +2415,17 @@ export class FpsEngine {
       this.disposeObject3DResources(this.titleParticles);
       this.titleParticles = null;
     }
+    if (this.titleShowcaseGroup) {
+      if (this.titleHeroRig) {
+        while (this.titleHeroRig.customWeaponMount.children.length > 0) {
+          this.titleHeroRig.customWeaponMount.remove(this.titleHeroRig.customWeaponMount.children[0]);
+        }
+      }
+      this.disposeObject3DResources(this.titleShowcaseGroup);
+      this.titleShowcaseGroup = null;
+      this.titleHeroRig = null;
+      this.titleRingMat = null;
+    }
     this.titleParticleTex?.dispose();
     this.titleParticleTex = null;
     this.tracers.forEach((t) => {
@@ -2410,7 +2588,9 @@ export class FpsEngine {
     if (prevMap !== next.mapId && this.mode === 'title') {
       this.rebuildWorldForMap(buildArenaMap(next.mapId));
       this.resetMatchState();
+      this.applySceneModeVisibility('title');
     }
+    this.syncTitleHeroRig();
     this.emitHud(true);
   }
 
@@ -4254,8 +4434,56 @@ export class FpsEngine {
     return this.map;
   }
 
+  private applySceneModeVisibility(mode: GameMode): void {
+    const isTitle = mode === 'title';
+    if (this.titleShowcaseGroup) {
+      this.titleShowcaseGroup.visible = isTitle;
+    }
+    this.mapGroup.visible = !isTitle;
+    this.bots.forEach((b) => {
+      b.rig.root.visible = !isTitle && b.alive;
+    });
+    if (isTitle) {
+      this.bombMesh.visible = false;
+      this.scene.background = this.titleBgColor;
+      this.scene.fog = this.titleFog;
+      this.hemiLight.color.setHex(0x88b8ff);
+      this.hemiLight.groundColor.setHex(0x1b1f2e);
+      this.hemiLight.intensity = 1.15;
+      this.sunLight.color.setHex(0xfff1dc);
+      this.sunLight.position.set(6, 10, 8);
+      this.sunLight.intensity = 1.55;
+      this.syncTitleHeroRig();
+    } else {
+      const pal = this.map.palette;
+      const isKarvansara = this.map.id === 'karvansara';
+      const isNightPort = this.map.id === 'nightport';
+      this.scene.background = new THREE.Color(pal.skyMid);
+      this.scene.fog = new THREE.Fog(
+        pal.fogColor,
+        isNightPort ? 65 : isKarvansara ? 44 : 46,
+        isNightPort ? 210 : isKarvansara ? 128 : 130,
+      );
+      this.hemiLight.color.setHex(pal.hemiSky);
+      this.hemiLight.groundColor.setHex(pal.hemiGround);
+      this.hemiLight.intensity = isNightPort ? 1.28 : isKarvansara ? 1.15 : 1.08;
+      this.sunLight.color.setHex(pal.sunColor);
+      if (isNightPort) {
+        this.sunLight.position.set(42, 48, -32);
+        this.sunLight.intensity = 1.25;
+      } else if (isKarvansara) {
+        this.sunLight.position.set(-46, 22, 18);
+        this.sunLight.intensity = 1.7;
+      } else {
+        this.sunLight.position.set(28, 42, 22);
+        this.sunLight.intensity = 1.45;
+      }
+    }
+  }
+
   private setMode(next: GameMode): void {
     this.mode = next;
+    this.applySceneModeVisibility(next);
     document.body.dataset.state = next === 'match_end' ? 'gameover' : next;
     this.emitHud(true);
   }
@@ -4315,91 +4543,115 @@ export class FpsEngine {
       this.scheduleNextFrame();
       return;
     }
-    const now = performance.now();
+    try {
+      const now = performance.now();
 
-    if (this.shopOpen) {
-      // Completely pause rendering while title/menu scene is hidden behind lucky draw or loadout modals
+      if (this.shopOpen) {
+        // Completely pause rendering while title/menu scene is hidden behind lucky draw or loadout modals
+        if (this.mode === 'title') {
+          this.lastTs = now;
+          this.scheduleNextFrame();
+          return;
+        }
+        if (now - this.lastShopRenderTime < 200) {
+          this.scheduleNextFrame();
+          return;
+        }
+        this.lastShopRenderTime = now;
+      }
+
+      const dt = Math.min(Math.max((now - this.lastTs) / 1000, 0.001), 0.05);
+      this.lastTs = now;
+      if (!this.shopOpen) {
+        this.smoothedFps = this.smoothedFps * 0.9 + (1 / Math.max(0.004, dt)) * 0.1;
+      }
+
+      this.titleTime += dt;
+      if (this.mode !== 'title') {
+        for (const c of this.clouds) {
+          c.mesh.position.x += c.speed * dt;
+          c.mesh.position.y = c.baseY + Math.sin(this.titleTime * 0.4 + c.phase) * 0.4;
+          if (c.mesh.position.x > 85) c.mesh.position.x = -85;
+        }
+      }
+
+      if (this.debugCameraFrozen) {
+        this.karvansaraVisuals?.update(dt);
+        this.nightPortVisuals?.update(dt);
+        this.renderer.render(this.scene, this.camera);
+        this.scheduleNextFrame();
+        return;
+      }
+
       if (this.mode === 'title') {
-        this.lastTs = now;
-        this.scheduleNextFrame();
-        return;
+        // Frame the player's 3D hero character cleanly in the center of the night-tactical lobby
+        const swayX = Math.sin(this.titleTime * 0.52) * 0.34;
+        const swayY = 1.48 + Math.sin(this.titleTime * 0.9) * 0.05;
+        this.camera.position.set(swayX, swayY, 4.15);
+        this.camera.lookAt(0, 1.08, 0);
+        this.viewModelAnchor.visible = false;
+        this.camera.fov = 38;
+        this.camera.updateProjectionMatrix();
+        if (this.titleParticles) {
+          this.titleParticles.visible = true;
+          this.titleParticles.rotation.y = this.titleTime * 0.1;
+          this.titleParticles.position.y = Math.sin(this.titleTime * 0.65) * 0.35;
+        }
+        if (this.titleRingMat) {
+          this.titleRingMat.opacity = 0.68 + Math.sin(this.titleTime * 2.2) * 0.18;
+        }
+        if (this.titleHeroRig) {
+          this.titleHeroRig.bodyPivot.rotation.y = 0.24 + Math.sin(this.titleTime * 0.65) * 0.16;
+          this.titleHeroRig.applyAnim({
+            horizSpeed: 0,
+            strafeRatio: 0,
+            forwardRatio: 0,
+            walkDist: 0,
+            time: this.titleTime,
+            crouching: false,
+            airborne: false,
+            aiming: true,
+            aimPitch: 0,
+            reloadProgress: 0,
+            hitReact: 0,
+            dead: false,
+            deathProgress: 0,
+            deathVariant: 0,
+          });
+        }
+      } else if (this.mode === 'playing') {
+        if (this.titleParticles) this.titleParticles.visible = false;
+        this.updateMatch(dt);
       }
-      if (now - this.lastShopRenderTime < 200) {
-        this.scheduleNextFrame();
-        return;
+
+      const fxDt = this.mode === 'playing' && this.roundPhase === 'round_end'
+        ? dt * computeRoundEndTimeScale(this.roundEndElapsed)
+        : dt;
+      if (this.mode !== 'title') {
+        this.karvansaraVisuals?.update(fxDt);
+        this.nightPortVisuals?.update(fxDt);
       }
-      this.lastShopRenderTime = now;
-    }
-
-    const dt = Math.min(Math.max((now - this.lastTs) / 1000, 0.001), 0.05);
-    this.lastTs = now;
-    if (!this.shopOpen) {
-      this.smoothedFps = this.smoothedFps * 0.9 + (1 / Math.max(0.004, dt)) * 0.1;
-    }
-
-    this.titleTime += dt;
-    for (const c of this.clouds) {
-      c.mesh.position.x += c.speed * dt;
-      c.mesh.position.y = c.baseY + Math.sin(this.titleTime * 0.4 + c.phase) * 0.4;
-      if (c.mesh.position.x > 85) c.mesh.position.x = -85;
-    }
-
-    if (this.debugCameraFrozen) {
-      this.karvansaraVisuals?.update(dt);
-      this.nightPortVisuals?.update(dt);
+      this.updateTracers(fxDt);
+      this.updateParticles(fxDt);
+      this.updateShells(fxDt);
+      this.updateBursts(fxDt);
+      this.updateSkinHalos(fxDt);
       this.renderer.render(this.scene, this.camera);
-      this.scheduleNextFrame();
-      return;
-    }
 
-    if (this.mode === 'title') {
-      const a = this.titleTime * 0.2;
-      const isKv = this.map.id === 'karvansara';
-      const isNp = this.map.id === 'nightport';
-      const orbitDist = isNp ? 46 : isKv ? 31 : 28;
-      const orbitY = isNp ? 22 : isKv ? 16.5 : 12.5;
-      this.camera.position.set(Math.sin(a) * orbitDist, orbitY, Math.cos(a) * orbitDist);
-      this.camera.lookAt(0, isNp ? 3.5 : isKv ? 4.0 : 2.2, 0);
-      this.viewModelAnchor.visible = false;
-      this.camera.fov = 66;
-      this.camera.updateProjectionMatrix();
-      if (this.titleParticles) {
-        this.titleParticles.visible = true;
-        this.titleParticles.rotation.y = this.titleTime * 0.08;
-        this.titleParticles.position.y = Math.sin(this.titleTime * 0.7) * 0.65;
+      this.hudTimer += dt;
+      if (this.hudTimer >= 0.08) {
+        this.hudTimer = 0;
+        this.emitHud(false);
       }
-      this.bots.forEach((b, i) => {
-        b.rig.bodyPivot.rotation.y = b.yaw + Math.sin(this.titleTime + i) * 0.22;
-        b.rig.applyAnim({
-          horizSpeed: 0, strafeRatio: 0, forwardRatio: 0, walkDist: 0,
-          time: this.titleTime + i * 0.7, crouching: false, airborne: false,
-          aiming: i % 2 === 0, aimPitch: 0, reloadProgress: 0, hitReact: 0,
-          dead: false, deathProgress: 0, deathVariant: b.deathVariant,
-        });
-      });
-    } else if (this.mode === 'playing') {
-      if (this.titleParticles) this.titleParticles.visible = false;
-      this.updateMatch(dt);
+      this.scheduleNextFrame();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('FpsEngine tick error:', err);
+      if (!this.fatalReported) {
+        this.fatalReported = true;
+        this.onFatalError?.(msg || 'خطای غیرمنتظره در موتور سه‌بعدی بازی');
+      }
     }
-
-    const fxDt = this.mode === 'playing' && this.roundPhase === 'round_end'
-      ? dt * computeRoundEndTimeScale(this.roundEndElapsed)
-      : dt;
-    this.karvansaraVisuals?.update(fxDt);
-    this.nightPortVisuals?.update(fxDt);
-    this.updateTracers(fxDt);
-    this.updateParticles(fxDt);
-    this.updateShells(fxDt);
-    this.updateBursts(fxDt);
-    this.updateSkinHalos(fxDt);
-    this.renderer.render(this.scene, this.camera);
-
-    this.hudTimer += dt;
-    if (this.hudTimer >= 0.08) {
-      this.hudTimer = 0;
-      this.emitHud(false);
-    }
-    this.scheduleNextFrame();
   };
 
   private updateMatch(dt: number): void {
