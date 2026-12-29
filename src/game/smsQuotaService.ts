@@ -1,9 +1,9 @@
 import { getFirebaseDb } from './firebase';
-import { doc, getDoc, runTransaction } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, runTransaction } from 'firebase/firestore';
 
-const DAILY_LIMIT = 10;
+export const SMS_DAILY_LIMIT = 10;
 
-function getTodayKey(): string {
+export function getTodaySmsQuotaKey(): string {
   const d = new Date();
   const yyyy = d.getUTCFullYear();
   const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
@@ -11,44 +11,111 @@ function getTodayKey(): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+function getQuotaRef(db: Awaited<ReturnType<typeof getFirebaseDb>>, dayKey = getTodaySmsQuotaKey()) {
+  return doc(db, 'system_quotas', `sms_${dayKey}`);
+}
+
 export async function getRemainingSmsQuota(): Promise<number> {
   try {
     const db = await getFirebaseDb();
-    const today = getTodayKey();
-    const ref = doc(db, 'system_quotas', `sms_${today}`);
-    const snap = await getDoc(ref);
+    const snap = await getDoc(getQuotaRef(db));
     if (!snap.exists()) {
-      return DAILY_LIMIT;
+      return SMS_DAILY_LIMIT;
     }
     const data = snap.data();
-    const used = typeof data.used === 'number' ? data.used : 0;
-    return Math.max(0, DAILY_LIMIT - used);
+    const used = typeof data.used === 'number' && Number.isFinite(data.used) ? Math.max(0, Math.floor(data.used)) : 0;
+    return Math.max(0, SMS_DAILY_LIMIT - used);
   } catch {
-    return DAILY_LIMIT;
+    return SMS_DAILY_LIMIT;
   }
 }
 
-export async function consumeSmsQuota(): Promise<boolean> {
+export async function subscribeRemainingSmsQuota(
+  onChange: (remaining: number) => void,
+): Promise<() => void> {
+  const db = await getFirebaseDb();
+  const ref = getQuotaRef(db);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(SMS_DAILY_LIMIT);
+        return;
+      }
+      const data = snap.data();
+      const used = typeof data.used === 'number' && Number.isFinite(data.used) ? Math.max(0, Math.floor(data.used)) : 0;
+      onChange(Math.max(0, SMS_DAILY_LIMIT - used));
+    },
+    () => {
+      // Ignore transient listener errors; caller keeps last known value
+    },
+  );
+}
+
+export interface ConsumeSmsQuotaResult {
+  allowed: boolean;
+  remaining: number;
+  error?: 'quota_exhausted' | 'unavailable';
+}
+
+/**
+ * Atomically checks and reserves one SMS slot from the central daily quota
+ * in Firestore (system_quotas/sms_YYYY-MM-DD). Fails closed if the quota
+ * document cannot be read/updated so the 10-SMS/day cap cannot be bypassed.
+ */
+export async function consumeSmsQuotaDetailed(): Promise<ConsumeSmsQuotaResult> {
   try {
     const db = await getFirebaseDb();
-    const today = getTodayKey();
-    const ref = doc(db, 'system_quotas', `sms_${today}`);
-    let success = false;
+    const today = getTodaySmsQuotaKey();
+    const ref = getQuotaRef(db, today);
+    let result: ConsumeSmsQuotaResult = { allowed: false, remaining: 0, error: 'quota_exhausted' };
+
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       let used = 0;
       if (snap.exists()) {
-        used = typeof snap.data().used === 'number' ? snap.data().used : 0;
+        const rawUsed = snap.data().used;
+        used = typeof rawUsed === 'number' && Number.isFinite(rawUsed) ? Math.max(0, Math.floor(rawUsed)) : 0;
       }
-      if (used >= DAILY_LIMIT) {
-        success = false;
+      if (used >= SMS_DAILY_LIMIT) {
+        result = { allowed: false, remaining: 0, error: 'quota_exhausted' };
         return;
       }
-      tx.set(ref, { used: used + 1, date: today }, { merge: true });
-      success = true;
+      const nextUsed = used + 1;
+      tx.set(ref, { used: nextUsed, date: today }, { merge: true });
+      result = { allowed: true, remaining: Math.max(0, SMS_DAILY_LIMIT - nextUsed) };
     });
-    return success;
+
+    return result;
+  } catch (err) {
+    console.warn('SMS quota transaction failed:', err);
+    return { allowed: false, remaining: 0, error: 'unavailable' };
+  }
+}
+
+export async function consumeSmsQuota(): Promise<boolean> {
+  const res = await consumeSmsQuotaDetailed();
+  return res.allowed;
+}
+
+/**
+ * Refunds one reserved SMS slot if Firebase rejects the send request
+ * (e.g. invalid number, reCAPTCHA failure, or network error).
+ */
+export async function refundSmsQuota(): Promise<void> {
+  try {
+    const db = await getFirebaseDb();
+    const today = getTodaySmsQuotaKey();
+    const ref = getQuotaRef(db, today);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return;
+      const rawUsed = snap.data().used;
+      const used = typeof rawUsed === 'number' && Number.isFinite(rawUsed) ? Math.max(0, Math.floor(rawUsed)) : 0;
+      if (used <= 0) return;
+      tx.set(ref, { used: used - 1, date: today }, { merge: true });
+    });
   } catch {
-    return true; // Fallback allow if offline
+    // Best-effort refund only
   }
 }
