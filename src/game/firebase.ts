@@ -1,4 +1,4 @@
-import type { Auth, GoogleAuthProvider, User } from 'firebase/auth';
+import type { Auth, ConfirmationResult, GoogleAuthProvider, RecaptchaVerifier, User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
   AppAuthUser,
@@ -17,6 +17,7 @@ let authPromise: Promise<Auth> | null = null;
 let dbPromise: Promise<Firestore> | null = null;
 let googleProviderInstance: GoogleAuthProvider | null = null;
 let persistencePromise: Promise<void> | null = null;
+let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
 
 async function getFirebaseApp() {
   if (!appPromise) {
@@ -77,6 +78,7 @@ export function detectUserProvider(user: User, fallback: AuthProviderKind = 'ema
   const providers = user.providerData?.map((p) => p?.providerId) ?? [];
   if (providers.includes('google.com')) return 'google';
   if (providers.includes('password')) return 'email';
+  if (providers.includes('phone')) return 'phone';
   return fallback;
 }
 
@@ -85,7 +87,7 @@ export function toAppAuthUser(user: User, fallbackProvider: AuthProviderKind = '
   const emailName = user.email ? user.email.split('@')[0] : '';
   return {
     uid: user.uid,
-    displayName: user.displayName?.trim() || emailName || 'بازیکن',
+    displayName: user.displayName?.trim() || emailName || user.phoneNumber || 'بازیکن',
     email: user.email ?? null,
     photoURL: user.photoURL ?? null,
     provider,
@@ -119,6 +121,32 @@ function makeAuthError(err: unknown, isGoogleEmail: boolean): AuthActionError {
       ? (err as { code: string }).code
       : '';
   return { code, isGoogleEmail, original: err };
+}
+
+export function clearPhoneRecaptcha(): void {
+  if (activeRecaptchaVerifier) {
+    try {
+      activeRecaptchaVerifier.clear();
+    } catch {
+      // ignore clear errors if DOM node already removed
+    }
+    activeRecaptchaVerifier = null;
+  }
+}
+
+function createFreshRecaptchaVerifier(
+  auth: Auth,
+  authMod: typeof import('firebase/auth'),
+  containerId: string,
+): RecaptchaVerifier {
+  clearPhoneRecaptcha();
+  const container = typeof document !== 'undefined' ? document.getElementById(containerId) : null;
+  if (container) {
+    container.innerHTML = '';
+  }
+  const verifier = new authMod.RecaptchaVerifier(auth, containerId, { size: 'invisible' });
+  activeRecaptchaVerifier = verifier;
+  return verifier;
 }
 
 export async function signInWithGoogle(): Promise<User | null> {
@@ -219,6 +247,20 @@ export async function sendPasswordReset(email: string): Promise<void> {
   );
 }
 
+export async function sendPhoneSignInCode(
+  phoneNumber: string,
+  containerId: string,
+): Promise<ConfirmationResult> {
+  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+  const appVerifier = createFreshRecaptchaVerifier(auth, authMod, containerId);
+  try {
+    return await authMod.signInWithPhoneNumber(auth, phoneNumber, appVerifier);
+  } catch (err) {
+    clearPhoneRecaptcha();
+    throw err;
+  }
+}
+
 export async function subscribeAuthState(cb: (user: User | null) => void): Promise<() => void> {
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
   return authMod.onAuthStateChanged(auth, cb);
@@ -237,7 +279,7 @@ export async function logoutUser(): Promise<void> {
 }
 
 export { detectInAppBrowser, mapFirebaseAuthErrorFa };
-export type { AppAuthUser, AuthProviderKind, User };
+export type { AppAuthUser, AuthProviderKind, ConfirmationResult, User };
 
 export async function linkGoogleAccount(): Promise<User> {
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
@@ -249,13 +291,18 @@ export async function linkGoogleAccount(): Promise<User> {
   throw new Error('کاربر وارد نشده است');
 }
 
-export async function linkPhoneAccount(phoneNumber: string, containerId: string): Promise<any> {
+export async function linkPhoneAccount(phoneNumber: string, containerId: string): Promise<ConfirmationResult> {
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
   if (!auth.currentUser) {
     throw new Error('کاربر وارد نشده است');
   }
-  const appVerifier = new authMod.RecaptchaVerifier(auth, containerId, { size: 'invisible' });
-  return authMod.linkWithPhoneNumber(auth.currentUser, phoneNumber, appVerifier);
+  const appVerifier = createFreshRecaptchaVerifier(auth, authMod, containerId);
+  try {
+    return await authMod.linkWithPhoneNumber(auth.currentUser, phoneNumber, appVerifier);
+  } catch (err) {
+    clearPhoneRecaptcha();
+    throw err;
+  }
 }
 
 export async function unlinkAccount(providerId: string): Promise<User> {
