@@ -1,6 +1,28 @@
-import React, { useState } from 'react';
-import { X, Shield, Mail, Phone, CheckCircle2, AlertCircle, Loader2, LogOut } from 'lucide-react';
-import { User, linkGoogleAccount, linkPhoneAccount, unlinkAccount, logoutUser } from '../game/firebase';
+import React, { useEffect, useState } from 'react';
+import { X, Shield, Mail, Phone, CheckCircle2, Loader2, LogOut } from 'lucide-react';
+import {
+  mapFirebaseAuthErrorFa,
+  normalizeDigitsToAscii,
+  normalizePhoneNumberE164,
+} from '../game/authHelpers';
+import {
+  User,
+  clearPhoneRecaptcha,
+  linkGoogleAccount,
+  linkPhoneAccount,
+  unlinkAccount,
+  logoutUser,
+  type ConfirmationResult,
+} from '../game/firebase';
+import { toFaDigits } from '../game/rules';
+import {
+  consumeSmsQuotaDetailed,
+  refundSmsQuota,
+  SMS_DAILY_LIMIT,
+  subscribeRemainingSmsQuota,
+} from '../game/smsQuotaService';
+
+const PHONE_QUOTA_EXHAUSTED_MSG = 'ورود با شماره موبایل برای امروز تمام شده است.';
 
 interface AccountSecurityModalProps {
   user: User;
@@ -14,7 +36,25 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
   const [phoneInput, setPhoneInput] = useState('');
   const [showPhoneInput, setShowPhoneInput] = useState(false);
   const [verificationCode, setVerificationCode] = useState('');
-  const [confirmationResult, setConfirmationResult] = useState<any>(null);
+  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
+  const [remainingSms, setRemainingSms] = useState<number>(SMS_DAILY_LIMIT);
+  const [quotaLoaded, setQuotaLoaded] = useState(false);
+
+  const phoneQuotaExhausted = quotaLoaded && remainingSms <= 0;
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribeRemainingSmsQuota((remaining) => {
+      if (!active) return;
+      setRemainingSms(Math.max(0, remaining));
+      setQuotaLoaded(true);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+      clearPhoneRecaptcha();
+    };
+  }, []);
 
   const providerIds = user.providerData?.map((p) => p.providerId) ?? [];
   const hasGoogle = providerIds.includes('google.com');
@@ -26,41 +66,75 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
     try {
       await linkGoogleAccount();
       onNotice('حساب Google با موفقیت به حساب شما متصل شد.');
-    } catch (err: any) {
-      onError(err?.message || 'خطا در اتصال حساب Google');
+    } catch (err: unknown) {
+      onError(mapFirebaseAuthErrorFa(err, { mode: 'google' }));
     } finally {
       setBusy(null);
     }
   };
 
   const handleStartPhoneLink = async () => {
-    const cleanPhone = phoneInput.trim();
-    if (!cleanPhone.startsWith('+')) {
-      onError('لطفاً شماره را با فرمت بین‌المللی (مثلاً +989123456789) وارد کنید.');
+    if (phoneQuotaExhausted) {
+      onError(PHONE_QUOTA_EXHAUSTED_MSG);
+      return;
+    }
+    const cleanPhone = normalizePhoneNumberE164(phoneInput);
+    if (!cleanPhone) {
+      onError('لطفاً شماره را با فرمت بین‌المللی (مثلاً +989123456789 یا 09123456789) وارد کنید.');
       return;
     }
     setBusy('phone_send');
+    let quotaConsumed = false;
     try {
+      const quotaRes = await consumeSmsQuotaDetailed();
+      setRemainingSms(Math.max(0, quotaRes.remaining));
+      setQuotaLoaded(true);
+
+      if (!quotaRes.allowed) {
+        onError(
+          quotaRes.remaining <= 0
+            ? PHONE_QUOTA_EXHAUSTED_MSG
+            : quotaRes.error || 'خطا در بررسی سهمیه پیامک روزانه.',
+        );
+        return;
+      }
+      quotaConsumed = true;
+
       const confirmation = await linkPhoneAccount(cleanPhone, 'recaptcha-container');
       setConfirmationResult(confirmation);
       onNotice('کد تأیید SMS ارسال شد.');
-    } catch (err: any) {
-      onError(err?.message || 'خطا در ارسال کد تأیید');
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : '';
+      if (quotaConsumed && code !== 'auth/quota-exceeded') {
+        await refundSmsQuota();
+      }
+      clearPhoneRecaptcha();
+      onError(mapFirebaseAuthErrorFa(err, { mode: 'phone' }));
     } finally {
       setBusy(null);
     }
   };
 
   const handleVerifyPhoneCode = async () => {
-    if (!confirmationResult || !verificationCode.trim()) return;
+    if (!confirmationResult) return;
+    const cleanCode = normalizeDigitsToAscii(verificationCode).replace(/\D/g, '');
+    if (cleanCode.length < 6) {
+      onError('لطفاً کد تأیید ۶ رقمی ارسال‌شده را کامل وارد کنید.');
+      return;
+    }
     setBusy('phone_verify');
     try {
-      await confirmationResult.confirm(verificationCode.trim());
+      await confirmationResult.confirm(cleanCode);
+      clearPhoneRecaptcha();
       onNotice('شماره موبایل با موفقیت به حساب شما متصل شد.');
       setShowPhoneInput(false);
       setConfirmationResult(null);
-    } catch (err: any) {
-      onError(err?.message || 'کد تأیید نامعتبر است');
+      setVerificationCode('');
+    } catch (err: unknown) {
+      onError(mapFirebaseAuthErrorFa(err, { mode: 'phone' }));
     } finally {
       setBusy(null);
     }
@@ -75,8 +149,8 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
     try {
       await unlinkAccount(providerId);
       onNotice('روش ورود با موفقیت جدا شد.');
-    } catch (err: any) {
-      onError(err?.message || 'خطا در جداسازی روش ورود');
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : 'خطا در جداسازی روش ورود');
     } finally {
       setBusy(null);
     }
@@ -203,14 +277,39 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
                   </div>
                 ) : (
                   <button
-                    onClick={() => setShowPhoneInput(!showPhoneInput)}
-                    className="px-3.5 py-1.5 rounded-xl bg-[#2ED573] hover:bg-[#26af5f] text-white text-xs font-black cursor-pointer shadow transition-all"
+                    disabled={phoneQuotaExhausted && !showPhoneInput}
+                    onClick={() => {
+                      if (phoneQuotaExhausted && !showPhoneInput) return;
+                      if (showPhoneInput) {
+                        clearPhoneRecaptcha();
+                        setConfirmationResult(null);
+                        setVerificationCode('');
+                      }
+                      setShowPhoneInput(!showPhoneInput);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-black shadow transition-all ${
+                      phoneQuotaExhausted && !showPhoneInput
+                        ? 'bg-slate-600 text-slate-300 opacity-70 cursor-not-allowed'
+                        : 'bg-[#2ED573] hover:bg-[#26af5f] text-white cursor-pointer'
+                    }`}
                   >
                     {showPhoneInput ? 'بستن' : 'Connect'}
                   </button>
                 )}
               </div>
             </div>
+
+            {!hasPhone && (
+              <p
+                className={`text-[11px] font-black text-right ${
+                  phoneQuotaExhausted ? 'text-[#DC2626]' : 'text-slate-300'
+                }`}
+              >
+                {phoneQuotaExhausted
+                  ? PHONE_QUOTA_EXHAUSTED_MSG
+                  : `${toFaDigits(remainingSms)} پیامک رایگان باقی مانده برای امروز`}
+              </p>
+            )}
 
             {showPhoneInput && !hasPhone && (
               <div className="flex flex-col gap-2.5 pt-2 border-t border-white/10">
@@ -223,15 +322,16 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
                       <input
                         type="tel"
                         value={phoneInput}
+                        disabled={busy === 'phone_send' || phoneQuotaExhausted}
                         onChange={(e) => setPhoneInput(e.target.value)}
                         placeholder="+989123456789"
-                        className="flex-1 bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-400"
+                        className="flex-1 bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm text-white disabled:opacity-50 focus:outline-none focus:border-emerald-400"
                         dir="ltr"
                       />
                       <button
-                        disabled={busy === 'phone_send'}
+                        disabled={busy === 'phone_send' || phoneQuotaExhausted}
                         onClick={handleStartPhoneLink}
-                        className="px-4 py-2 rounded-xl bg-[#2ED573] hover:bg-[#26af5f] text-white text-xs font-black cursor-pointer shrink-0"
+                        className="px-4 py-2 rounded-xl bg-[#2ED573] hover:bg-[#26af5f] disabled:bg-slate-600 disabled:text-slate-300 disabled:cursor-not-allowed text-white text-xs font-black cursor-pointer shrink-0"
                       >
                         {busy === 'phone_send' ? <Loader2 className="w-4 h-4 animate-spin" /> : 'ارسال کد'}
                       </button>
@@ -244,6 +344,8 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
                     <div className="flex gap-2">
                       <input
                         type="text"
+                        inputMode="numeric"
+                        maxLength={6}
                         value={verificationCode}
                         onChange={(e) => setVerificationCode(e.target.value)}
                         placeholder="123456"
