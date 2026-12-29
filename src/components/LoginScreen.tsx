@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -11,17 +11,37 @@ import {
   Loader2,
   Lock,
   Mail,
+  Phone,
+  ShieldCheck,
   User as UserIcon,
   UserX,
 } from 'lucide-react';
 import {
   detectInAppBrowser,
   isValidEmail,
+  mapFirebaseAuthErrorFa,
+  normalizeDigitsToAscii,
+  normalizePhoneNumberE164,
   validateDisplayName,
   validatePassword,
 } from '../game/authHelpers';
+import {
+  clearPhoneRecaptcha,
+  sendPhoneSignInCode,
+  type ConfirmationResult,
+} from '../game/firebase';
+import { toFaDigits } from '../game/rules';
+import {
+  consumeSmsQuotaDetailed,
+  refundSmsQuota,
+  SMS_DAILY_LIMIT,
+  subscribeRemainingSmsQuota,
+} from '../game/smsQuotaService';
 
-type FormTab = 'signin' | 'signup' | 'reset';
+type FormTab = 'signin' | 'signup' | 'reset' | 'phone';
+
+const PHONE_QUOTA_EXHAUSTED_MSG = 'ورود با شماره موبایل برای امروز تمام شده است.';
+const PHONE_RECAPTCHA_ID = 'login-recaptcha-container';
 
 interface LoginScreenProps {
   mode: 'checking' | 'login';
@@ -141,10 +161,35 @@ export function LoginScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [localErrorFa, setLocalErrorFa] = useState<string | null>(null);
   const [resetSentFa, setResetSentFa] = useState<string | null>(null);
+
+  // Phone Sign-In / Sign-Up state
+  const [phoneInput, setPhoneInput] = useState('');
+  const [phoneCode, setPhoneCode] = useState('');
+  const [phoneBusy, setPhoneBusy] = useState<'send' | 'verify' | null>(null);
+  const [phoneConfirmation, setPhoneConfirmation] = useState<ConfirmationResult | null>(null);
+  const [phoneNoticeFa, setPhoneNoticeFa] = useState<string | null>(null);
+  const [remainingSms, setRemainingSms] = useState<number>(SMS_DAILY_LIMIT);
+  const [quotaLoaded, setQuotaLoaded] = useState(false);
+
   const submittingRef = useRef(false);
 
-  const isBusy = busyAction !== null;
+  const isBusy = busyAction !== null || phoneBusy !== null;
+  const phoneQuotaExhausted = quotaLoaded && remainingSms <= 0;
   const activeError = localErrorFa || errorFa;
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribeRemainingSmsQuota((remaining) => {
+      if (!active) return;
+      setRemainingSms(Math.max(0, remaining));
+      setQuotaLoaded(true);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+      clearPhoneRecaptcha();
+    };
+  }, []);
 
   const inAppInfo = useMemo(() => {
     if (typeof navigator === 'undefined') return { isInApp: false, appNameFa: null };
@@ -152,6 +197,12 @@ export function LoginScreen({
   }, []);
 
   const switchTab = (next: FormTab) => {
+    if (tab === 'phone' && next !== 'phone') {
+      clearPhoneRecaptcha();
+      setPhoneConfirmation(null);
+      setPhoneCode('');
+      setPhoneNoticeFa(null);
+    }
     setTab(next);
     setLocalErrorFa(null);
     setResetSentFa(null);
@@ -247,6 +298,109 @@ export function LoginScreen({
     void onGoogleSignIn();
   };
 
+  const handleOpenPhoneTab = () => {
+    if (isBusy || submittingRef.current || phoneQuotaExhausted) return;
+    switchTab('phone');
+  };
+
+  const handlePhoneSendCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isBusy || submittingRef.current) return;
+
+    setLocalErrorFa(null);
+    setPhoneNoticeFa(null);
+    onClearError?.();
+
+    if (phoneQuotaExhausted) {
+      setLocalErrorFa(PHONE_QUOTA_EXHAUSTED_MSG);
+      return;
+    }
+
+    const normalized = normalizePhoneNumberE164(phoneInput);
+    if (!normalized) {
+      setLocalErrorFa('شماره موبایل نامعتبر است. مثال: +989123456789 یا 09123456789');
+      return;
+    }
+
+    submittingRef.current = true;
+    setPhoneBusy('send');
+    let quotaConsumed = false;
+    try {
+      const quotaRes = await consumeSmsQuotaDetailed();
+      setRemainingSms(Math.max(0, quotaRes.remaining));
+      setQuotaLoaded(true);
+
+      if (!quotaRes.allowed) {
+        setLocalErrorFa(
+          quotaRes.remaining <= 0
+            ? PHONE_QUOTA_EXHAUSTED_MSG
+            : quotaRes.error || 'خطا در بررسی سهمیه پیامک روزانه.',
+        );
+        return;
+      }
+      quotaConsumed = true;
+
+      const confirmation = await sendPhoneSignInCode(normalized, PHONE_RECAPTCHA_ID);
+      setPhoneConfirmation(confirmation);
+      setPhoneNoticeFa(`کد تأیید پیامکی به ${normalized} ارسال شد.`);
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : '';
+      if (quotaConsumed && code !== 'auth/quota-exceeded') {
+        await refundSmsQuota();
+      }
+      clearPhoneRecaptcha();
+      setLocalErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'phone' }));
+    } finally {
+      submittingRef.current = false;
+      setPhoneBusy(null);
+    }
+  };
+
+  const handlePhoneVerifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isBusy || submittingRef.current || !phoneConfirmation) return;
+
+    setLocalErrorFa(null);
+    onClearError?.();
+
+    const cleanCode = normalizeDigitsToAscii(phoneCode).replace(/\D/g, '');
+    if (cleanCode.length < 6) {
+      setLocalErrorFa('لطفاً کد تأیید ۶ رقمی ارسال‌شده را کامل وارد کنید.');
+      return;
+    }
+
+    submittingRef.current = true;
+    setPhoneBusy('verify');
+    try {
+      await phoneConfirmation.confirm(cleanCode);
+      clearPhoneRecaptcha();
+      setPhoneConfirmation(null);
+      setPhoneCode('');
+      setPhoneNoticeFa(null);
+    } catch (err) {
+      setLocalErrorFa(mapFirebaseAuthErrorFa(err, { mode: 'phone' }));
+    } finally {
+      submittingRef.current = false;
+      setPhoneBusy(null);
+    }
+  };
+
+  const renderQuotaStatus = () => (
+    <p
+      data-testid="phone-sms-quota-text"
+      className={`text-center text-[11px] font-black leading-snug ${
+        phoneQuotaExhausted ? 'text-[#DC2626]' : 'text-[#475569]'
+      }`}
+    >
+      {phoneQuotaExhausted
+        ? PHONE_QUOTA_EXHAUSTED_MSG
+        : `${toFaDigits(remainingSms)} پیامک رایگان باقی مانده برای امروز`}
+    </p>
+  );
+
   return (
     <div
       dir="rtl"
@@ -325,7 +479,7 @@ export function LoginScreen({
 
             <div className="w-full comic-box-lg bg-[#FFFDF2]/95 text-[#1A1820] rounded-3xl p-3.5 sm:p-4 shadow-2xl flex flex-col gap-2.5">
               {/* Mode Tabs */}
-              {tab !== 'reset' ? (
+              {tab === 'signin' || tab === 'signup' ? (
                 <div className="grid grid-cols-2 gap-1.5 bg-[#ECEFF4] p-1 rounded-2xl border-2 border-[#1A1820]">
                   <button
                     type="button"
@@ -356,7 +510,9 @@ export function LoginScreen({
                 </div>
               ) : (
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-black text-[#1A1820]">بازیابی رمز عبور</span>
+                  <span className="text-sm font-black text-[#1A1820]">
+                    {tab === 'phone' ? 'ورود با شماره موبایل' : 'بازیابی رمز عبور'}
+                  </span>
                   <button
                     type="button"
                     disabled={isBusy}
@@ -389,175 +545,316 @@ export function LoginScreen({
                 </div>
               )}
 
-              {/* Email / Password Form */}
-              <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-2" noValidate>
-                {tab === 'signup' && (
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-black text-[#2D3436] pr-1">نام بازیکن</span>
-                    <div className="relative flex items-center">
-                      <UserIcon className="w-4 h-4 text-[#636E72] absolute right-3 pointer-events-none" />
-                      <input
-                        type="text"
-                        data-testid="input-auth-name"
-                        name="name"
-                        autoComplete="name"
-                        maxLength={32}
-                        value={name}
-                        disabled={isBusy}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="مثلاً علیرضا"
-                        style={{ touchAction: 'manipulation', userSelect: 'text' }}
-                        className="w-full pr-9 pl-3 py-2 rounded-xl border-2 border-[#1A1820] bg-white text-sm font-bold text-[#1A1820] placeholder:text-[#95A5A6] focus:outline-none focus:ring-2 focus:ring-[#4FC3F7]"
-                      />
+              {tab === 'phone' ? (
+                <div className="flex flex-col gap-2.5">
+                  {phoneNoticeFa && !activeError && (
+                    <div
+                      data-testid="phone-auth-notice"
+                      className="w-full rounded-xl border-2 border-[#1E8449] bg-[#E8F8F0] text-[#1E8449] px-3 py-2 text-[11px] sm:text-xs font-black leading-relaxed flex items-center justify-center gap-1.5 text-center"
+                    >
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>{phoneNoticeFa}</span>
                     </div>
-                  </label>
-                )}
+                  )}
 
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-black text-[#2D3436] pr-1">ایمیل</span>
-                  <div className="relative flex items-center">
-                    <Mail className="w-4 h-4 text-[#636E72] absolute right-3 pointer-events-none" />
-                    <input
-                      type="email"
-                      inputMode="email"
-                      dir="ltr"
-                      data-testid="input-auth-email"
-                      name="email"
-                      autoComplete="email"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      value={email}
-                      disabled={isBusy}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@example.com"
-                      style={{ touchAction: 'manipulation', userSelect: 'text' }}
-                      className="w-full pr-9 pl-3 py-2 rounded-xl border-2 border-[#1A1820] bg-white text-sm font-bold text-[#1A1820] placeholder:text-[#95A5A6] focus:outline-none focus:ring-2 focus:ring-[#4FC3F7] text-left"
-                    />
-                  </div>
-                </label>
+                  {!phoneConfirmation ? (
+                    <form onSubmit={(e) => void handlePhoneSendCode(e)} className="flex flex-col gap-2" noValidate>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] font-black text-[#2D3436] pr-1">
+                          شماره موبایل (مثال: +989123456789)
+                        </span>
+                        <div className="relative flex items-center">
+                          <Phone className="w-4 h-4 text-[#636E72] absolute right-3 pointer-events-none" />
+                          <input
+                            type="tel"
+                            inputMode="tel"
+                            dir="ltr"
+                            data-testid="input-auth-phone"
+                            name="phone"
+                            autoComplete="tel"
+                            value={phoneInput}
+                            disabled={isBusy || phoneQuotaExhausted}
+                            onChange={(e) => setPhoneInput(e.target.value)}
+                            placeholder="+989123456789"
+                            style={{ touchAction: 'manipulation', userSelect: 'text' }}
+                            className="w-full pr-9 pl-3 py-2 rounded-xl border-2 border-[#1A1820] bg-white disabled:bg-[#ECEFF4] disabled:text-[#636E72] text-sm font-bold text-[#1A1820] placeholder:text-[#95A5A6] focus:outline-none focus:ring-2 focus:ring-[#4FC3F7] text-left"
+                          />
+                        </div>
+                      </label>
 
-                {tab !== 'reset' && (
-                  <label className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between pr-1 pl-1">
-                      <span className="text-[11px] font-black text-[#2D3436]">
-                        رمز عبور {tab === 'signup' ? '(حداقل ۶ کاراکتر)' : ''}
-                      </span>
-                      {tab === 'signin' && (
-                        <button
-                          type="button"
-                          data-testid="btn-forgot-password"
-                          disabled={isBusy}
-                          onClick={() => switchTab('reset')}
-                          className="text-[11px] font-black text-[#1D4ED8] hover:underline cursor-pointer"
-                        >
-                          فراموشی رمز عبور؟
-                        </button>
-                      )}
-                    </div>
-                    <div className="relative flex items-center">
-                      <Lock className="w-4 h-4 text-[#636E72] absolute right-3 pointer-events-none" />
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        dir="ltr"
-                        data-testid="input-auth-password"
-                        name="password"
-                        autoComplete={tab === 'signup' ? 'new-password' : 'current-password'}
-                        value={password}
+                      <div id={PHONE_RECAPTCHA_ID} className="min-h-[1px]" />
+
+                      <button
+                        type="submit"
+                        data-testid="btn-phone-send-code"
+                        disabled={isBusy || phoneQuotaExhausted}
+                        style={{ touchAction: 'manipulation' }}
+                        className="comic-btn mt-0.5 w-full py-2.5 px-4 rounded-2xl bg-[#2ED573] hover:bg-[#3BE682] disabled:bg-[#CBD5E1] disabled:text-[#475569] disabled:opacity-75 disabled:cursor-not-allowed text-white text-sm sm:text-base font-black comic-outline-sm flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {phoneBusy === 'send' ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                            <span>در حال ارسال کد...</span>
+                          </>
+                        ) : (
+                          <span>ارسال کد تأیید پیامکی</span>
+                        )}
+                      </button>
+
+                      {renderQuotaStatus()}
+                    </form>
+                  ) : (
+                    <form onSubmit={(e) => void handlePhoneVerifyCode(e)} className="flex flex-col gap-2" noValidate>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] font-black text-[#2D3436] pr-1">
+                          کد تأیید ۶ رقمی پیامک‌شده
+                        </span>
+                        <div className="relative flex items-center">
+                          <ShieldCheck className="w-4 h-4 text-[#636E72] absolute right-3 pointer-events-none" />
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            dir="ltr"
+                            maxLength={6}
+                            data-testid="input-auth-phone-code"
+                            name="otp"
+                            autoComplete="one-time-code"
+                            value={phoneCode}
+                            disabled={isBusy}
+                            onChange={(e) => setPhoneCode(e.target.value)}
+                            placeholder="123456"
+                            style={{ touchAction: 'manipulation', userSelect: 'text' }}
+                            className="w-full pr-9 pl-3 py-2 rounded-xl border-2 border-[#1A1820] bg-white text-sm font-black tracking-[0.28em] text-center font-mono text-[#1A1820] placeholder:text-[#95A5A6] focus:outline-none focus:ring-2 focus:ring-[#4FC3F7]"
+                          />
+                        </div>
+                      </label>
+
+                      <button
+                        type="submit"
+                        data-testid="btn-phone-verify-code"
                         disabled={isBusy}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••"
-                        style={{ touchAction: 'manipulation', userSelect: 'text' }}
-                        className="w-full pr-9 pl-10 py-2 rounded-xl border-2 border-[#1A1820] bg-white text-sm font-bold text-[#1A1820] placeholder:text-[#95A5A6] focus:outline-none focus:ring-2 focus:ring-[#4FC3F7] text-left"
-                      />
+                        style={{ touchAction: 'manipulation' }}
+                        className="comic-btn mt-0.5 w-full py-2.5 px-4 rounded-2xl bg-[#2ED573] hover:bg-[#3BE682] disabled:opacity-65 disabled:cursor-not-allowed text-white text-sm sm:text-base font-black comic-outline-sm flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {phoneBusy === 'verify' ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                            <span>در حال بررسی کد...</span>
+                          </>
+                        ) : (
+                          <span>تأیید و ورود</span>
+                        )}
+                      </button>
+
                       <button
                         type="button"
-                        data-testid="btn-toggle-password"
-                        aria-label={showPassword ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'}
-                        onClick={() => setShowPassword((v) => !v)}
-                        style={{ touchAction: 'manipulation' }}
-                        className="absolute left-2 w-7 h-7 flex items-center justify-center text-[#4A5568] hover:text-[#1A1820] cursor-pointer"
+                        disabled={isBusy}
+                        onClick={() => {
+                          clearPhoneRecaptcha();
+                          setPhoneConfirmation(null);
+                          setPhoneCode('');
+                          setPhoneNoticeFa(null);
+                          setLocalErrorFa(null);
+                        }}
+                        className="text-[11px] font-black text-[#1D4ED8] hover:underline text-center cursor-pointer pt-0.5"
                       >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        تغییر شماره موبایل
                       </button>
-                    </div>
-                  </label>
-                )}
-
-                <button
-                  type="submit"
-                  data-testid={
-                    tab === 'signup'
-                      ? 'btn-email-signup'
-                      : tab === 'reset'
-                        ? 'btn-send-reset'
-                        : 'btn-email-signin'
-                  }
-                  disabled={isBusy}
-                  style={{ touchAction: 'manipulation' }}
-                  className="comic-btn mt-1 w-full py-2.5 px-4 rounded-2xl bg-[#2ED573] hover:bg-[#3BE682] disabled:opacity-65 disabled:cursor-not-allowed text-white text-sm sm:text-base font-black comic-outline-sm flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {busyAction === 'email' || busyAction === 'reset' ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                      <span>در حال ارسال...</span>
-                    </>
-                  ) : tab === 'signup' ? (
-                    <span>ساخت حساب کاربری</span>
-                  ) : tab === 'reset' ? (
-                    <span>ارسال لینک بازیابی</span>
-                  ) : (
-                    <span>ورود</span>
+                    </form>
                   )}
-                </button>
-              </form>
-
-              {tab !== 'reset' && (
+                </div>
+              ) : (
                 <>
-                  <div className="flex items-center gap-2 my-0.5">
-                    <div className="flex-1 h-[2px] bg-[#1A1820]/15 rounded" />
-                    <span className="text-[10px] font-black text-[#636E72]">یا</span>
-                    <div className="flex-1 h-[2px] bg-[#1A1820]/15 rounded" />
-                  </div>
-
-                  <button
-                    type="button"
-                    data-testid="btn-google-signin"
-                    disabled={isBusy}
-                    onClick={handleGoogleClick}
-                    style={{ touchAction: 'manipulation' }}
-                    className="comic-btn w-full py-2.5 px-4 rounded-2xl bg-white hover:bg-[#F8F9FA] disabled:opacity-65 disabled:cursor-not-allowed text-[#1A1820] text-sm font-black flex items-center justify-center gap-2.5 cursor-pointer"
-                  >
-                    {busyAction === 'google' ? (
-                      <>
-                        <Loader2 className="w-5 h-5 text-[#4285F4] animate-spin shrink-0" />
-                        <span>در حال ورود با گوگل...</span>
-                      </>
-                    ) : (
-                      <>
-                        <OfficialGoogleLogo />
-                        <span>ورود با گوگل</span>
-                      </>
+                  {/* Email / Password Form */}
+                  <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-2" noValidate>
+                    {tab === 'signup' && (
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] font-black text-[#2D3436] pr-1">نام بازیکن</span>
+                        <div className="relative flex items-center">
+                          <UserIcon className="w-4 h-4 text-[#636E72] absolute right-3 pointer-events-none" />
+                          <input
+                            type="text"
+                            data-testid="input-auth-name"
+                            name="name"
+                            autoComplete="name"
+                            maxLength={32}
+                            value={name}
+                            disabled={isBusy}
+                            onChange={(e) => setName(e.target.value)}
+                            placeholder="مثلاً علیرضا"
+                            style={{ touchAction: 'manipulation', userSelect: 'text' }}
+                            className="w-full pr-9 pl-3 py-2 rounded-xl border-2 border-[#1A1820] bg-white text-sm font-bold text-[#1A1820] placeholder:text-[#95A5A6] focus:outline-none focus:ring-2 focus:ring-[#4FC3F7]"
+                          />
+                        </div>
+                      </label>
                     )}
-                  </button>
 
-                  <button
-                    type="button"
-                    data-testid="btn-guest-signin"
-                    disabled={isBusy}
-                    onClick={onGuestSignIn}
-                    style={{ touchAction: 'manipulation' }}
-                    className="comic-btn w-full py-2 px-4 rounded-2xl bg-[#ECEFF4] hover:bg-[#E2E8F0] disabled:opacity-65 text-[#2D3436] text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <UserX className="w-4 h-4 shrink-0" />
-                    <span>ورود مهمان</span>
-                  </button>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] font-black text-[#2D3436] pr-1">ایمیل</span>
+                      <div className="relative flex items-center">
+                        <Mail className="w-4 h-4 text-[#636E72] absolute right-3 pointer-events-none" />
+                        <input
+                          type="email"
+                          inputMode="email"
+                          dir="ltr"
+                          data-testid="input-auth-email"
+                          name="email"
+                          autoComplete="email"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          value={email}
+                          disabled={isBusy}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="name@example.com"
+                          style={{ touchAction: 'manipulation', userSelect: 'text' }}
+                          className="w-full pr-9 pl-3 py-2 rounded-xl border-2 border-[#1A1820] bg-white text-sm font-bold text-[#1A1820] placeholder:text-[#95A5A6] focus:outline-none focus:ring-2 focus:ring-[#4FC3F7] text-left"
+                        />
+                      </div>
+                    </label>
+
+                    {tab !== 'reset' && (
+                      <label className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between pr-1 pl-1">
+                          <span className="text-[11px] font-black text-[#2D3436]">
+                            رمز عبور {tab === 'signup' ? '(حداقل ۶ کاراکتر)' : ''}
+                          </span>
+                          {tab === 'signin' && (
+                            <button
+                              type="button"
+                              data-testid="btn-forgot-password"
+                              disabled={isBusy}
+                              onClick={() => switchTab('reset')}
+                              className="text-[11px] font-black text-[#1D4ED8] hover:underline cursor-pointer"
+                            >
+                              فراموشی رمز عبور؟
+                            </button>
+                          )}
+                        </div>
+                        <div className="relative flex items-center">
+                          <Lock className="w-4 h-4 text-[#636E72] absolute right-3 pointer-events-none" />
+                          <input
+                            type={showPassword ? 'text' : 'password'}
+                            dir="ltr"
+                            data-testid="input-auth-password"
+                            name="password"
+                            autoComplete={tab === 'signup' ? 'new-password' : 'current-password'}
+                            value={password}
+                            disabled={isBusy}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="••••••"
+                            style={{ touchAction: 'manipulation', userSelect: 'text' }}
+                            className="w-full pr-9 pl-10 py-2 rounded-xl border-2 border-[#1A1820] bg-white text-sm font-bold text-[#1A1820] placeholder:text-[#95A5A6] focus:outline-none focus:ring-2 focus:ring-[#4FC3F7] text-left"
+                          />
+                          <button
+                            type="button"
+                            data-testid="btn-toggle-password"
+                            aria-label={showPassword ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'}
+                            onClick={() => setShowPassword((v) => !v)}
+                            style={{ touchAction: 'manipulation' }}
+                            className="absolute left-2 w-7 h-7 flex items-center justify-center text-[#4A5568] hover:text-[#1A1820] cursor-pointer"
+                          >
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </label>
+                    )}
+
+                    <button
+                      type="submit"
+                      data-testid={
+                        tab === 'signup'
+                          ? 'btn-email-signup'
+                          : tab === 'reset'
+                            ? 'btn-send-reset'
+                            : 'btn-email-signin'
+                      }
+                      disabled={isBusy}
+                      style={{ touchAction: 'manipulation' }}
+                      className="comic-btn mt-1 w-full py-2.5 px-4 rounded-2xl bg-[#2ED573] hover:bg-[#3BE682] disabled:opacity-65 disabled:cursor-not-allowed text-white text-sm sm:text-base font-black comic-outline-sm flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      {busyAction === 'email' || busyAction === 'reset' ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                          <span>در حال ارسال...</span>
+                        </>
+                      ) : tab === 'signup' ? (
+                        <span>ساخت حساب کاربری</span>
+                      ) : tab === 'reset' ? (
+                        <span>ارسال لینک بازیابی</span>
+                      ) : (
+                        <span>ورود</span>
+                      )}
+                    </button>
+                  </form>
+
+                  {tab !== 'reset' && (
+                    <>
+                      <div className="flex items-center gap-2 my-0.5">
+                        <div className="flex-1 h-[2px] bg-[#1A1820]/15 rounded" />
+                        <span className="text-[10px] font-black text-[#636E72]">یا</span>
+                        <div className="flex-1 h-[2px] bg-[#1A1820]/15 rounded" />
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="btn-google-signin"
+                        disabled={isBusy}
+                        onClick={handleGoogleClick}
+                        style={{ touchAction: 'manipulation' }}
+                        className="comic-btn w-full py-2.5 px-4 rounded-2xl bg-white hover:bg-[#F8F9FA] disabled:opacity-65 disabled:cursor-not-allowed text-[#1A1820] text-sm font-black flex items-center justify-center gap-2.5 cursor-pointer"
+                      >
+                        {busyAction === 'google' ? (
+                          <>
+                            <Loader2 className="w-5 h-5 text-[#4285F4] animate-spin shrink-0" />
+                            <span>در حال ورود با گوگل...</span>
+                          </>
+                        ) : (
+                          <>
+                            <OfficialGoogleLogo />
+                            <span>ورود با گوگل</span>
+                          </>
+                        )}
+                      </button>
+
+                      <div className="flex flex-col gap-1">
+                        <button
+                          type="button"
+                          data-testid="btn-phone-signin"
+                          disabled={isBusy || phoneQuotaExhausted}
+                          onClick={handleOpenPhoneTab}
+                          style={{ touchAction: 'manipulation' }}
+                          className={`comic-btn w-full py-2.5 px-4 rounded-2xl text-sm font-black flex items-center justify-center gap-2 ${
+                            phoneQuotaExhausted
+                              ? 'bg-[#E2E8F0] text-[#64748B] opacity-70 cursor-not-allowed'
+                              : 'bg-[#E8F8F0] hover:bg-[#D1F2E1] text-[#1A1820] disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer'
+                          }`}
+                        >
+                          <Phone className={`w-4 h-4 shrink-0 ${phoneQuotaExhausted ? 'text-[#94A3B8]' : 'text-[#16A34A]'}`} />
+                          <span>ورود با شماره موبایل</span>
+                        </button>
+                        {renderQuotaStatus()}
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="btn-guest-signin"
+                        disabled={isBusy}
+                        onClick={onGuestSignIn}
+                        style={{ touchAction: 'manipulation' }}
+                        className="comic-btn w-full py-2 px-4 rounded-2xl bg-[#ECEFF4] hover:bg-[#E2E8F0] disabled:opacity-65 text-[#2D3436] text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <UserX className="w-4 h-4 shrink-0" />
+                        <span>بازی به صورت مهمان (آفلاین)</span>
+                      </button>
+                    </>
+                  )}
                 </>
               )}
             </div>
 
             <p className="text-[10px] sm:text-[11px] font-bold text-[#FFFDF2]/90 bg-[#1A1820]/65 px-3 py-1 rounded-xl text-center">
-              ذخیره محلی و همگام‌سازی خودکار پوکه‌ها، اسکین‌ها و آمار
+              ذخیره محلی و همگام‌سازی خودکار سکه‌ها، اسکین‌ها و آمار
             </p>
           </div>
         )}
