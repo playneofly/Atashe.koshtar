@@ -40,6 +40,7 @@ import {
 
 type FormTab = 'signin' | 'signup' | 'reset' | 'phone';
 
+const PHONE_AUTH_ENABLED = false;
 const PHONE_QUOTA_EXHAUSTED_MSG = 'ورود با شماره موبایل برای امروز تمام شده است.';
 const PHONE_RECAPTCHA_ID = 'login-recaptcha-container';
 
@@ -189,6 +190,11 @@ export function LoginScreen({
   const activeError = localErrorFa || errorFa;
 
   useEffect(() => {
+    if (!PHONE_AUTH_ENABLED) {
+      return () => {
+        clearPhoneRecaptcha();
+      };
+    }
     let active = true;
     const unsubscribe = subscribeRemainingSmsQuota((remaining) => {
       if (!active) return;
@@ -310,13 +316,13 @@ export function LoginScreen({
   };
 
   const handleOpenPhoneTab = () => {
-    if (isBusy || submittingRef.current || phoneQuotaExhausted) return;
+    if (!PHONE_AUTH_ENABLED || isBusy || submittingRef.current || phoneQuotaExhausted) return;
     switchTab('phone');
   };
 
   const handlePhoneSendCode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isBusy || submittingRef.current) return;
+    if (!PHONE_AUTH_ENABLED || isBusy || submittingRef.current) return;
 
     setLocalErrorFa(null);
     setPhoneNoticeFa(null);
@@ -562,7 +568,7 @@ export function LoginScreen({
                 </div>
               )}
 
-              {tab === 'phone' ? (
+              {tab === 'phone' && PHONE_AUTH_ENABLED ? (
                 <div className="flex flex-col gap-2.5">
                   {phoneNoticeFa && !activeError && (
                     <div
@@ -841,19 +847,34 @@ export function LoginScreen({
                         <button
                           type="button"
                           data-testid="btn-phone-signin"
-                          disabled={isBusy || phoneQuotaExhausted}
+                          disabled={isBusy || !PHONE_AUTH_ENABLED || phoneQuotaExhausted}
                           onClick={handleOpenPhoneTab}
                           style={{ touchAction: 'manipulation' }}
                           className={`comic-btn w-full py-2.5 px-4 rounded-2xl text-sm font-black flex items-center justify-center gap-2 ${
-                            phoneQuotaExhausted
-                              ? 'bg-[#E2E8F0] text-[#64748B] opacity-70 cursor-not-allowed'
+                            !PHONE_AUTH_ENABLED || phoneQuotaExhausted
+                              ? 'bg-[#E2E8F0] text-[#64748B] opacity-80 cursor-not-allowed'
                               : 'bg-[#E8F8F0] hover:bg-[#D1F2E1] text-[#1A1820] disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer'
                           }`}
                         >
-                          <Phone className={`w-4 h-4 shrink-0 ${phoneQuotaExhausted ? 'text-[#94A3B8]' : 'text-[#16A34A]'}`} />
+                          <Phone
+                            className={`w-4 h-4 shrink-0 ${
+                              !PHONE_AUTH_ENABLED || phoneQuotaExhausted ? 'text-[#94A3B8]' : 'text-[#16A34A]'
+                            }`}
+                          />
                           <span>ورود با شماره موبایل</span>
+                          {!PHONE_AUTH_ENABLED && (
+                            <span className="text-[10px] font-black bg-[#CBD5E1] text-[#334155] px-2 py-0.5 rounded-full">
+                              به‌زودی...
+                            </span>
+                          )}
                         </button>
-                        {renderQuotaStatus()}
+                        {!PHONE_AUTH_ENABLED ? (
+                          <p className="text-center text-[11px] font-bold text-[#64748B] leading-snug">
+                            ورود و ثبت‌نام با شماره موبایل به‌زودی فعال می‌شود.
+                          </p>
+                        ) : (
+                          renderQuotaStatus()
+                        )}
                       </div>
 
                       <button
