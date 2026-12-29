@@ -9,6 +9,7 @@ import {
   KNIVES,
 } from '../game/cosmetics';
 import { createFpsTextures, FpsTextures } from '../game/textures';
+import { isSharedFbxResource } from '../game/gunSkinEffects';
 import { buildKnifeRig, buildWeaponRig, updateWeaponRigEffects } from '../game/weaponBuilder';
 import { buildProceduralWeaponEnv } from '../game/weaponParts';
 
@@ -168,18 +169,18 @@ function disposeTree(root: THREE.Object3D): void {
   const mats = new Set<THREE.Material>();
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      if (obj.geometry && !geos.has(obj.geometry)) {
+      if (obj.geometry && !geos.has(obj.geometry) && !isSharedFbxResource(obj.geometry)) {
         geos.add(obj.geometry);
         obj.geometry.dispose();
       }
       if (Array.isArray(obj.material)) {
         for (const m of obj.material) {
-          if (m && !mats.has(m)) {
+          if (m && !mats.has(m) && !isSharedFbxResource(m)) {
             mats.add(m);
             m.dispose();
           }
         }
-      } else if (obj.material && !mats.has(obj.material)) {
+      } else if (obj.material && !mats.has(obj.material) && !isSharedFbxResource(obj.material)) {
         mats.add(obj.material);
         obj.material.dispose();
       }

@@ -8,6 +8,8 @@ import { ArsenalItem } from '../game/arsenal';
 import { CharacterSkinDef, CosmeticSkinDef, KnifeDef } from '../game/cosmetics';
 import { FpsModelFactory } from '../game/models';
 import { createFpsTextures, FpsTextures } from '../game/textures';
+import { hasWeaponFbxMapping, loadGunFbx, onAnyGunFbxLoaded } from '../game/gunFbxLoader';
+import { isSharedFbxResource } from '../game/gunSkinEffects';
 import { buildKnifeRig, buildWeaponRig, updateWeaponRigEffects, WeaponRig } from '../game/weaponBuilder';
 import { buildProceduralWeaponEnv } from '../game/weaponParts';
 
@@ -73,8 +75,12 @@ function disposeObjectTree(root: THREE.Object3D): void {
       }
     }
   });
-  for (const g of geometries) g.dispose();
-  for (const m of materials) m.dispose();
+  for (const g of geometries) {
+    if (!isSharedFbxResource(g)) g.dispose();
+  }
+  for (const m of materials) {
+    if (!isSharedFbxResource(m)) m.dispose();
+  }
 }
 
 class SharedPreviewRenderer {
@@ -182,6 +188,20 @@ class SharedPreviewRenderer {
     return () => {
       this.onRestoreCallbacks.delete(cb);
     };
+  }
+
+  public evictWeapon(weaponId: string): void {
+    const prefix = `item|${weaponId}|`;
+    for (const [k, entry] of Array.from(this.cache.entries())) {
+      if (k.startsWith(prefix)) {
+        if (this.currentActive === entry.wrapper) {
+          this.holder.remove(entry.wrapper);
+          this.currentActive = null;
+        }
+        disposeObjectTree(entry.wrapper);
+        this.cache.delete(k);
+      }
+    }
   }
 
   public getOrBuildEntry(
@@ -544,15 +564,28 @@ export function WeaponPreview3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interactive]);
 
-  // Swap cached model instantly when selected item changes without recreating WebGL context
+  // Swap cached model instantly when selected item changes (and upgrade automatically when FBX finishes loading)
   useEffect(() => {
     const shared = getSharedPreviewRenderer();
     if (!shared) return;
-    const entry = shared.getOrBuildEntry(item, knife, character, skin);
-    stateRef.current.entry = entry;
-    stateRef.current.yaw = character ? 0.38 : 1.08;
-    stateRef.current.pitch = character ? 0.04 : 0.08;
-    stateRef.current.renderNow(0, 0);
+    if (item && hasWeaponFbxMapping(item.id)) {
+      void loadGunFbx(item.id);
+    }
+    const apply = () => {
+      const entry = shared.getOrBuildEntry(item, knife, character, skin);
+      stateRef.current.entry = entry;
+      stateRef.current.yaw = character ? 0.38 : 1.08;
+      stateRef.current.pitch = character ? 0.04 : 0.08;
+      stateRef.current.renderNow(0, 0);
+    };
+    apply();
+    if (!item) return;
+    return onAnyGunFbxLoaded((loadedId) => {
+      if (loadedId === item.id) {
+        shared.evictWeapon(loadedId);
+        apply();
+      }
+    });
   }, [item, knife, character, skin]);
 
   const label = character?.nameFa ?? knife?.nameFa ?? item?.nameFa ?? 'پیش‌نمایش';

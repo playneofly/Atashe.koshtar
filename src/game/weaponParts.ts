@@ -247,6 +247,7 @@ export function mergeStaticByMaterial(
     if (!(obj instanceof THREE.Mesh)) return;
     if (isSkipped(obj)) return;
     if (Array.isArray(obj.material)) return;
+    if (obj.geometry.userData?.sharedFbx) return;
     const geoSrc = obj.geometry;
     if (!geoSrc.attributes.position) return;
 

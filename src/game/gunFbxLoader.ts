@@ -1,0 +1,767 @@
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+export type FbxMaterialRole =
+  | 'main'
+  | 'mainDark'
+  | 'mainLight'
+  | 'metal'
+  | 'darkMetal'
+  | 'lightMetal'
+  | 'black'
+  | 'grey'
+  | 'wood'
+  | 'darkWood'
+  | 'green'
+  | 'glass';
+
+export interface GunAttachmentSpec {
+  file: string;
+  /** Place attachment at 'muzzle' | 'top' | 'under' relative to base gun bounding box */
+  mount: 'muzzle' | 'top' | 'under';
+  /** Relative scale multiplier against base gun scale */
+  scaleMult?: number;
+  /** Fine offset in gun-local meters after mounting (x=right, y=up, z=back/+Z) */
+  offset?: [number, number, number];
+}
+
+export interface WeaponFbxSpec {
+  weaponId: string;
+  file: string;
+  /** Desired total weapon length in meters (stock rear -> muzzle tip, along Z) */
+  targetLengthM: number;
+  /** Vertical offset applied after aligning grip near origin */
+  yOffset?: number;
+  /** Forward/back offset applied after aligning grip near origin */
+  zOffset?: number;
+  /** Relative Y height ratio (0=bottom, 1=top) of barrel axis for muzzle anchor */
+  barrelHeightRatio?: number;
+  /** Relative Y height ratio (0=bottom, 1=top) of sight/optic center */
+  sightHeightRatio?: number;
+  /** Extra dual-wield offset (X) for dual berettas */
+  dualWield?: boolean;
+  /** Optional pack attachment(s) (Silencer, Scope, Grip) */
+  attachments?: GunAttachmentSpec[];
+  /** Human-readable mapping reason for documentation/table */
+  label: string;
+}
+
+/**
+ * Exact weapon-to-FBX mapping for the Quaternius CC0 LowPoly Guns Pack
+ * located in `/public/models/guns/`.
+ * Knives, grenades, gear, Zeus x27, M249, and Negev stay on their procedural models.
+ */
+export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
+  // ---- Pistols (10/10) ----
+  glock18: {
+    weaponId: 'glock18',
+    file: 'Pistol_5.fbx',
+    targetLengthM: 0.28,
+    yOffset: -0.015,
+    zOffset: -0.01,
+    barrelHeightRatio: 0.72,
+    sightHeightRatio: 0.96,
+    label: 'Pistol_5.fbx',
+  },
+  usps: {
+    weaponId: 'usps',
+    file: 'Pistol_4.fbx',
+    targetLengthM: 0.29,
+    yOffset: -0.018,
+    zOffset: -0.01,
+    barrelHeightRatio: 0.74,
+    sightHeightRatio: 0.96,
+    attachments: [{ file: 'Silencer_1.fbx', mount: 'muzzle', scaleMult: 0.72, offset: [0, -0.008, 0.01] }],
+    label: 'Pistol_4.fbx + Silencer_1.fbx',
+  },
+  p2000: {
+    weaponId: 'p2000',
+    file: 'Pistol_1.fbx',
+    targetLengthM: 0.27,
+    yOffset: -0.015,
+    zOffset: -0.01,
+    barrelHeightRatio: 0.73,
+    sightHeightRatio: 0.96,
+    label: 'Pistol_1.fbx',
+  },
+  p250: {
+    weaponId: 'p250',
+    file: 'Pistol_2.fbx',
+    targetLengthM: 0.275,
+    yOffset: -0.015,
+    zOffset: -0.01,
+    barrelHeightRatio: 0.73,
+    sightHeightRatio: 0.96,
+    label: 'Pistol_2.fbx',
+  },
+  dual_berettas: {
+    weaponId: 'dual_berettas',
+    file: 'Pistol_3.fbx',
+    targetLengthM: 0.285,
+    yOffset: -0.016,
+    zOffset: -0.01,
+    barrelHeightRatio: 0.73,
+    sightHeightRatio: 0.96,
+    dualWield: true,
+    label: 'Pistol_3.fbx (x2)',
+  },
+  fiveseven: {
+    weaponId: 'fiveseven',
+    file: 'Pistol_4.fbx',
+    targetLengthM: 0.29,
+    yOffset: -0.018,
+    zOffset: -0.01,
+    barrelHeightRatio: 0.74,
+    sightHeightRatio: 0.96,
+    label: 'Pistol_4.fbx',
+  },
+  tec9: {
+    weaponId: 'tec9',
+    file: 'SubmachineGun_4.fbx',
+    targetLengthM: 0.34,
+    yOffset: -0.018,
+    zOffset: -0.015,
+    barrelHeightRatio: 0.68,
+    sightHeightRatio: 0.95,
+    label: 'SubmachineGun_4.fbx',
+  },
+  cz75: {
+    weaponId: 'cz75',
+    file: 'Pistol_2.fbx',
+    targetLengthM: 0.285,
+    yOffset: -0.016,
+    zOffset: -0.01,
+    barrelHeightRatio: 0.73,
+    sightHeightRatio: 0.96,
+    attachments: [{ file: 'Grip.fbx', mount: 'under', scaleMult: 0.85, offset: [0, 0.008, -0.05] }],
+    label: 'Pistol_2.fbx + Grip.fbx',
+  },
+  deagle: {
+    weaponId: 'deagle',
+    file: 'Pistol_6.fbx',
+    targetLengthM: 0.36,
+    yOffset: -0.014,
+    zOffset: -0.012,
+    barrelHeightRatio: 0.73,
+    sightHeightRatio: 0.97,
+    label: 'Pistol_6.fbx',
+  },
+  r8_revolver: {
+    weaponId: 'r8_revolver',
+    file: 'Revolver_3.fbx',
+    targetLengthM: 0.34,
+    yOffset: -0.012,
+    zOffset: -0.01,
+    barrelHeightRatio: 0.74,
+    sightHeightRatio: 0.97,
+    label: 'Revolver_3.fbx',
+  },
+
+  // ---- SMGs (7/7) ----
+  mac10: {
+    weaponId: 'mac10',
+    file: 'SubmachineGun_1.fbx',
+    targetLengthM: 0.39,
+    yOffset: -0.012,
+    zOffset: -0.02,
+    barrelHeightRatio: 0.74,
+    sightHeightRatio: 0.97,
+    label: 'SubmachineGun_1.fbx',
+  },
+  mp9: {
+    weaponId: 'mp9',
+    file: 'AssaultRifle2_4.fbx',
+    targetLengthM: 0.48,
+    yOffset: -0.01,
+    zOffset: -0.04,
+    barrelHeightRatio: 0.68,
+    sightHeightRatio: 0.96,
+    label: 'AssaultRifle2_4.fbx',
+  },
+  mp7: {
+    weaponId: 'mp7',
+    file: 'SubmachineGun_3.fbx',
+    targetLengthM: 0.56,
+    yOffset: -0.01,
+    zOffset: -0.04,
+    barrelHeightRatio: 0.72,
+    sightHeightRatio: 0.97,
+    label: 'SubmachineGun_3.fbx',
+  },
+  mp5sd: {
+    weaponId: 'mp5sd',
+    file: 'SubmachineGun_5.fbx',
+    targetLengthM: 0.64,
+    yOffset: -0.012,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.72,
+    sightHeightRatio: 0.97,
+    attachments: [{ file: 'Silencer_2.fbx', mount: 'muzzle', scaleMult: 0.85, offset: [0, -0.004, 0.02] }],
+    label: 'SubmachineGun_5.fbx + Silencer_2.fbx',
+  },
+  ump45: {
+    weaponId: 'ump45',
+    file: 'SubmachineGun_2.fbx',
+    targetLengthM: 0.58,
+    yOffset: -0.012,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.72,
+    sightHeightRatio: 0.97,
+    label: 'SubmachineGun_2.fbx',
+  },
+  p90: {
+    weaponId: 'p90',
+    file: 'Bullpup_3.fbx',
+    targetLengthM: 0.58,
+    yOffset: -0.012,
+    zOffset: -0.03,
+    barrelHeightRatio: 0.71,
+    sightHeightRatio: 0.96,
+    label: 'Bullpup_3.fbx',
+  },
+  pp_bizon: {
+    weaponId: 'pp_bizon',
+    file: 'AssaultRifle_1.fbx',
+    targetLengthM: 0.56,
+    yOffset: -0.008,
+    zOffset: -0.04,
+    barrelHeightRatio: 0.68,
+    sightHeightRatio: 0.96,
+    label: 'AssaultRifle_1.fbx',
+  },
+
+  // ---- Shotguns (4/4) ----
+  nova: {
+    weaponId: 'nova',
+    file: 'Shotgun_3.fbx',
+    targetLengthM: 0.92,
+    yOffset: 0.01,
+    zOffset: -0.06,
+    barrelHeightRatio: 0.76,
+    sightHeightRatio: 0.96,
+    label: 'Shotgun_3.fbx',
+  },
+  xm1014: {
+    weaponId: 'xm1014',
+    file: 'Shotgun_1.fbx',
+    targetLengthM: 0.88,
+    yOffset: 0.01,
+    zOffset: -0.06,
+    barrelHeightRatio: 0.76,
+    sightHeightRatio: 0.96,
+    label: 'Shotgun_1.fbx',
+  },
+  mag7: {
+    weaponId: 'mag7',
+    file: 'Shotgun_ShortStock.fbx',
+    targetLengthM: 0.68,
+    yOffset: 0.01,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.76,
+    sightHeightRatio: 0.96,
+    label: 'Shotgun_ShortStock.fbx',
+  },
+  sawed_off: {
+    weaponId: 'sawed_off',
+    file: 'Shotgun_SawedOff.fbx',
+    targetLengthM: 0.56,
+    yOffset: 0.008,
+    zOffset: -0.04,
+    barrelHeightRatio: 0.74,
+    sightHeightRatio: 0.95,
+    label: 'Shotgun_SawedOff.fbx',
+  },
+
+  // ---- Rifles (7/7) ----
+  galil: {
+    weaponId: 'galil',
+    file: 'AssaultRifle_5.fbx',
+    targetLengthM: 0.86,
+    yOffset: -0.005,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.68,
+    sightHeightRatio: 0.94,
+    label: 'AssaultRifle_5.fbx',
+  },
+  famas: {
+    weaponId: 'famas',
+    file: 'Bullpup_2.fbx',
+    targetLengthM: 0.74,
+    yOffset: -0.008,
+    zOffset: -0.04,
+    barrelHeightRatio: 0.68,
+    sightHeightRatio: 0.96,
+    label: 'Bullpup_2.fbx',
+  },
+  ak47: {
+    weaponId: 'ak47',
+    file: 'AssaultRifle_2.fbx',
+    targetLengthM: 0.89,
+    yOffset: -0.006,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.68,
+    sightHeightRatio: 0.94,
+    label: 'AssaultRifle_2.fbx',
+  },
+  m4a4: {
+    weaponId: 'm4a4',
+    file: 'AssaultRifle2_1.fbx',
+    targetLengthM: 0.86,
+    yOffset: -0.008,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.68,
+    sightHeightRatio: 0.96,
+    label: 'AssaultRifle2_1.fbx',
+  },
+  m4a1s: {
+    weaponId: 'm4a1s',
+    file: 'AssaultRifle2_2.fbx',
+    targetLengthM: 0.82,
+    yOffset: -0.008,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.68,
+    sightHeightRatio: 0.96,
+    attachments: [{ file: 'Silencer_long.fbx', mount: 'muzzle', scaleMult: 0.78, offset: [0, 0.002, 0.015] }],
+    label: 'AssaultRifle2_2.fbx + Silencer_long.fbx',
+  },
+  sg553: {
+    weaponId: 'sg553',
+    file: 'AssaultRifle2_3.fbx',
+    targetLengthM: 0.8,
+    yOffset: -0.008,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.68,
+    sightHeightRatio: 0.98,
+    attachments: [{ file: 'Scope_1.fbx', mount: 'top', scaleMult: 0.68, offset: [0, -0.008, 0.05] }],
+    label: 'AssaultRifle2_3.fbx + Scope_1.fbx',
+  },
+  aug: {
+    weaponId: 'aug',
+    file: 'Bullpup_1.fbx',
+    targetLengthM: 0.79,
+    yOffset: -0.008,
+    zOffset: -0.04,
+    barrelHeightRatio: 0.68,
+    sightHeightRatio: 0.98,
+    attachments: [{ file: 'Scope_2.fbx', mount: 'top', scaleMult: 0.65, offset: [0, -0.008, 0.02] }],
+    label: 'Bullpup_1.fbx + Scope_2.fbx',
+  },
+
+  // ---- Snipers (4/4) ----
+  ssg08: {
+    weaponId: 'ssg08',
+    file: 'SniperRifle_2.fbx',
+    targetLengthM: 1.04,
+    yOffset: 0.008,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.56,
+    sightHeightRatio: 0.94,
+    label: 'SniperRifle_2.fbx',
+  },
+  awp: {
+    weaponId: 'awp',
+    file: 'SniperRifle_1.fbx',
+    targetLengthM: 1.12,
+    yOffset: 0.008,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.56,
+    sightHeightRatio: 0.94,
+    label: 'SniperRifle_1.fbx',
+  },
+  g3sg1: {
+    weaponId: 'g3sg1',
+    file: 'SniperRifle_6.fbx',
+    targetLengthM: 1.04,
+    yOffset: 0.008,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.56,
+    sightHeightRatio: 0.94,
+    label: 'SniperRifle_6.fbx',
+  },
+  scar20: {
+    weaponId: 'scar20',
+    file: 'SniperRifle_5.fbx',
+    targetLengthM: 1.02,
+    yOffset: 0.012,
+    zOffset: -0.05,
+    barrelHeightRatio: 0.62,
+    sightHeightRatio: 0.94,
+    label: 'SniperRifle_5.fbx',
+  },
+};
+
+export interface NormalizedFbxPart {
+  geometry: THREE.BufferGeometry;
+  roles: FbxMaterialRole[];
+  isAttachment: boolean;
+  mount: 'base' | 'muzzle' | 'top' | 'under';
+}
+
+export interface CachedGunFbxData {
+  weaponId: string;
+  spec: WeaponFbxSpec;
+  parts: NormalizedFbxPart[];
+  bounds: THREE.Box3;
+  size: THREE.Vector3;
+  muzzlePos: [number, number, number];
+  ejectPos: [number, number, number];
+  sightHeightY: number;
+  scopeCenter: [number, number, number];
+  magAnchor: [number, number, number];
+  leftHandAnchor: [number, number, number];
+  rightHandAnchor: [number, number, number];
+}
+
+const fbxLoader = new FBXLoader();
+const rawFbxCache = new Map<string, THREE.Group | null>();
+const rawFbxInflight = new Map<string, Promise<THREE.Group | null>>();
+const normalizedWeaponCache = new Map<string, CachedGunFbxData | null>();
+const weaponInflight = new Map<string, Promise<CachedGunFbxData | null>>();
+const weaponListeners = new Map<string, Set<() => void>>();
+const globalListeners = new Set<(weaponId: string) => void>();
+
+function normalizeMatRole(rawName: string): FbxMaterialRole {
+  const n = rawName.toLowerCase();
+  if (n.includes('glass')) return 'glass';
+  if (n.includes('darkwood')) return 'darkWood';
+  if (n.includes('wood')) return 'wood';
+  if (n.includes('green')) return 'green';
+  if (n.includes('lightmetal')) return 'lightMetal';
+  if (n.includes('darkmetal')) return 'darkMetal';
+  if (n.includes('metal')) return 'metal';
+  if (n.includes('maindark')) return 'mainDark';
+  if (n.includes('mainlight')) return 'mainLight';
+  if (n.includes('main')) return 'main';
+  if (n.includes('grey') || n.includes('gray')) return 'grey';
+  return 'black';
+}
+
+/**
+ * Generates clean triplanar/box-projected UVs in [0, 1] scaled along the gun's
+ * side silhouette so canvas-painted skins wrap crisply across FBX models that
+ * were exported without UV coordinates.
+ */
+function ensureBoxProjectedUvs(geo: THREE.BufferGeometry, bounds: THREE.Box3, forceGenerate: boolean): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
+  if (!pos) return;
+  if (!forceGenerate && geo.attributes.uv && geo.attributes.uv.count === pos.count) {
+    return;
+  }
+
+  let norm = geo.attributes.normal as THREE.BufferAttribute | undefined;
+  if (!norm || norm.count !== pos.count) {
+    geo.computeVertexNormals();
+    norm = geo.attributes.normal as THREE.BufferAttribute;
+  }
+
+  const sizeX = Math.max(0.01, bounds.max.x - bounds.min.x);
+  const sizeY = Math.max(0.01, bounds.max.y - bounds.min.y);
+  const sizeZ = Math.max(0.01, bounds.max.z - bounds.min.z);
+
+  const uvArray = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nx = Math.abs(norm.getX(i));
+    const ny = Math.abs(norm.getY(i));
+    const nz = Math.abs(norm.getZ(i));
+
+    let u = 0;
+    let v = 0;
+    // After rotation.y = +PI/2, gun length runs along Z, height along Y, width along X.
+    if (nx >= ny && nx >= nz) {
+      // Primary side panels (left/right broadside): crisp full-length artwork projection
+      u = (bounds.max.z - z) / sizeZ;
+      v = (y - bounds.min.y) / sizeY;
+    } else if (ny >= nz) {
+      // Top/bottom surfaces (rail, receiver top, dust cover)
+      u = (bounds.max.z - z) / sizeZ;
+      v = (x - bounds.min.x) / sizeX;
+    } else {
+      // Front/rear faces
+      u = (x - bounds.min.x) / sizeX;
+      v = (y - bounds.min.y) / sizeY;
+    }
+    uvArray[i * 2] = u;
+    uvArray[i * 2 + 1] = v;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvArray, 2));
+}
+
+function loadRawFbx(file: string): Promise<THREE.Group | null> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (rawFbxCache.has(file)) {
+    return Promise.resolve(rawFbxCache.get(file) ?? null);
+  }
+  const existing = rawFbxInflight.get(file);
+  if (existing) return existing;
+
+  const url = `/models/guns/${file}`;
+  const promise = new Promise<THREE.Group | null>((resolve) => {
+    fbxLoader.load(
+      url,
+      (group) => {
+        rawFbxCache.set(file, group);
+        rawFbxInflight.delete(file);
+        resolve(group);
+      },
+      undefined,
+      (err) => {
+        console.warn(`[gunFbxLoader] Failed to load ${url}:`, err);
+        rawFbxCache.set(file, null);
+        rawFbxInflight.delete(file);
+        resolve(null);
+      },
+    );
+  });
+
+  rawFbxInflight.set(file, promise);
+  return promise;
+}
+
+function extractPrimaryMeshFromGroup(group: THREE.Group): {
+  geometry: THREE.BufferGeometry;
+  roles: FbxMaterialRole[];
+} | null {
+  group.updateMatrixWorld(true);
+  let chosen: THREE.Mesh | null = null;
+  group.traverse((obj) => {
+    if (!chosen && obj instanceof THREE.Mesh && obj.geometry?.attributes?.position) {
+      chosen = obj;
+    }
+  });
+  if (!chosen) return null;
+  const mesh = chosen as THREE.Mesh;
+  const geo = mesh.geometry.clone();
+  // Apply mesh's own world transform inside the FBX scene (usually identity or unit scale)
+  geo.applyMatrix4(mesh.matrixWorld);
+  // Rotate +PI/2 around Y so Quaternius +X barrel points toward our game's -Z forward axis
+  geo.rotateY(Math.PI / 2);
+  if (!geo.attributes.normal) {
+    geo.computeVertexNormals();
+  }
+  geo.computeBoundingBox();
+
+  const rawMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  const roles: FbxMaterialRole[] = rawMats.map((m) => normalizeMatRole(m?.name ?? ''));
+  if (roles.length === 0) roles.push('metal');
+
+  return { geometry: geo, roles };
+}
+
+function notifyLoaded(weaponId: string): void {
+  const cbs = weaponListeners.get(weaponId);
+  if (cbs) {
+    weaponListeners.delete(weaponId);
+    cbs.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+  globalListeners.forEach((cb) => {
+    try {
+      cb(weaponId);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function hasWeaponFbxMapping(weaponId: string): boolean {
+  return Boolean(WEAPON_FBX_MAP[weaponId]);
+}
+
+export function getCachedGunFbx(weaponId: string): CachedGunFbxData | null {
+  return normalizedWeaponCache.get(weaponId) ?? null;
+}
+
+export function isGunFbxReady(weaponId: string): boolean {
+  return normalizedWeaponCache.has(weaponId) && normalizedWeaponCache.get(weaponId) !== null;
+}
+
+export function onGunFbxLoaded(weaponId: string, cb: () => void): () => void {
+  if (isGunFbxReady(weaponId)) {
+    return () => {};
+  }
+  let set = weaponListeners.get(weaponId);
+  if (!set) {
+    set = new Set();
+    weaponListeners.set(weaponId, set);
+  }
+  set.add(cb);
+  return () => {
+    set?.delete(cb);
+  };
+}
+
+export function onAnyGunFbxLoaded(cb: (weaponId: string) => void): () => void {
+  globalListeners.add(cb);
+  return () => {
+    globalListeners.delete(cb);
+  };
+}
+
+/**
+ * Lazily loads, normalizes, caches, and generates clean UVs for a mapped weapon's FBX
+ * model (and any optional attachments). Safe to call repeatedly — deduplicated.
+ */
+export function loadGunFbx(weaponId: string): Promise<CachedGunFbxData | null> {
+  const spec = WEAPON_FBX_MAP[weaponId];
+  if (!spec || typeof window === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (normalizedWeaponCache.has(weaponId)) {
+    return Promise.resolve(normalizedWeaponCache.get(weaponId) ?? null);
+  }
+  const existing = weaponInflight.get(weaponId);
+  if (existing) return existing;
+
+  const p = (async () => {
+    const baseGroup = await loadRawFbx(spec.file);
+    if (!baseGroup) {
+      normalizedWeaponCache.set(weaponId, null);
+      return null;
+    }
+
+    const baseExtracted = extractPrimaryMeshFromGroup(baseGroup);
+    if (!baseExtracted || !baseExtracted.geometry.boundingBox) {
+      normalizedWeaponCache.set(weaponId, null);
+      return null;
+    }
+
+    const baseRawBox = baseExtracted.geometry.boundingBox;
+    const baseRawLenZ = Math.max(0.001, baseRawBox.max.z - baseRawBox.min.z);
+    const scale = spec.targetLengthM / baseRawLenZ;
+
+    baseExtracted.geometry.scale(scale, scale, scale);
+    const yOff = spec.yOffset ?? 0;
+    const zOff = spec.zOffset ?? 0;
+    baseExtracted.geometry.translate(0, yOff, zOff);
+    baseExtracted.geometry.computeBoundingBox();
+
+    const baseBox = baseExtracted.geometry.boundingBox!.clone();
+    const baseSize = baseBox.getSize(new THREE.Vector3());
+
+    // Always generate clean unified side/box UVs over the base weapon so skins read uniformly!
+    ensureBoxProjectedUvs(baseExtracted.geometry, baseBox, true);
+    baseExtracted.geometry.computeBoundingSphere();
+    baseExtracted.geometry.userData.sharedFbx = true;
+
+    const parts: NormalizedFbxPart[] = [
+      {
+        geometry: baseExtracted.geometry,
+        roles: baseExtracted.roles,
+        isAttachment: false,
+        mount: 'base',
+      },
+    ];
+
+    const combinedBox = baseBox.clone();
+
+    if (spec.attachments && spec.attachments.length > 0) {
+      for (const att of spec.attachments) {
+        const attGroup = await loadRawFbx(att.file);
+        if (!attGroup) continue;
+        const ext = extractPrimaryMeshFromGroup(attGroup);
+        if (!ext || !ext.geometry.boundingBox) continue;
+        const attScale = scale * (att.scaleMult ?? 1);
+        ext.geometry.scale(attScale, attScale, attScale);
+        ext.geometry.computeBoundingBox();
+        const attBox = ext.geometry.boundingBox!;
+        const attCenter = attBox.getCenter(new THREE.Vector3());
+        const [ox, oy, oz] = att.offset ?? [0, 0, 0];
+
+        if (att.mount === 'muzzle') {
+          const muzzleY = baseBox.min.y + baseSize.y * (spec.barrelHeightRatio ?? 0.7);
+          const dx = -attCenter.x + ox;
+          const dy = muzzleY - attCenter.y + oy;
+          // Place rear of silencer flush with front tip (min.z is forward muzzle end)
+          const dz = baseBox.min.z - attBox.max.z + oz;
+          ext.geometry.translate(dx, dy, dz);
+        } else if (att.mount === 'top') {
+          const receiverCenterZ = baseBox.min.z + baseSize.z * 0.56;
+          const dx = -attCenter.x + ox;
+          const dy = baseBox.max.y - attBox.min.y + oy;
+          const dz = receiverCenterZ - attCenter.z + oz;
+          ext.geometry.translate(dx, dy, dz);
+        } else {
+          // under-barrel grip
+          const gripZ = baseBox.min.z + baseSize.z * 0.34;
+          const dx = -attCenter.x + ox;
+          const dy = baseBox.min.y + baseSize.y * 0.42 - attBox.max.y + oy;
+          const dz = gripZ - attCenter.z + oz;
+          ext.geometry.translate(dx, dy, dz);
+        }
+
+        ext.geometry.computeBoundingBox();
+        if (ext.geometry.boundingBox) {
+          combinedBox.union(ext.geometry.boundingBox);
+        }
+        ensureBoxProjectedUvs(ext.geometry, combinedBox, true);
+        ext.geometry.computeBoundingSphere();
+        ext.geometry.userData.sharedFbx = true;
+
+        parts.push({
+          geometry: ext.geometry,
+          roles: ext.roles,
+          isAttachment: true,
+          mount: att.mount,
+        });
+      }
+    }
+
+    const totalSize = combinedBox.getSize(new THREE.Vector3());
+    const barrelY = baseBox.min.y + baseSize.y * (spec.barrelHeightRatio ?? 0.7);
+    const sightHeightY = combinedBox.min.y + totalSize.y * (spec.sightHeightRatio ?? 0.96);
+    const isPistol = spec.targetLengthM < 0.42;
+
+    const muzzleZ = combinedBox.min.z - 0.015;
+    const ejectZ = baseBox.min.z + baseSize.z * (isPistol ? 0.55 : 0.62);
+    const scopeZ = baseBox.min.z + baseSize.z * 0.58;
+    const scopeY = Math.max(sightHeightY - 0.025, baseBox.max.y - 0.01);
+    const magZ = baseBox.min.z + baseSize.z * (isPistol ? 0.8 : 0.58);
+    const magY = baseBox.min.y + baseSize.y * 0.25;
+
+    const data: CachedGunFbxData = {
+      weaponId,
+      spec,
+      parts,
+      bounds: combinedBox,
+      size: totalSize,
+      muzzlePos: [spec.dualWield ? 0.115 : 0, barrelY, muzzleZ],
+      ejectPos: [isPistol ? 0.03 : 0.042, barrelY + 0.02, ejectZ],
+      sightHeightY,
+      scopeCenter: [0, scopeY, scopeZ],
+      magAnchor: [0, magY, magZ],
+      rightHandAnchor: isPistol ? [0.008, -0.055, 0.006] : [0.011, -0.06, -0.022],
+      leftHandAnchor: isPistol ? [-0.016, -0.058, -0.018] : [-0.016, -0.04, Math.max(combinedBox.min.z + 0.16, -0.34)],
+    };
+
+    normalizedWeaponCache.set(weaponId, data);
+    weaponInflight.delete(weaponId);
+    notifyLoaded(weaponId);
+    return data;
+  })();
+
+  weaponInflight.set(weaponId, p);
+  return p;
+}
+
+/**
+ * Prefetches a small batch of weapon FBX models cleanly in the background
+ * (non-blocking, used for equipped loadout / featured draw items).
+ */
+export function prefetchGunFbxList(weaponIds: string[]): void {
+  if (typeof window === 'undefined') return;
+  for (const id of weaponIds) {
+    if (WEAPON_FBX_MAP[id] && !normalizedWeaponCache.has(id) && !weaponInflight.has(id)) {
+      void loadGunFbx(id);
+    }
+  }
+}

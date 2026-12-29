@@ -18,6 +18,22 @@ interface CachedTpWeaponTemplate {
 
 const TP_WEAPON_CACHE_LIMIT = 40;
 const tpWeaponTemplateCache = new Map<string, CachedTpWeaponTemplate>();
+let tpWeaponCacheVersion = 0;
+
+/** Evicts cached third-person weapon templates for a weapon (or all) so newly loaded FBX models replace procedural fallbacks. */
+export function invalidateTpWeaponCache(weaponId?: string): void {
+  tpWeaponCacheVersion++;
+  if (!weaponId) {
+    tpWeaponTemplateCache.clear();
+    return;
+  }
+  const prefix = `${weaponId}|`;
+  for (const key of Array.from(tpWeaponTemplateCache.keys())) {
+    if (key.startsWith(prefix)) {
+      tpWeaponTemplateCache.delete(key);
+    }
+  }
+}
 
 function inferVisualKindFromWeaponId(weaponId: string): BotWeaponVisualKind {
   if (weaponId === 'c4_bomb' || weaponId === 'bomb') return 'bomb';
@@ -860,7 +876,7 @@ export class FpsModelFactory {
     };
 
     const setEquippedWeapon = (weaponId: string, skinId?: string | null) => {
-      const nextKey = `${weaponId}|${skinId ?? ''}`;
+      const nextKey = `${weaponId}|${skinId ?? ''}|v${tpWeaponCacheVersion}`;
       if (nextKey === activeWeaponKey) return;
       activeWeaponKey = nextKey;
 

@@ -4,6 +4,8 @@ import { ARSENAL_MAP } from '../game/arsenal';
 import { CosmeticSaveState, getEquippedSkinForTarget, getKnifeDef } from '../game/cosmetics';
 import { createFpsTextures, FpsTextures } from '../game/textures';
 import { buildKnifeRig, buildWeaponRig, WeaponRig } from '../game/weaponBuilder';
+import { getCachedGunFbx, hasWeaponFbxMapping, loadGunFbx, onAnyGunFbxLoaded } from '../game/gunFbxLoader';
+import { isSharedFbxResource } from '../game/gunSkinEffects';
 import { buildProceduralWeaponEnv } from '../game/weaponParts';
 import { getCachedWeaponPreview } from '../game/weaponPreviewCache';
 
@@ -30,6 +32,25 @@ let sharedTextures: FpsTextures | null = null;
 let sharedEnvMap: THREE.Texture | null = null;
 let sharedContextLost = false;
 let sharedInitFailed = false;
+let fbxListenerInstalled = false;
+const thumbRefreshListeners = new Map<string, Set<() => void>>();
+
+function ensureFbxThumbListener(): void {
+  if (fbxListenerInstalled) return;
+  fbxListenerInstalled = true;
+  onAnyGunFbxLoaded((weaponId) => {
+    const prefix = `${weaponId}:`;
+    for (const k of Array.from(thumbnailCache.keys())) {
+      if (k.startsWith(prefix)) {
+        thumbnailCache.delete(k);
+      }
+    }
+    const cbs = thumbRefreshListeners.get(weaponId);
+    if (cbs) {
+      cbs.forEach((cb) => cb());
+    }
+  });
+}
 
 function disposeRigResources(root: THREE.Object3D): void {
   const geos = new Set<THREE.BufferGeometry>();
@@ -56,9 +77,13 @@ function disposeRigResources(root: THREE.Object3D): void {
     }
   });
 
-  // Dispose only non-shared geometries/materials; keep shared textures alive
-  for (const g of geos) g.dispose();
-  for (const m of mats) m.dispose();
+  // Dispose only non-shared geometries/materials; keep shared FBX & skin caches alive
+  for (const g of geos) {
+    if (!isSharedFbxResource(g)) g.dispose();
+  }
+  for (const m of mats) {
+    if (!isSharedFbxResource(m)) m.dispose();
+  }
   const sharedSet = new Set<THREE.Texture>();
   if (sharedTextures) {
     for (const v of Object.values(sharedTextures as unknown as Record<string, unknown>)) {
@@ -66,7 +91,7 @@ function disposeRigResources(root: THREE.Object3D): void {
     }
   }
   for (const t of texs) {
-    if (!sharedSet.has(t)) {
+    if (!sharedSet.has(t) && !isSharedFbxResource(t)) {
       // Only dispose procedural skin maps owned by the rig, not global FpsTextures
       if (t.userData?.ownedByRig) t.dispose();
     }
@@ -316,12 +341,34 @@ export function WeaponPreviewImage({
     return null;
   });
 
+  const [fbxTick, setFbxTick] = useState(0);
+
   useEffect(() => {
+    ensureFbxThumbListener();
+    let set = thumbRefreshListeners.get(itemId);
+    if (!set) {
+      set = new Set();
+      thumbRefreshListeners.set(itemId, set);
+    }
+    const onRefresh = () => setFbxTick((n) => n + 1);
+    set.add(onRefresh);
+    return () => {
+      set?.delete(onRefresh);
+    };
+  }, [itemId]);
+
+  useEffect(() => {
+    const fbxReady = Boolean(getCachedGunFbx(itemId));
+    const needsFbx = hasWeaponFbxMapping(itemId) && !fbxReady;
+    if (needsFbx) {
+      void loadGunFbx(itemId);
+    }
+
     if (thumbnailCache.has(key)) {
       setDataUrl(thumbnailCache.get(key)!);
       return;
     }
-    if (!skin) {
+    if (!skin && !fbxReady) {
       const preloaded = getCachedWeaponPreview(itemId);
       if (preloaded) {
         thumbnailCache.set(key, preloaded);
@@ -339,7 +386,7 @@ export function WeaponPreviewImage({
       cancelled = true;
       cancelJob();
     };
-  }, [key, itemId, skin]);
+  }, [key, itemId, skin, fbxTick]);
 
   if (!dataUrl) {
     return <div className={`bg-slate-200/40 animate-pulse rounded-lg ${className}`} />;

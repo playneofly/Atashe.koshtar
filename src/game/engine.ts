@@ -43,7 +43,9 @@ import {
 import { buildKarvansaraVisuals, KarvansaraBuildResult } from './karvansaraVisuals';
 import { buildNightPortVisuals, NightPortBuildResult } from './nightPortVisuals';
 import { buildArenaMap, getMapCalloutFa } from './map';
-import { BotRig, BotWeaponVisualKind, FpsModelFactory } from './models';
+import { BotRig, BotWeaponVisualKind, FpsModelFactory, invalidateTpWeaponCache } from './models';
+import { onAnyGunFbxLoaded, prefetchGunFbxList } from './gunFbxLoader';
+import { isSharedFbxResource } from './gunSkinEffects';
 import {
   calculateGentleAimAssistYawPitch,
   clampMoney,
@@ -536,6 +538,7 @@ export class FpsEngine {
   private titleShowcaseGroup: THREE.Group | null = null;
   private titleHeroRig: BotRig | null = null;
   private titleHeroKey = '';
+  private unsubGunFbx: (() => void) | null = null;
   private titleBgColor = new THREE.Color(0x070d19);
   private titleFog = new THREE.Fog(0x070d19, 10, 30);
   private titleRingMat: THREE.MeshBasicMaterial | null = null;
@@ -1079,6 +1082,48 @@ export class FpsEngine {
     this.buildTitleAmbientParticles();
     this.buildTitleShowcaseStage();
 
+    // Hot-swap lazy-loaded Quaternius FBX weapons into viewmodels, title hero, bots & remote players
+    this.unsubGunFbx = onAnyGunFbxLoaded((weaponId) => {
+      if (this.disposed) return;
+      invalidateTpWeaponCache(weaponId);
+      const cachedVm = this.viewModelCache.get(weaponId);
+      if (cachedVm) {
+        this.viewModelAnchor.remove(cachedVm.root);
+        this.disposeObject3DResources(cachedVm.root);
+        this.viewModelCache.delete(weaponId);
+        if (this.mode === 'playing' && this.getActiveItemId() === weaponId) {
+          this.applyActiveViewModelVisibility();
+        }
+      }
+      if (this.getTitleHeroWeaponId() === weaponId) {
+        this.titleHeroKey = '';
+        this.syncTitleHeroRig();
+      }
+      for (const b of this.bots) {
+        if (b.weaponId === weaponId) {
+          b.rig.setEquippedWeapon(b.weaponId, null);
+        }
+      }
+      this.remotePlayers.forEach((rp) => {
+        if (rp.weaponId === weaponId) {
+          rp.rig.setEquippedWeapon(rp.weaponId, rp.skinId);
+        }
+      });
+    });
+
+    // Non-blocking background prefetch for hero weapon, starter pistols, and featured draw weapons
+    prefetchGunFbxList([
+      this.getTitleHeroWeaponId(),
+      'ak47',
+      'm4a1s',
+      'm4a4',
+      'awp',
+      'usps',
+      'glock18',
+      'deagle',
+      'p90',
+    ]);
+
     if (!this.isSoftwareGl) {
       try {
         this.renderer.compile(this.scene, this.camera);
@@ -1357,7 +1402,7 @@ export class FpsEngine {
     root.traverse((obj) => {
       if ((obj as THREE.Mesh).geometry) {
         const geo = (obj as THREE.Mesh).geometry;
-        if (geo && !disposedGeos.has(geo)) {
+        if (geo && !disposedGeos.has(geo) && !isSharedFbxResource(geo)) {
           disposedGeos.add(geo);
           geo.dispose();
         }
@@ -1366,7 +1411,7 @@ export class FpsEngine {
       if (rawMat) {
         const mats = Array.isArray(rawMat) ? rawMat : [rawMat];
         for (const m of mats) {
-          if (m && m !== sharedOutline && !disposedMats.has(m)) {
+          if (m && m !== sharedOutline && !disposedMats.has(m) && !isSharedFbxResource(m)) {
             disposedMats.add(m);
             m.dispose();
           }
@@ -2372,6 +2417,8 @@ export class FpsEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.unsubGunFbx?.();
+    this.unsubGunFbx = null;
     if (this.resizeSettleTimer !== null) window.clearTimeout(this.resizeSettleTimer);
     if (this.isTimerFrame) window.clearTimeout(this.frameId);
     else cancelAnimationFrame(this.frameId);
@@ -6939,7 +6986,8 @@ export class FpsEngine {
     let meleeRoll = 0;
 
     if (rig.dragonGroup) {
-      rig.dragonGroup.position.set(0, 0.026, -0.45);
+      const rest = (rig.dragonGroup.userData.restPos as [number, number, number] | undefined) ?? [0, 0.026, -0.45];
+      rig.dragonGroup.position.set(rest[0], rest[1], rest[2]);
       rig.dragonGroup.rotation.set(0, 0, 0);
     }
 
@@ -6997,10 +7045,11 @@ export class FpsEngine {
         insYaw = Math.sin(p * Math.PI * 2) * 0.32;
         insCenterX = -0.05 * env;
 
+        const dRest = (rig.dragonGroup.userData.restPos as [number, number, number] | undefined) ?? [0, 0.026, -0.45];
         rig.dragonGroup.position.set(
-          Math.sin(orbitAng) * 0.22 * orbitEnv,
-          0.026 + Math.abs(Math.sin(orbitAng * 2)) * 0.08 * orbitEnv,
-          -0.45 + Math.cos(orbitAng) * 0.14 * orbitEnv,
+          dRest[0] + Math.sin(orbitAng) * 0.22 * orbitEnv,
+          dRest[1] + Math.abs(Math.sin(orbitAng * 2)) * 0.08 * orbitEnv,
+          dRest[2] + Math.cos(orbitAng) * 0.14 * orbitEnv,
         );
         rig.dragonGroup.rotation.y = orbitAng * 0.38 * orbitEnv;
         rig.dragonGroup.rotation.z = Math.sin(orbitAng) * 0.22 * orbitEnv;

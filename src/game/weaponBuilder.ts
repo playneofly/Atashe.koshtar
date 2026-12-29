@@ -17,6 +17,8 @@ import {
   resolveSkinPatternMap,
   resolveSkinRoughMap,
 } from './weaponMaterials';
+import { getCachedGunFbx, hasWeaponFbxMapping, loadGunFbx } from './gunFbxLoader';
+import { attachSculptedSkinToFbx, getFbxMaterialsForSkin } from './gunSkinEffects';
 import {
   beveledBoxGeo,
   extrudeSideProfile,
@@ -170,6 +172,12 @@ export function updateWeaponRigEffects(rig: WeaponRig, time: number, dt: number)
   if (rig.saturnPlanetsGroup) {
     rig.saturnPlanetsGroup.rotation.y += dt * 0.55;
   }
+  if (rig.dragonGlowMats.length > 0) {
+    const pulse = 1.45 + Math.sin(time * 3.8) * 0.45;
+    for (let i = 0; i < rig.dragonGlowMats.length; i++) {
+      rig.dragonGlowMats[i].emissiveIntensity = pulse + i * 0.4;
+    }
+  }
 }
 
 function addPart(
@@ -276,8 +284,92 @@ export function buildWeaponRig(
   let dragonGlowMats: THREE.MeshStandardMaterial[] = [];
   let emberGroup: THREE.Group | null = null;
 
-  // ==================== HERO 5 & SPECIAL EQUIPMENT ====================
-  if (HERO_WEAPON_IDS.has(item.id)) {
+  let usedFbx = false;
+  const fbxData = !ms.grenadeKind && !ms.gearKind && !ms.taser ? getCachedGunFbx(item.id) : null;
+  if (!fbxData && !ms.grenadeKind && !ms.gearKind && !ms.taser && hasWeaponFbxMapping(item.id)) {
+    // Non-blocking lazy fetch; callers listening to onAnyGunFbxLoaded will hot-swap automatically
+    void loadGunFbx(item.id);
+  }
+
+  // ==================== FBX GUN PACK + BESPOKE SCULPTED SPECIAL SKINS ====================
+  if (fbxData) {
+    usedFbx = true;
+    const isDual = Boolean(fbxData.spec.dualWield);
+
+    const mountFbxGun = (ox: number) => {
+      const gunHolder = new THREE.Group();
+      gunHolder.position.set(ox, 0, 0);
+      for (const part of fbxData.parts) {
+        const partMats = getFbxMaterialsForSkin(part.roles, skin, textures);
+        const mesh = new THREE.Mesh(part.geometry, partMats);
+        gunHolder.add(mesh);
+      }
+      weaponPivot.add(gunHolder);
+      return gunHolder;
+    };
+
+    if (isDual) {
+      const rightGun = mountFbxGun(0.115);
+      const leftGun = mountFbxGun(-0.115);
+      const lMuzzle = new THREE.Object3D();
+      lMuzzle.position.set(-0.115, fbxData.muzzlePos[1], fbxData.muzzlePos[2]);
+      const lFlash = new THREE.Sprite(flashMat.clone());
+      lFlash.visible = false;
+      lFlash.scale.set(0.28, 0.28, 1);
+      lFlash.renderOrder = 12;
+      lMuzzle.add(lFlash);
+      weaponPivot.add(lMuzzle);
+
+      const lEject = new THREE.Object3D();
+      lEject.position.set(-0.145, fbxData.ejectPos[1], fbxData.ejectPos[2]);
+      weaponPivot.add(lEject);
+
+      // Subtle kick target for alternating fire animation
+      dualAltLeft = {
+        muzzlePoint: lMuzzle,
+        muzzleFlash: lFlash,
+        ejectPoint: lEject,
+        slideMesh: leftGun,
+        slideRestZ: 0,
+        hammerMesh: null,
+        hammerRestRotX: 0,
+      };
+      boltMesh = rightGun;
+      boltRestZ = 0;
+    } else {
+      mountFbxGun(0);
+    }
+
+    muzzlePoint.position.set(...fbxData.muzzlePos);
+    ejectPoint.position.set(...fbxData.ejectPos);
+    sightHeightY = fbxData.sightHeightY;
+    const fSize = item.silenced
+      ? 0.16
+      : item.subType === 'sniper' || item.subType === 'shotgun'
+        ? 0.56
+        : item.subType === 'pistol'
+          ? 0.24
+          : 0.36;
+    muzzleFlash.scale.set(fSize, fSize, 1);
+
+    // Attach bespoke sculpted Epic / Legendary / Mythic 3D additions onto FBX bounds
+    const sculpted = attachSculptedSkinToFbx(weaponPivot, fbxData, skin, animatedSet);
+    saturnRingsGroup = sculpted.saturnRingsGroup;
+    saturnPlanetsGroup = sculpted.saturnPlanetsGroup;
+    saturnSunMesh = sculpted.saturnSunMesh;
+    saturnStarsGroup = sculpted.saturnStarsGroup;
+    galaxyCoreGroup = sculpted.galaxyCoreGroup;
+    auraDotsGroup = sculpted.auraDotsGroup;
+    dragonGroup = sculpted.dragonGroup;
+    dragonJawMesh = sculpted.dragonJawMesh;
+    dragonEyesMesh = sculpted.dragonEyesMesh;
+    dragonGlowMats = sculpted.dragonGlowMats;
+    emberGroup = sculpted.emberGroup;
+    animatedNebulaTex = sculpted.animatedNebulaTex;
+  }
+
+  // ==================== HERO 5 & SPECIAL EQUIPMENT (procedural fallback) ====================
+  if (!usedFbx && HERO_WEAPON_IDS.has(item.id)) {
     heroResult = buildHeroWeaponById(item, weaponPivot, mats, animatedSet, textures, skin);
     if (heroResult) {
       magMesh = heroResult.magMesh;
@@ -313,8 +405,8 @@ export function buildWeaponRig(
     }
   }
 
-  if (heroResult) {
-    // Hero weapon meshes populated above
+  if (usedFbx || heroResult) {
+    // FBX or Hero weapon meshes populated above
   } else if (ms.grenadeKind) {
     buildDetailedGrenadeMesh(weaponPivot, ms.grenadeKind, metalMat, secMat, accentMat, brassMat, darkMetalMat);
     muzzlePoint.position.set(0, 0.08, -0.2);
@@ -480,7 +572,7 @@ export function buildWeaponRig(
   animatedSet.add(muzzlePoint);
   animatedSet.add(ejectPoint);
 
-  if (skin?.saturnRings && !saturnRingsGroup) {
+  if (!usedFbx && skin?.saturnRings && !saturnRingsGroup) {
     // Rotating Saturn Rings cleanly centered AROUND the telescopic scope tube (outside 0.036 scope radius, never blocking aim!)
     const scopeCenterY = heroResult ? sightHeightY : ms.optic === 'scope' ? ms.bodyH * 0.54 + 0.056 : sightHeightY;
     const scopeCenterZ = heroResult ? -0.185 : -0.28;
@@ -524,7 +616,7 @@ export function buildWeaponRig(
   }
 
   // Subtle purple dotted particle aura for Legendary USP-S Starlight (or any gun with purpleAura)
-  if (skin?.purpleAura) {
+  if (!usedFbx && skin?.purpleAura) {
     const auraRx = item.subType === 'pistol' ? 0.095 : 0.14;
     const auraRy = item.subType === 'pistol' ? 0.075 : 0.1;
     const auraRz = item.subType === 'pistol' ? 0.19 : 0.28;
@@ -544,7 +636,18 @@ export function buildWeaponRig(
 
   // Articulated first-person gloved arms + cuffed palm + knuckle armor + 3-phalanx fingers
   if (includeHands) {
-    if (heroResult) {
+    if (usedFbx && fbxData) {
+      if (fbxData.spec.dualWield) {
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, [0.123, -0.064, -0.008], [0.22, -0.22, 0.21], 'pistol_right', [0, 0, 0], 0.95);
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, [-0.123, -0.064, -0.008], [-0.22, -0.22, 0.21], 'pistol_left', [0, 0, 0], 0.95);
+      } else if (item.subType === 'pistol') {
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, [0.15, -0.215, 0.21], 'pistol_right', [0, 0, 0], 0.95);
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, [-0.15, -0.225, 0.19], 'pistol_left', [0, 0, 0], 0.95);
+      } else {
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, [0.17, -0.225, 0.22], 'rifle_right', [0, 0, 0], 0.96);
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, [-0.21, -0.21, 0.12], 'rifle_left', [0, 0, 0], 0.96);
+      }
+    } else if (heroResult) {
       const ha = heroResult.handAnchors;
       addArticulatedGlovedHand(handsGroup, textures, charSkin, ha.rightWrist, ha.rightArmStart, ha.rightPose);
       addArticulatedGlovedHand(handsGroup, textures, charSkin, ha.leftWrist, ha.leftArmStart, ha.leftPose);
@@ -570,7 +673,15 @@ export function buildWeaponRig(
   const adsLocalPos = new THREE.Vector3(
     0.0,
     -sightHeightY,
-    item.subType === 'pistol' ? -0.21 : -0.15,
+    usedFbx
+      ? item.subType === 'pistol'
+        ? -0.22
+        : item.subType === 'sniper'
+          ? -0.18
+          : -0.16
+      : item.subType === 'pistol'
+        ? -0.21
+        : -0.15,
   );
 
   return {

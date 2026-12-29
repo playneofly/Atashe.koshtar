@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ARSENAL, ArsenalItem } from './arsenal';
 import { createFpsTextures, FpsTextures } from './textures';
+import { isSharedFbxResource } from './gunSkinEffects';
 import { buildWeaponRig, WeaponRig } from './weaponBuilder';
 import { buildProceduralWeaponEnv } from './weaponParts';
 
@@ -15,19 +16,19 @@ function disposeObject3D(root: THREE.Object3D): void {
   const disposedMats = new Set<THREE.Material>();
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+      if (obj.geometry && !disposedGeos.has(obj.geometry) && !isSharedFbxResource(obj.geometry)) {
         disposedGeos.add(obj.geometry);
         obj.geometry.dispose();
       }
       const mat = obj.material;
       if (Array.isArray(mat)) {
         for (const m of mat) {
-          if (m && !disposedMats.has(m)) {
+          if (m && !disposedMats.has(m) && !isSharedFbxResource(m)) {
             disposedMats.add(m);
             m.dispose();
           }
         }
-      } else if (mat && !disposedMats.has(mat)) {
+      } else if (mat && !disposedMats.has(mat) && !isSharedFbxResource(mat)) {
         disposedMats.add(mat);
         mat.dispose();
       }
