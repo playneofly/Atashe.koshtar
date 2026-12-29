@@ -390,6 +390,8 @@ export class FpsEngine {
   private readonly viewModelAnchor = new THREE.Group();
   private readonly viewModelCache = new Map<string, WeaponRig>();
   private readonly clouds: { mesh: THREE.Group; speed: number; baseY: number; phase: number }[] = [];
+  private ambientDust: THREE.Points | null = null;
+  private ambientDustGeo: THREE.BufferGeometry | null = null;
 
   private readonly bots: BotEntity[] = [];
   private readonly tracers: TracerSlot[] = [];
@@ -730,21 +732,38 @@ export class FpsEngine {
     this.camera.add(this.viewModelAnchor);
     this.scene.add(this.camera);
 
-    this.hemiLight = new THREE.HemisphereLight(this.map.palette.hemiSky, this.map.palette.hemiGround, 1.08);
+    const isNightPort = initialSettings.mapId === 'nightport';
+    const isKarvansara = initialSettings.mapId === 'karvansara';
+    this.hemiLight = new THREE.HemisphereLight(this.map.palette.hemiSky, this.map.palette.hemiGround, isNightPort ? 0.92 : isKarvansara ? 0.98 : 0.95);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(this.map.palette.sunColor, 1.45);
+    const qProf = computeQualityProfile(initialSettings.quality, {
+      isSoftwareGl: this.isSoftwareGl,
+      isCompactDevice: typeof navigator !== 'undefined' && /Mobi|Android|iPhone/i.test(navigator.userAgent),
+      devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+      maxTextureSize: this.renderer.capabilities.maxTextureSize,
+    });
+    this.qualityProfile = qProf;
+
+    this.sunLight = new THREE.DirectionalLight(this.map.palette.sunColor, isNightPort ? 1.35 : isKarvansara ? 1.65 : 1.5);
     this.sunLight.position.set(28, 42, 22);
-    this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.castShadow = !this.isSoftwareGl && initialSettings.quality !== 'low';
+    const shadowRes = qProf.shadowMapSize > 0 ? qProf.shadowMapSize : 1024;
+    this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
+    this.sunLight.shadow.bias = -0.00045;
+    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.castShadow = !this.isSoftwareGl && qProf.shadowsEnabled;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
     this.applySunShadowFrustum(computeMapShadowFrustum(this.map, this.sunLight.position));
 
-    const rim = new THREE.DirectionalLight(0x8ae2ff, 0.45);
-    rim.position.set(-24, 18, -26);
+    const rim = new THREE.DirectionalLight(isNightPort ? 0x93c5fd : isKarvansara ? 0xfde047 : 0xbae6fd, isNightPort ? 0.65 : 0.42);
+    rim.position.set(-28, 22, -26);
     this.scene.add(rim);
+
+    // Subtle soft fill light from opposite flank to prevent pitch-black ambient shadow crushing
+    const fillLight = new THREE.DirectionalLight(isNightPort ? 0x1e3a8a : isKarvansara ? 0x78350f : 0x334155, isNightPort ? 0.38 : 0.28);
+    fillLight.position.set(24, 16, 28);
+    this.scene.add(fillLight);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy?.() || 4;
     this.textures = createFpsTextures(maxAniso);
@@ -1563,7 +1582,17 @@ export class FpsEngine {
     }
     for (const tex of this.ownedMapTextures) tex.dispose();
     this.ownedMapTextures.length = 0;
+    for (const item of this.clouds) {
+      if (item.mesh) this.disposeObject3DResources(item.mesh);
+    }
     this.clouds.length = 0;
+    if (this.ambientDust) {
+      this.scene.remove(this.ambientDust);
+      if (this.ambientDustGeo) this.ambientDustGeo.dispose();
+      (this.ambientDust.material as THREE.Material).dispose();
+      this.ambientDust = null;
+      this.ambientDustGeo = null;
+    }
 
     const pal = mapData.palette;
     const isKarvansara = mapData.id === 'karvansara';
@@ -1578,19 +1607,19 @@ export class FpsEngine {
     );
     this.hemiLight.color.setHex(pal.hemiSky);
     this.hemiLight.groundColor.setHex(pal.hemiGround);
-    this.hemiLight.intensity = isNightPort ? 1.28 : isKarvansara ? 1.15 : 1.08;
+    this.hemiLight.intensity = isNightPort ? 0.92 : isKarvansara ? 0.98 : 0.95;
     this.sunLight.color.setHex(pal.sunColor);
     if (isNightPort) {
       // Crisp cool moonlight bright enough for clear silhouettes & vivid mythic tracers
       this.sunLight.position.set(42, 48, -32);
-      this.sunLight.intensity = 1.25;
+      this.sunLight.intensity = 1.35;
     } else if (isKarvansara) {
       // Warm low-angle golden sunset light casting dramatic courtyard & arch shadows
       this.sunLight.position.set(-46, 22, 18);
-      this.sunLight.intensity = 1.7;
+      this.sunLight.intensity = 1.65;
     } else {
       this.sunLight.position.set(28, 42, 22);
-      this.sunLight.intensity = 1.45;
+      this.sunLight.intensity = 1.5;
     }
     this.applySunShadowFrustum(computeMapShadowFrustum(mapData, this.sunLight.position));
 
@@ -1611,6 +1640,55 @@ export class FpsEngine {
       }),
     );
     this.mapGroup.add(skyDome);
+
+    // Phase 4: Realistic volumetric clouds & atmospheric particles
+    const cloudMatP4 = new THREE.MeshStandardMaterial({
+      color: isNightPort ? 0x1e3a60 : isKarvansara ? 0xfff3d6 : 0xf0f4f8,
+      roughness: 0.9,
+      metalness: 0.1,
+      transparent: true,
+      opacity: isNightPort ? 0.35 : 0.45,
+      depthWrite: false,
+    });
+    const cloudGeo = new THREE.PlaneGeometry(35, 14);
+    const cloudCount = isNightPort ? 14 : 10;
+    for (let i = 0; i < cloudCount; i++) {
+      const cm = new THREE.Mesh(cloudGeo, cloudMatP4);
+      const angle = (i / cloudCount) * Math.PI * 2 + Math.random() * 0.4;
+      const dist = 70 + Math.random() * 50;
+      const baseY = 45 + Math.random() * 25;
+      cm.position.set(Math.cos(angle) * dist, baseY, Math.sin(angle) * dist);
+      cm.lookAt(0, cm.position.y, 0);
+      const group = new THREE.Group();
+      group.add(cm);
+      this.mapGroup.add(group);
+      this.clouds.push({ mesh: group, speed: 0.3 + (i % 3) * 0.1, baseY, phase: i });
+    }
+
+    // Phase 4: Ambient Dust / Haze Particles matching map quality profile
+    const qProf = this.qualityProfile;
+    if (!this.isSoftwareGl && qProf.particleMultiplier > 0.4) {
+      const dustCount = qProf.effectiveLevel === 'high' ? 180 : 90;
+      const dustGeo = new THREE.BufferGeometry();
+      const positions = new Float32Array(dustCount * 3);
+      for (let i = 0; i < dustCount * 3; i += 3) {
+        positions[i] = (Math.random() - 0.5) * 140;
+        positions[i + 1] = Math.random() * 35;
+        positions[i + 2] = (Math.random() - 0.5) * 140;
+      }
+      dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      this.ambientDustGeo = dustGeo;
+      const dustMat = new THREE.PointsMaterial({
+        color: isNightPort ? 0x93c5fd : isKarvansara ? 0xfde047 : 0xe2e8f0,
+        size: isNightPort ? 0.7 : 0.5,
+        transparent: true,
+        opacity: isNightPort ? 0.38 : 0.28,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.ambientDust = new THREE.Points(dustGeo, dustMat);
+      this.scene.add(this.ambientDust);
+    }
 
     const isWaterOuter = isNightPort || mapData.id === 'harbor';
     const outer = new THREE.Mesh(

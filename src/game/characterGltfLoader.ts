@@ -395,7 +395,7 @@ export function instantiateCharacterGltf(cached: CachedCharacterGltf): ClonedCha
   let lastShooting = false;
   let shootLatchTimer = 0;
 
-  const crossFadeTo = (nextName: string, fadeSec = 0.14) => {
+  const crossFadeTo = (nextName: string, fadeSec = 0.22) => {
     if (!nextName || nextName === currentLocoName) return;
     const nextAction = actions.get(nextName);
     if (!nextAction) return;
@@ -520,7 +520,7 @@ export function instantiateCharacterGltf(cached: CachedCharacterGltf): ClonedCha
     mixer.update(dt);
 
     // Subtle aim pitch on upper spine/head so characters look up/down accurately
-    if (Math.abs(input.aimPitch) > 0.02) {
+    if (Math.abs(input.aimPitch) > 0.015) {
       const p = THREE.MathUtils.clamp(input.aimPitch, -0.55, 0.55);
       if (bones.chest) bones.chest.rotation.x += p * 0.22;
       if (bones.head) bones.head.rotation.x += p * 0.28;
