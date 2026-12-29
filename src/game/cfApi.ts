@@ -1,7 +1,7 @@
 /**
  * Typed frontend client for the Cloudflare Pages D1 backend (/api/...).
  * Zero external Google/VPN dependencies — uses same-origin cookies and/or Bearer token.
- * Prepared for Phase 2 migration; does not alter active Firebase flows yet.
+ * Prepared for Phase 2 migration; keeps existing Firebase/Google flows intact.
  */
 
 export interface CfAuthUser {
@@ -99,7 +99,7 @@ export interface CfSmsConsumeResponse extends CfSmsQuotaResponse {
 const DEFAULT_TIMEOUT_MS = 8000;
 const CF_TOKEN_STORAGE_KEY = 'meydan_atash_cf_token_v1';
 
-function getStoredToken(): string | null {
+export function getCfSessionToken(): string | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       return window.localStorage.getItem(CF_TOKEN_STORAGE_KEY);
@@ -108,6 +108,24 @@ function getStoredToken(): string | null {
     // ignore storage access issues
   }
   return null;
+}
+
+export function hasCfSessionToken(): boolean {
+  return Boolean(getCfSessionToken());
+}
+
+export function isCfUserUid(uid: string | null | undefined): boolean {
+  return typeof uid === 'string' && uid.startsWith('u_');
+}
+
+export function isCfApiHost(): boolean {
+  if (typeof window === 'undefined' || typeof location === 'undefined') return false;
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return false;
+  const host = (location.hostname || '').toLowerCase();
+  if (!host || host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app')) {
+    return false;
+  }
+  return true;
 }
 
 export function setCfSessionToken(token: string | null): void {
@@ -144,7 +162,7 @@ async function apiRequest<T>(
   if (options?.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  const bearer = options?.token !== undefined ? options.token : getStoredToken();
+  const bearer = options?.token !== undefined ? options.token : getCfSessionToken();
   if (bearer) {
     headers['Authorization'] = `Bearer ${bearer}`;
   }
