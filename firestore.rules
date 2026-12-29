@@ -163,6 +163,7 @@ service cloud.firestore {
         && isValidVerifiedDoc(incoming(), userId)
       ) || (
         isSignedIn()
+        && isValidId(userId)
         && isOwner(userId)
         && !isBanned(userId)
         && isValidVerifiedDoc(incoming(), userId)
@@ -173,13 +174,15 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/users/$(userId)).data.coins
              == get(/databases/$(database)/documents/users/$(userId)).data.coins - 350000
         && incoming().get('verified', false) == (resource != null ? existing().get('verified', false) : false)
-        && incoming().get('verifiedBy', '') == (resource != null ? existing().get('verifiedBy', '') : '')
+        && incoming().get('verifiedAt', null) == (resource != null ? existing().get('verifiedAt', null) : null)
+        && incoming().get('verifiedBy', null) == (resource != null ? existing().get('verifiedBy', null) : null)
         && incoming().get('expiresAt', null) == (resource != null ? existing().get('expiresAt', null) : null)
         && (
           (
             (resource == null
               || !('subExpiresAt' in existing())
               || existing().subExpiresAt == null
+              || !(existing().subExpiresAt is timestamp)
               || request.time >= existing().subExpiresAt)
             && incoming().subExpiresAt >= request.time + duration.value(29, 'd')
             && incoming().subExpiresAt <= request.time + duration.value(30, 'd') + duration.value(15, 'm')

@@ -30,6 +30,7 @@ interface TapGesture {
 
 const SCROLL_DRAG_THRESHOLD_PX = 10;
 const SCROLL_COOLDOWN_MS = 180;
+const OPEN_TAP_GUARD_MS = 350;
 
 function useIsPortraitSheetMode(): boolean {
   const getMatch = () => {
@@ -63,11 +64,26 @@ export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onCl
   const isPortraitSheet = useIsPortraitSheetMode();
   const gestureRef = useRef<TapGesture | null>(null);
   const lastScrollAtRef = useRef<number>(0);
+  const openedAtRef = useRef<number>(0);
+  const prevVisibleRef = useRef<boolean>(false);
   const shakeTimerRef = useRef<number | null>(null);
   const missingTimerRef = useRef<number | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
   const shakeSeqRef = useRef<number>(0);
   const cardRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  useEffect(() => {
+    if (visible && !prevVisibleRef.current) {
+      openedAtRef.current = Date.now();
+      gestureRef.current = null;
+      setSelectedId(null);
+      setFeedback(null);
+      setMissingNotice(null);
+    }
+    prevVisibleRef.current = visible;
+  }, [visible]);
+
+  const isTapBlockedByOpenGuard = () => Date.now() - openedAtRef.current < OPEN_TAP_GUARD_MS;
 
   useEffect(() => {
     return () => {
@@ -167,6 +183,7 @@ export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onCl
   };
 
   const executeBuy = (item: ArsenalItem) => {
+    if (isTapBlockedByOpenGuard()) return;
     const state = getCardState(item);
     if (state === 'owned') {
       const msg =
@@ -203,6 +220,7 @@ export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onCl
   // Second tap on the SAME already-selected card BUYS it.
   // Tapping another card ONLY selects it.
   const handleCardTap = (item: ArsenalItem) => {
+    if (isTapBlockedByOpenGuard()) return;
     const state = getCardState(item);
 
     if (selectedId !== item.id) {
@@ -253,6 +271,11 @@ export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onCl
   };
 
   const handleCardClick = (e: React.MouseEvent<HTMLButtonElement>, item: ArsenalItem) => {
+    if (isTapBlockedByOpenGuard()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (e.detail !== 0) {
       const g = gestureRef.current;
       const recentlyScrolled = Date.now() - lastScrollAtRef.current < SCROLL_COOLDOWN_MS;
@@ -266,6 +289,7 @@ export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onCl
   };
 
   const handleCategoryChange = (cat: WeaponCategory) => {
+    if (isTapBlockedByOpenGuard()) return;
     setCategory(cat);
     setSelectedId(null); // Require explicit first tap on new tab
     setFeedback(null);
@@ -458,6 +482,7 @@ export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onCl
               <button
                 type="button"
                 onClick={() => {
+                  if (isTapBlockedByOpenGuard()) return;
                   onSkipBuy();
                   onClose();
                 }}
@@ -470,7 +495,10 @@ export function BuyMenu({ visible = true, hud, cosmetics, onBuy, onSkipBuy, onCl
             <button
               type="button"
               aria-label="بستن منوی خرید"
-              onClick={onClose}
+              onClick={() => {
+                if (isTapBlockedByOpenGuard()) return;
+                onClose();
+              }}
               className="comic-btn w-8 h-8 rounded-xl bg-[#FF5252] text-white flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" />

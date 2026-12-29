@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, Clock, Eye, Flame, ListOrdered, Pause, Play, Settings, ShieldCheck, ShoppingCart, Volume2, VolumeX } from 'lucide-react';
+import { Award, Clock, Eye, Flame, ListOrdered, Pause, Play, Settings, ShieldCheck, ShoppingCart, Smile, Volume2, VolumeX } from 'lucide-react';
 import { getItem } from '../game/arsenal';
 import { getKnifeDef } from '../game/cosmetics';
 import { formatMoneyFa, formatTimeFa, toFaDigits } from '../game/rules';
+import { CARTOON_EMOTES, EmoteDef, loadSubscriptionPerks, PERKS_UPDATED_EVENT } from '../game/subscriptionPerks';
 import { ActiveSlot, ArenaMapData, HudSnapshot } from '../game/types';
 import { HeadshotIcon, HeartIcon, ShieldIcon, WeaponSilhouette } from './Icons';
 import { Minimap } from './Minimap';
@@ -23,6 +24,10 @@ interface HudProps {
   onLockPointer: () => void;
   onPrevSpectate: () => void;
   onNextSpectate: () => void;
+  isSubscribed?: boolean;
+  playerDisplayName?: string;
+  incomingEmote?: { name: string; emoji: string; labelFa: string; seq: number } | null;
+  onSendEmote?: (emote: EmoteDef) => void;
 }
 
 function AlivePips({ count, total = 5, colorClass, align }: { count: number; total?: number; colorClass: string; align: 'left' | 'right' }) {
@@ -56,7 +61,49 @@ export function Hud({
   onLockPointer,
   onPrevSpectate,
   onNextSpectate,
+  isSubscribed = false,
+  playerDisplayName = '',
+  incomingEmote = null,
+  onSendEmote,
 }: HudProps) {
+  const [subPerks, setSubPerks] = useState(() => loadSubscriptionPerks());
+  const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
+  const [activeEmoteBubble, setActiveEmoteBubble] = useState<{ name: string; emoji: string; labelFa: string; seq: number } | null>(null);
+  const emoteTimerRef = useRef<number | null>(null);
+  const emoteSeqRef = useRef(0);
+
+  useEffect(() => {
+    const sync = () => setSubPerks(loadSubscriptionPerks());
+    window.addEventListener(PERKS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(PERKS_UPDATED_EVENT, sync);
+  }, []);
+
+  useEffect(() => {
+    if (!incomingEmote) return;
+    setActiveEmoteBubble(incomingEmote);
+    if (emoteTimerRef.current !== null) window.clearTimeout(emoteTimerRef.current);
+    emoteTimerRef.current = window.setTimeout(() => setActiveEmoteBubble(null), 2600);
+  }, [incomingEmote]);
+
+  useEffect(() => {
+    return () => {
+      if (emoteTimerRef.current !== null) window.clearTimeout(emoteTimerRef.current);
+    };
+  }, []);
+
+  const triggerEmote = (em: EmoteDef) => {
+    setEmoteWheelOpen(false);
+    emoteSeqRef.current += 1;
+    const bubble = { name: playerDisplayName || 'شما', emoji: em.emoji, labelFa: em.nameFa, seq: emoteSeqRef.current };
+    setActiveEmoteBubble(bubble);
+    if (emoteTimerRef.current !== null) window.clearTimeout(emoteTimerRef.current);
+    emoteTimerRef.current = window.setTimeout(() => setActiveEmoteBubble(null), 2600);
+    onSendEmote?.(em);
+  };
+
+  const canShowEmotes = Boolean(isSubscribed && subPerks.emotesEnabled);
+  const canShowFireTick = Boolean(isSubscribed && subPerks.fireTick);
+  const canShowMvpEntrance = Boolean(isSubscribed && subPerks.mvpEntrance && hud.roundPhase === 'round_end' && hud.roundBannerWin === true);
   const isKnife = hud.activeSlot === 3;
   const activeKnife = isKnife ? getKnifeDef(hud.knifeId) : null;
   const activeItem = isKnife ? null : getItem(hud.activeWeaponId);
@@ -393,6 +440,26 @@ export function Hud({
           >
             {muted ? <VolumeX className="w-3.5 h-3.5 pointer-events-none" /> : <Volume2 className="w-3.5 h-3.5 pointer-events-none" />}
           </button>
+          {canShowEmotes && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="ایموت‌های کارتونی"
+              data-testid="hud-emote-btn"
+              style={{ touchAction: 'manipulation' }}
+              onClick={(e) => {
+                setEmoteWheelOpen((v) => !v);
+                e.currentTarget.blur();
+              }}
+              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-md border flex items-center justify-center cursor-pointer ${
+                emoteWheelOpen
+                  ? 'bg-[#FF4757] border-[#FFD54F] text-white'
+                  : 'bg-[#0D1117]/65 hover:bg-[#0D1117]/90 border-[#FFD54F]/60 text-[#FFD54F]'
+              }`}
+            >
+              <Smile className="w-3.5 h-3.5 pointer-events-none" />
+            </button>
+          )}
           <button
             type="button"
             tabIndex={-1}
@@ -407,8 +474,72 @@ export function Hud({
           >
             <Pause className="w-3.5 h-3.5 pointer-events-none" />
           </button>
+          {canShowFireTick && (
+            <span
+              title="اشتراک آتشی ویژه"
+              className="w-6 h-6 rounded-md bg-[#FF4757]/25 border border-[#FF4757] text-[#FF4757] flex items-center justify-center"
+            >
+              <Flame className="w-3.5 h-3.5 fill-current animate-pulse" />
+            </span>
+          )}
         </div>
+
+        {/* Emote Wheel Popup */}
+        {canShowEmotes && emoteWheelOpen && (
+          <div
+            data-hud-interactive="true"
+            data-testid="hud-emote-wheel"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute top-full mt-1 left-0 z-40 grid grid-cols-3 gap-1.5 p-2 rounded-2xl border-[2.5px] border-[#1A1820] bg-[#FFFDF2]/98 shadow-[0_4px_0_#1A1820]"
+          >
+            {CARTOON_EMOTES.map((em) => (
+              <button
+                key={em.id}
+                type="button"
+                onClick={() => triggerEmote(em)}
+                className="comic-btn flex flex-col items-center justify-center px-2 py-1.5 rounded-xl border border-[#1A1820]/30 hover:border-[#1A1820] bg-white hover:bg-[#FFF3CD] text-[#1A1820] cursor-pointer"
+              >
+                <span className="text-xl leading-none">{em.emoji}</span>
+                <span className="text-[8.5px] font-black mt-0.5 whitespace-nowrap">{em.nameFa}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+
+      {/* Floating Cartoon Emote Bubble */}
+      {activeEmoteBubble && (
+        <div
+          key={`emote-${activeEmoteBubble.seq}`}
+          data-testid="hud-emote-bubble"
+          className="fixed left-1/2 -translate-x-1/2 top-[28%] z-40 pointer-events-none animate-banner-pop flex flex-col items-center gap-0.5"
+        >
+          <div className="px-3.5 py-2 rounded-3xl border-[3px] border-[#1A1820] bg-[#FFFDF2] shadow-[0_4px_0_#1A1820] flex items-center gap-2">
+            <span className="text-3xl leading-none">{activeEmoteBubble.emoji}</span>
+            <div className="flex flex-col leading-tight">
+              <span className="text-[10px] font-black text-[#FF4757]">{activeEmoteBubble.name}</span>
+              <span className="text-xs font-black text-[#1A1820]">{activeEmoteBubble.labelFa}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Special MVP Entrance Animation Banner */}
+      {canShowMvpEntrance && (
+        <div
+          data-testid="hud-mvp-entrance"
+          className="fixed left-1/2 -translate-x-1/2 top-[15%] z-40 pointer-events-none animate-banner-pop"
+        >
+          <div className="rounded-2xl border-[3px] border-[#1A1820] bg-gradient-to-r from-[#FF4757] via-[#FFA502] to-[#FF4757] px-5 py-2 text-white shadow-[0_5px_0_#1A1820] flex items-center gap-2">
+            <Flame className="w-5 h-5 fill-current text-[#FFD54F] animate-pulse shrink-0" />
+            <div className="flex flex-col leading-tight text-center">
+              <span className="text-[9.5px] font-black text-[#FFF3CD]">MVP آتشی ویژه</span>
+              <span className="text-sm sm:text-base font-black">{playerDisplayName || 'قهرمان میدان'}</span>
+            </div>
+            <Award className="w-5 h-5 text-[#FFD54F] shrink-0" />
+          </div>
+        </div>
+      )}
 
       {/* TOP CENTER: Thin CS2-style bar with timer, team scores, small alive-player icons */}
       <div

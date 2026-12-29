@@ -256,7 +256,7 @@ export function TouchControls({
       } else if (role === 'quickSwitch') {
         onQuickSwitch?.();
       } else if (role === 'buy') {
-        onOpenBuy();
+        // Handled on onClick so the opening tap cannot fall through into BuyMenu
       } else if (role === 'defuse') {
         if (!freezeTime) onDefuse(true);
       }
@@ -398,6 +398,10 @@ export function TouchControls({
               tabIndex={-1}
               aria-label="خرید"
               data-touch-role="buy"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenBuy();
+              }}
               className="pointer-events-auto comic-btn w-11 h-11 rounded-xl bg-[#FFD54F] flex flex-col items-center justify-center text-[#1A1820] cursor-pointer"
             >
               <ShoppingCart className="w-4 h-4 pointer-events-none" />

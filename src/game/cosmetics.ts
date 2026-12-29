@@ -891,7 +891,23 @@ export const DAILY_MISSION_SETS: DailyMissionDef[][] = [
   ],
 ];
 
-export const ALL_DAILY_MISSIONS: DailyMissionDef[] = DAILY_MISSION_SETS.flat();
+export const SUB_EXTRA_MISSIONS: DailyMissionDef[] = [
+  { id: 'vip_kills_18', titleFa: 'ویژه: ۱۸ دشمن را حذف کن', metric: 'kills', target: 18, rewardCoins: 850 },
+  { id: 'vip_headshots_6', titleFa: 'ویژه: ۶ هدشات دقیق بزن', metric: 'headshots', target: 6, rewardCoins: 950 },
+  { id: 'vip_rounds_6', titleFa: 'ویژه: ۶ راند برنده شو', metric: 'rounds_won', target: 6, rewardCoins: 900 },
+];
+
+export const SUB_REPLACEMENT_MISSIONS: DailyMissionDef[] = [
+  { id: 'rep_kills_6', titleFa: 'جایگزین: ۶ دشمن را حذف کن', metric: 'kills', target: 6, rewardCoins: 360 },
+  { id: 'rep_headshots_2', titleFa: 'جایگزین: ۲ هدشات بزن', metric: 'headshots', target: 2, rewardCoins: 380 },
+  { id: 'rep_rounds_3', titleFa: 'جایگزین: ۳ راند برنده شو', metric: 'rounds_won', target: 3, rewardCoins: 340 },
+];
+
+export const ALL_DAILY_MISSIONS: DailyMissionDef[] = [
+  ...DAILY_MISSION_SETS.flat(),
+  ...SUB_EXTRA_MISSIONS,
+  ...SUB_REPLACEMENT_MISSIONS,
+];
 export const DAILY_MISSIONS: DailyMissionDef[] = DAILY_MISSION_SETS[0];
 
 const TEHRAN_TZ = 'Asia/Tehran';
@@ -990,12 +1006,33 @@ export function getDailyMissionsForDay(dayKey: string): DailyMissionDef[] {
   return DAILY_MISSION_SETS[idx];
 }
 
-export function getActiveDailyMissions(state: CosmeticSaveState, nowMs: number = Date.now()): DailyMissionDef[] {
+export function getActiveDailyMissions(
+  state: CosmeticSaveState,
+  nowMs: number = Date.now(),
+  opts?: { includeVipExtras?: boolean; replacedMap?: Record<string, string> },
+): DailyMissionDef[] {
   const dayKey =
     typeof state.missionDayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(state.missionDayKey)
       ? state.missionDayKey
       : getTehranDayKey(nowMs);
-  return getDailyMissionsForDay(dayKey);
+  const base = getDailyMissionsForDay(dayKey);
+  const combined = opts?.includeVipExtras ? [...base, ...SUB_EXTRA_MISSIONS] : base;
+  if (!opts?.replacedMap || Object.keys(opts.replacedMap).length === 0) {
+    return combined;
+  }
+  return combined.map((m) => {
+    const repId = opts.replacedMap?.[m.id];
+    if (!repId) return m;
+    return SUB_REPLACEMENT_MISSIONS.find((r) => r.id === repId) ?? m;
+  });
+}
+
+export function pickReplacementMission(existingIds: Set<string>, seedId: string): DailyMissionDef {
+  const available = SUB_REPLACEMENT_MISSIONS.filter((r) => !existingIds.has(r.id));
+  const pool = available.length > 0 ? available : SUB_REPLACEMENT_MISSIONS;
+  let hash = 0;
+  for (let i = 0; i < seedId.length; i++) hash = (hash * 31 + seedId.charCodeAt(i)) >>> 0;
+  return pool[hash % pool.length];
 }
 
 function buildFreshMissionsMap(dayKey: string): Record<string, DailyMissionProgress> {
@@ -1234,6 +1271,7 @@ export function performGalaxyDrawSpin(
   state: CosmeticSaveState,
   coins: number,
   rand = Math.random(),
+  freeSpin = false,
 ): {
   ok: boolean;
   reasonFa?: string;
@@ -1244,8 +1282,8 @@ export function performGalaxyDrawSpin(
   nextState: CosmeticSaveState;
 } {
   const remaining = getRemainingGalaxyPool(state);
-  const price = getGalaxyDrawSpinPrice(state.luckyDrawWonIds.length);
-  if (remaining.length === 0 || price === null) {
+  const rawPrice = getGalaxyDrawSpinPrice(state.luckyDrawWonIds.length);
+  if (remaining.length === 0 || rawPrice === null) {
     return {
       ok: false,
       reasonFa: 'همه جوایز قرعه‌کشی کهکشانی دریافت شده‌اند!',
@@ -1254,6 +1292,7 @@ export function performGalaxyDrawSpin(
       nextState: state,
     };
   }
+  const price = freeSpin ? 0 : rawPrice;
   if (coins < price) {
     const missingFa = String(price - coins).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
     return {
@@ -1313,6 +1352,7 @@ export function performEmberDragonDrawSpin(
   state: CosmeticSaveState,
   coins: number,
   rand = Math.random(),
+  freeSpin = false,
 ): {
   ok: boolean;
   reasonFa?: string;
@@ -1323,8 +1363,8 @@ export function performEmberDragonDrawSpin(
   nextState: CosmeticSaveState;
 } {
   const remaining = getRemainingEmberDragonPool(state);
-  const price = getEmberDragonDrawSpinPrice(state.luckyDraw2WonIds.length);
-  if (remaining.length === 0 || price === null) {
+  const rawPrice = getEmberDragonDrawSpinPrice(state.luckyDraw2WonIds.length);
+  if (remaining.length === 0 || rawPrice === null) {
     return {
       ok: false,
       reasonFa: 'همه جوایز قرعه‌کشی اژدهای آتشین دریافت شده‌اند!',
@@ -1333,6 +1373,7 @@ export function performEmberDragonDrawSpin(
       nextState: state,
     };
   }
+  const price = freeSpin ? 0 : rawPrice;
   if (coins < price) {
     const missingFa = String(price - coins).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
     return {
@@ -1379,7 +1420,10 @@ export function recordMissionProgress(
 ): CosmeticSaveState {
   if (delta <= 0) return state;
   const { state: current, changed: rolledOver } = ensureDailyMissionsCurrent(state, nowMs);
-  const activeDefs = getActiveDailyMissions(current, nowMs);
+  const activeDefs = [
+    ...getActiveDailyMissions(current, nowMs, { includeVipExtras: true }),
+    ...SUB_REPLACEMENT_MISSIONS,
+  ];
   let changed = rolledOver;
   const missions = { ...current.missions };
   for (const m of activeDefs) {
@@ -1399,13 +1443,19 @@ export function claimMissionReward(
   missionId: string,
   coins: number,
   nowMs: number = Date.now(),
+  opts?: { multiplier?: number; includeVipExtras?: boolean; replacedMap?: Record<string, string> },
 ): { ok: boolean; reward: number; nextCoins: number; nextState: CosmeticSaveState } {
-  const activeDefs = getActiveDailyMissions(state, nowMs);
+  const activeDefs = getActiveDailyMissions(state, nowMs, {
+    includeVipExtras: opts?.includeVipExtras,
+    replacedMap: opts?.replacedMap,
+  });
   const def = activeDefs.find((m) => m.id === missionId);
   const prog = state.missions[missionId];
   if (!def || !prog || prog.claimed || prog.progress < def.target) {
     return { ok: false, reward: 0, nextCoins: coins, nextState: state };
   }
+  const mult = opts?.multiplier && opts.multiplier > 1 ? opts.multiplier : 1;
+  const reward = Math.round(def.rewardCoins * mult);
   const nextState: CosmeticSaveState = {
     ...state,
     missions: {
@@ -1415,8 +1465,8 @@ export function claimMissionReward(
   };
   return {
     ok: true,
-    reward: def.rewardCoins,
-    nextCoins: coins + def.rewardCoins,
+    reward,
+    nextCoins: coins + reward,
     nextState,
   };
 }

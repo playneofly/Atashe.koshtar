@@ -93,7 +93,9 @@ class SharedPreviewRenderer {
   private currentHeight = 0;
   private currentTransparent: boolean | null = null;
   private currentActive: THREE.Object3D | null = null;
+  private contextLost = false;
   private readonly cache = new Map<string, CachedPreviewEntry>();
+  private readonly onRestoreCallbacks = new Set<() => void>();
 
   constructor() {
     this.isMobile = isMobileViewport();
@@ -129,6 +131,23 @@ class SharedPreviewRenderer {
     this.envMap = buildProceduralWeaponEnv(this.renderer);
     this.scene.environment = this.envMap;
 
+    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+    });
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      this.composer = null;
+      this.bloomPass = null;
+      this.currentTransparent = null;
+      try {
+        this.scene.environment = buildProceduralWeaponEnv(this.renderer);
+      } catch {
+        // ignore restore env failure
+      }
+      this.onRestoreCallbacks.forEach((cb) => cb());
+    });
+
     const ambient = new THREE.AmbientLight(0xffffff, 0.78);
     this.scene.add(ambient);
     const hemi = new THREE.HemisphereLight(0xdaf0ff, 0x5c5346, 1.22);
@@ -150,6 +169,13 @@ class SharedPreviewRenderer {
     this.holder = new THREE.Group();
     this.scene.add(this.holder);
     this.ensureSize(320, 180);
+  }
+
+  public onContextRestored(cb: () => void): () => void {
+    this.onRestoreCallbacks.add(cb);
+    return () => {
+      this.onRestoreCallbacks.delete(cb);
+    };
   }
 
   public getOrBuildEntry(
@@ -302,6 +328,7 @@ class SharedPreviewRenderer {
       dt: number;
     },
   ): void {
+    if (this.contextLost) return;
     const cw = Math.max(90, Math.round(opts.width));
     const ch = Math.max(54, Math.round(opts.height));
     this.ensureSize(cw, ch);
@@ -455,6 +482,11 @@ export function WeaponPreview3D({
     });
     ro.observe(host);
 
+    const unsubRestore = shared.onContextRestored(() => {
+      if (disposed) return;
+      renderNow(0, (performance.now() - startTime) / 1000);
+    });
+
     const entry = shared.getOrBuildEntry(item, knife, character, skin);
     stateRef.current.entry = entry;
     stateRef.current.yaw = character ? 0.38 : 1.08;
@@ -465,6 +497,7 @@ export function WeaponPreview3D({
     if (!interactive) {
       return () => {
         disposed = true;
+        unsubRestore();
         ro.disconnect();
       };
     }
@@ -496,6 +529,7 @@ export function WeaponPreview3D({
 
     return () => {
       disposed = true;
+      unsubRestore();
       ro.disconnect();
       if (isTimer) window.clearTimeout(frameId);
       else cancelAnimationFrame(frameId);

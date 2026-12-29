@@ -189,11 +189,24 @@ export function LobbyScene3D({ players, hostUid, myUid, onKick }: LobbyScene3DPr
     let disposed = false;
     let startTs = performance.now();
 
-    const onContextLost = (e: Event) => e.preventDefault();
+    let contextLost = false;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      startTs = performance.now();
+    };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const tick = () => {
       if (disposed) return;
+      if (contextLost) {
+        frameId = requestAnimationFrame(tick);
+        return;
+      }
       const now = performance.now();
       const t = (now - startTs) * 0.001;
 
@@ -256,6 +269,7 @@ export function LobbyScene3D({ players, hostUid, myUid, onKick }: LobbyScene3DPr
       cancelAnimationFrame(frameId);
       ro.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       rigsRef.current.forEach((entry) => {
         disposeObjectResources(entry.rig.root, models.outlineMat);
       });
@@ -264,6 +278,7 @@ export function LobbyScene3D({ players, hostUid, myUid, onKick }: LobbyScene3DPr
       models.outlineMat.dispose();
       textures.dispose();
       renderer.dispose();
+      renderer.forceContextLoss?.();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }

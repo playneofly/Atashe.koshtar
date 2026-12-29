@@ -3,6 +3,7 @@ import { Award, BadgeCheck, Check, Flame, Map, Maximize2, Minimize2, RotateCcw, 
 import { ArsenalItem, CATEGORY_META, getByCategory, getItem, WeaponCategory } from '../game/arsenal';
 import { MAP_LIST } from '../game/map';
 import { formatCoinsFa, formatMoneyFa, toFaDigits } from '../game/rules';
+import { computePlayerRank, loadSubscriptionPerks } from '../game/subscriptionPerks';
 import {
   BotDifficulty,
   DIFFICULTY_META,
@@ -659,15 +660,34 @@ export function LoadoutModal({ favoriteId, onSelectFavorite, onClose }: LoadoutM
 interface ProfileModalProps {
   profile: ProfileStats;
   favoriteLoadoutId: string;
+  isSubscribed?: boolean;
+  isVerified?: boolean;
+  displayName?: string;
   onReset: () => void;
   onClose: () => void;
 }
 
-export function ProfileModal({ profile, favoriteLoadoutId, onReset, onClose }: ProfileModalProps) {
+export function ProfileModal({
+  profile,
+  favoriteLoadoutId,
+  isSubscribed = false,
+  isVerified = false,
+  displayName = 'بازیکن',
+  onReset,
+  onClose,
+}: ProfileModalProps) {
   const kd = profile.deaths > 0 ? (profile.kills / profile.deaths).toFixed(2) : profile.kills.toFixed(2);
   const acc = profile.shotsFired > 0 ? Math.round((profile.shotsHit / profile.shotsFired) * 100) : 0;
-  const topWeaponEntry = Object.entries(profile.killsByWeapon).sort((a, b) => b[1] - a[1])[0];
+  const hsPct = profile.kills > 0 ? Math.round((profile.headshots / profile.kills) * 100) : 0;
+  const winRate = profile.matchesPlayed > 0 ? Math.round((profile.matchesWon / profile.matchesPlayed) * 100) : 0;
+  const sortedWeapons = Object.entries(profile.killsByWeapon).sort((a, b) => b[1] - a[1]);
+  const topWeaponEntry = sortedWeapons[0];
   const topWeapon = topWeaponEntry ? getItem(topWeaponEntry[0]) : getItem(favoriteLoadoutId);
+  const subPerks = loadSubscriptionPerks();
+  const showVipFrame = Boolean(isSubscribed && subPerks.gradientName);
+  const showFireTick = Boolean(isSubscribed && subPerks.fireTick);
+  const showDetailedStats = Boolean(isSubscribed && subPerks.detailedStatsEnabled);
+  const rank = computePlayerRank(profile);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A1820]/68 p-3">
@@ -675,12 +695,37 @@ export function ProfileModal({ profile, favoriteLoadoutId, onReset, onClose }: P
         role="dialog"
         aria-modal="true"
         aria-label="آمار و پروفایل"
-        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden"
+        className={`comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden ${
+          showVipFrame ? 'ring-4 ring-[#FF6B6B] border-[#FFA502]' : ''
+        }`}
       >
-        <div className="flex items-center justify-between px-5 py-3 bg-[#2D3436] text-[#FFFDF2] border-b-[3px] border-[#1A1820]">
-          <div className="flex items-center gap-2">
-            <Award className="w-5 h-5 text-[#FFD54F]" />
-            <h2 className="text-lg font-black">آمار و پروفایل</h2>
+        <div
+          className={`flex items-center justify-between px-5 py-3 text-[#FFFDF2] border-b-[3px] border-[#1A1820] ${
+            showVipFrame
+              ? 'bg-gradient-to-r from-[#FF4757] via-[#FFA502] to-[#FF4757]'
+              : 'bg-[#2D3436]'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Award className="w-5 h-5 text-[#FFD54F] shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-lg font-black inline-flex items-center gap-1 truncate">
+                <span className={showVipFrame ? 'text-white drop-shadow' : ''}>{displayName}</span>
+                {isVerified && (
+                  <span title="حساب تاییدشده (ادمین)" className="inline-flex">
+                    <BadgeCheck className="w-4 h-4 text-[#0EA5E9]" />
+                  </span>
+                )}
+                {showFireTick && (
+                  <span title="اشتراک آتشی ویژه" className="inline-flex">
+                    <Flame className="w-4 h-4 fill-current text-[#FFD54F] animate-pulse" />
+                  </span>
+                )}
+              </h2>
+              <div className="text-[10px] font-black text-white/90">
+                رتبه: {rank.titleFa} · سطح {toFaDigits(rank.level)} · {toFaDigits(rank.xp)} XP
+              </div>
+            </div>
           </div>
           <button
             type="button"
@@ -699,7 +744,7 @@ export function ProfileModal({ profile, favoriteLoadoutId, onReset, onClose }: P
               <div className="text-xl tabular-nums">{toFaDigits(profile.matchesPlayed)}</div>
             </div>
             <div className="comic-box bg-[#E8F5E9] rounded-2xl p-2.5">
-              <div className="text-[10px] text-[#57606F]">پیروزی</div>
+              <div className="text-[10px] text-[#57606F]">پیروزی ({toFaDigits(winRate)}٪)</div>
               <div className="text-xl text-[#1E8449] tabular-nums">{toFaDigits(profile.matchesWon)}</div>
             </div>
             <div className="comic-box bg-[#FFF3E0] rounded-2xl p-2.5">
@@ -715,7 +760,7 @@ export function ProfileModal({ profile, favoriteLoadoutId, onReset, onClose }: P
               <div className="text-xl tabular-nums">{toFaDigits(acc)}٪</div>
             </div>
             <div className="comic-box bg-[#F3E5F5] rounded-2xl p-2.5">
-              <div className="text-[10px] text-[#57606F]">هدشات</div>
+              <div className="text-[10px] text-[#57606F]">هدشات ({toFaDigits(hsPct)}٪)</div>
               <div className="text-xl tabular-nums">{toFaDigits(profile.headshots)}</div>
             </div>
           </div>
@@ -727,6 +772,21 @@ export function ProfileModal({ profile, favoriteLoadoutId, onReset, onClose }: P
             </div>
             <WeaponSilhouette subType={topWeapon.subType} className="w-12 h-6" />
           </div>
+
+          {showDetailedStats && sortedWeapons.length > 0 && (
+            <div className="comic-box bg-white rounded-2xl p-3 flex flex-col gap-1.5">
+              <div className="text-[11px] font-black text-[#FF4757] flex items-center gap-1">
+                <Flame className="w-3.5 h-3.5 fill-current" />
+                <span>آمار تفکیکی سلاح‌ها (ویژه)</span>
+              </div>
+              {sortedWeapons.slice(0, 5).map(([wId, count]) => (
+                <div key={wId} className="flex items-center justify-between text-xs font-black text-[#2D3436] border-t border-[#1A1820]/10 pt-1">
+                  <span>{getItem(wId).shortFa}</span>
+                  <span className="tabular-nums text-[#D63031]">{toFaDigits(count)} کشتار</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2 text-sm font-black">
             <div className="comic-box bg-[#E8F5E9] rounded-2xl px-3 py-2 flex items-center justify-between">
@@ -774,6 +834,12 @@ interface ScoreboardOverlayProps {
 }
 
 export function ScoreboardTable({ hud, isSubscribed, isVerified, onClose, title = 'جدول امتیازات' }: ScoreboardOverlayProps) {
+  const [selectedCard, setSelectedCard] = useState<HudSnapshot['scoreboard'][number] | null>(null);
+  const subPerks = loadSubscriptionPerks();
+  const showFireTick = Boolean(isSubscribed && subPerks.fireTick);
+  const showGradient = Boolean(isSubscribed && subPerks.gradientName);
+  const canOpenProfileCard = Boolean(isSubscribed && subPerks.profileCard);
+
   const blueTeam = hud.scoreboard.filter((r) => r.team === 'blue');
   const redTeam = hud.scoreboard.filter((r) => r.team === 'red');
 
@@ -799,19 +865,30 @@ export function ScoreboardTable({ hud, isSubscribed, isVerified, onClose, title 
           {rows.map((row) => (
             <tr
               key={row.id}
+              onClick={() => {
+                if (canOpenProfileCard) setSelectedCard(row);
+              }}
               className={`border-t border-[#1A1820]/15 ${
                 row.isPlayer ? 'bg-[#2ED573]/30' : 'bg-white'
-              } ${!row.alive ? 'opacity-60' : ''}`}
+              } ${!row.alive ? 'opacity-60' : ''} ${canOpenProfileCard ? 'cursor-pointer hover:bg-[#FFF3CD]/60' : ''}`}
             >
               <td className="py-1 px-2 flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full border border-[#1A1820]" style={{ backgroundColor: row.colorHex }} />
-                <span className="truncate max-w-[120px]">{row.nameFa}</span>
+                <span
+                  className={`truncate max-w-[120px] ${
+                    row.isPlayer && showGradient
+                      ? 'bg-gradient-to-r from-[#FF4757] via-[#FFA502] to-[#FF4757] bg-clip-text text-transparent'
+                      : ''
+                  }`}
+                >
+                  {row.nameFa}
+                </span>
                 {row.isPlayer && isVerified && (
                   <span title="حساب تاییدشده (ادمین)" className="inline-flex items-center shrink-0">
                     <BadgeCheck className="w-3.5 h-3.5 text-[#0EA5E9]" />
                   </span>
                 )}
-                {row.isPlayer && isSubscribed && (
+                {row.isPlayer && showFireTick && (
                   <span title="اشتراک آتشی ویژه" className="inline-flex items-center shrink-0">
                     <Flame className="w-3.5 h-3.5 fill-current text-[#FF4757] animate-pulse" />
                   </span>
@@ -828,6 +905,15 @@ export function ScoreboardTable({ hud, isSubscribed, isVerified, onClose, title 
     </div>
   );
 
+  const cardRank = selectedCard
+    ? computePlayerRank({
+        kills: selectedCard.kills,
+        headshots: selectedCard.headshots,
+        roundsWon: selectedCard.team === 'blue' ? hud.blueRounds : hud.redRounds,
+        matchesWon: 0,
+      })
+    : null;
+
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A1820]/65 p-3">
       <div
@@ -836,13 +922,61 @@ export function ScoreboardTable({ hud, isSubscribed, isVerified, onClose, title 
         aria-label={title}
         className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto modal-scroll p-3 sm:p-5"
       >
-        <h2 className="text-2xl font-black text-[#FFD54F] comic-outline text-center mb-3">
+        <h2 className="text-2xl font-black text-[#FFD54F] comic-outline text-center mb-1">
           {title} — {hud.mapNameFa}
         </h2>
+        {canOpenProfileCard && (
+          <p className="text-[10px] font-bold text-[#636E72] text-center mb-2">
+            روی نام هر بازیکن بزنید تا کارت پروفایل و رنک نمایش داده شود
+          </p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {renderTeam('تیم آبی (شما)', 'bg-[#4FC3F7]', blueTeam)}
           {renderTeam('تیم قرمز', 'bg-[#FF8A80]', redTeam)}
         </div>
+
+        {/* Clickable Player Profile Card (Perk #12) */}
+        {selectedCard && cardRank && (
+          <div
+            data-testid="scoreboard-profile-card"
+            className="mt-3 rounded-2xl border-[2.5px] border-[#1A1820] bg-gradient-to-r from-[#FFF8E1] to-[#FFFFFF] p-3 flex items-center justify-between gap-3 shadow"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className="w-10 h-10 rounded-xl border-2 border-[#1A1820] flex items-center justify-center text-white font-black shrink-0"
+                style={{ backgroundColor: selectedCard.colorHex }}
+              >
+                {selectedCard.nameFa.slice(0, 1)}
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-black text-[#1A1820] flex items-center gap-1">
+                  <span className="truncate">{selectedCard.nameFa}</span>
+                  {selectedCard.isPlayer && isVerified && <BadgeCheck className="w-4 h-4 text-[#0EA5E9]" />}
+                  {selectedCard.isPlayer && showFireTick && <Flame className="w-4 h-4 fill-current text-[#FF4757]" />}
+                </div>
+                <div className="text-[10px] font-black" style={{ color: cardRank.colorHex }}>
+                  رنک: {cardRank.titleFa} · {toFaDigits(cardRank.xp)} XP
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-black tabular-nums shrink-0">
+              <span className="px-2 py-1 rounded-lg bg-[#E3F2FD] border border-[#1A1820]/20">
+                K/D: {toFaDigits(selectedCard.deaths > 0 ? (selectedCard.kills / selectedCard.deaths).toFixed(2) : selectedCard.kills.toFixed(2))}
+              </span>
+              <span className="px-2 py-1 rounded-lg bg-[#FFEBEE] border border-[#1A1820]/20 text-[#D63031]">
+                HS: {toFaDigits(selectedCard.headshots)}
+              </span>
+              <button
+                type="button"
+                aria-label="بستن کارت"
+                onClick={() => setSelectedCard(null)}
+                className="w-6 h-6 rounded-lg bg-[#2D3436] text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {onClose && (
           <button
@@ -948,13 +1082,17 @@ export function PauseModal({
 
 interface MatchEndModalProps {
   hud: HudSnapshot;
+  isSubscribed?: boolean;
   onRestart: () => void;
   onTitle: () => void;
 }
 
-export function MatchEndModal({ hud, onRestart, onTitle }: MatchEndModalProps) {
+export function MatchEndModal({ hud, isSubscribed = false, onRestart, onTitle }: MatchEndModalProps) {
   const won = hud.blueRounds > hud.redRounds;
   const acc = hud.shotsFired > 0 ? Math.round((hud.shotsHit / hud.shotsFired) * 100) : 0;
+  const subPerks = loadSubscriptionPerks();
+  const isDouble = Boolean(isSubscribed && subPerks.doubleRewards);
+  const showMvp = Boolean(isSubscribed && subPerks.mvpEntrance && won);
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A1820]/68 p-3 overflow-y-auto modal-scroll">
@@ -962,8 +1100,16 @@ export function MatchEndModal({ hud, onRestart, onTitle }: MatchEndModalProps) {
         role="dialog"
         aria-modal="true"
         aria-label="پایان مسابقه"
-        className="comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-lg p-5 text-center"
+        className={`comic-box-lg bg-[#FFFDF2] rounded-3xl w-full max-w-lg p-5 text-center ${
+          showMvp ? 'ring-4 ring-[#FFA502]' : ''
+        }`}
       >
+        {showMvp && (
+          <div className="mb-2 inline-flex items-center gap-1.5 rounded-xl border-2 border-[#1A1820] bg-gradient-to-r from-[#FF4757] via-[#FFA502] to-[#FF4757] px-3 py-1 text-xs font-black text-white animate-bounce">
+            <Flame className="w-4 h-4 fill-current text-[#FFD54F]" />
+            <span>MVP آتشی ویژه</span>
+          </div>
+        )}
         <h2 className={`text-3xl sm:text-4xl font-black comic-outline mb-1 ${won ? 'text-[#2ED573]' : 'text-[#FF5252]'}`}>
           {won ? 'پیروزی تیم آبی!' : 'پایان مسابقه'}
         </h2>
@@ -982,7 +1128,7 @@ export function MatchEndModal({ hud, onRestart, onTitle }: MatchEndModalProps) {
             <PookehIcon className="w-5 h-5 shrink-0" />
             <span>
               {hud.matchRewardCoins > 0
-                ? `+${formatCoinsFa(hud.matchRewardCoins)} پاداش پیروزی!`
+                ? `+${formatCoinsFa(hud.matchRewardCoins)} پاداش پیروزی${isDouble ? ' (2x ویژه)' : ''}!`
                 : 'پاداش پیروزی فقط به تیم برنده می‌رسد'}
             </span>
           </span>

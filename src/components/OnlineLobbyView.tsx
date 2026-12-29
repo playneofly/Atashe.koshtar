@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Flame,
   Loader2,
   LogOut,
   MessageSquare,
@@ -12,6 +13,7 @@ import {
   Share2,
   X,
 } from 'lucide-react';
+import { loadSubscriptionPerks } from '../game/subscriptionPerks';
 import {
   buildInviteUrl,
   canHostStartLobby,
@@ -42,6 +44,8 @@ interface OnlineLobbyViewProps {
   onKickPlayer: (uid: string) => void;
   onSendQuickChat: (text: string) => void;
   onLeaveLobby: () => void;
+  isSubscribed?: boolean;
+  myDisplayName?: string;
 }
 
 export function OnlineLobbyView({
@@ -56,7 +60,12 @@ export function OnlineLobbyView({
   onKickPlayer,
   onSendQuickChat,
   onLeaveLobby,
+  isSubscribed = false,
+  myDisplayName = '',
 }: OnlineLobbyViewProps) {
+  const subPerks = loadSubscriptionPerks();
+  const showFireTick = Boolean(isSubscribed && subPerks.fireTick);
+  const showGradient = Boolean(isSubscribed && subPerks.gradientName);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [copiedState, setCopiedState] = useState<'code' | 'link' | null>(null);
@@ -158,6 +167,21 @@ export function OnlineLobbyView({
               {lobby.code}
             </span>
           </div>
+
+          {(showFireTick || showGradient) && (
+            <div className="comic-box bg-[#101622]/92 border-[#FF4757] rounded-xl px-2.5 py-1 flex items-center gap-1 text-[11px] font-black">
+              {showFireTick && <Flame className="w-3.5 h-3.5 fill-current text-[#FF4757] animate-pulse shrink-0" />}
+              <span
+                className={
+                  showGradient
+                    ? 'bg-gradient-to-r from-[#FF4757] via-[#FFD54F] to-[#FF6B6B] bg-clip-text text-transparent'
+                    : 'text-white'
+                }
+              >
+                {myDisplayName || me?.name || 'بازیکن ویژه'}
+              </span>
+            </div>
+          )}
 
           <button
             type="button"

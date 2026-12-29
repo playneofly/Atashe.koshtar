@@ -28,7 +28,7 @@ export async function readSubscriptionStatus(uid: string): Promise<SubscriptionS
       return { isSubscribed: false, subExpiresAtMs: null, daysLeft: 0 };
     }
     const d = snap.data() as Record<string, unknown>;
-    const rawExp = (d.subExpiresAt ?? d.expiresAt) as { toMillis?: () => number } | number | null | undefined;
+    const rawExp = d.subExpiresAt as { toMillis?: () => number } | number | null | undefined;
     let expiresAtMs: number | null = null;
     if (rawExp && typeof rawExp === 'object' && typeof rawExp.toMillis === 'function') {
       expiresAtMs = rawExp.toMillis();
@@ -55,6 +55,28 @@ export interface PurchaseSubscriptionResult {
   nextCoins: number;
   newExpiresAtMs: number;
   messageFa: string;
+  errorCode?: string;
+}
+
+class PurchaseCodedError extends Error {
+  constructor(public readonly code: string, message: string) {
+    super(message);
+    this.name = 'PurchaseCodedError';
+  }
+}
+
+function extractErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string') {
+    return (err as { code: string }).code;
+  }
+  const raw = err instanceof Error ? err.message : '';
+  if (raw.includes('PERMISSION_DENIED') || raw.includes('permission-denied')) return 'permission-denied';
+  if (raw.includes('UNAVAILABLE') || raw.includes('unavailable')) return 'unavailable';
+  if (raw.includes('ABORTED') || raw.includes('aborted')) return 'aborted';
+  if (raw.includes('FAILED_PRECONDITION') || raw.includes('failed-precondition')) return 'failed-precondition';
+  if (raw.includes('UNAUTHENTICATED') || raw.includes('unauthenticated')) return 'unauthenticated';
+  if (raw.includes('timeout')) return 'deadline-exceeded';
+  return 'unknown';
 }
 
 export async function purchaseAtashiVizhehSubscription(params: {
@@ -67,6 +89,7 @@ export async function purchaseAtashiVizhehSubscription(params: {
       nextCoins: params.currentCoins,
       newExpiresAtMs: 0,
       messageFa: 'برای خرید اشتراک ویژه باید با حساب گوگل یا ایمیل وارد شوید.',
+      errorCode: 'unauthenticated',
     };
   }
 
@@ -77,6 +100,7 @@ export async function purchaseAtashiVizhehSubscription(params: {
       nextCoins: params.currentCoins,
       newExpiresAtMs: 0,
       messageFa: `موجودی پوکه شما کافی نیست! (نیاز به ${COST.toLocaleString('en-US')} پوکه)`,
+      errorCode: 'insufficient-coins',
     };
   }
 
@@ -86,13 +110,18 @@ export async function purchaseAtashiVizhehSubscription(params: {
 
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Error('مهلت اتصال به سرور (۱۲ ثانیه) به پایان رسید. لطفاً اتصال اینترنت خود را بررسی کنید.'));
+      reject(
+        new PurchaseCodedError(
+          'deadline-exceeded',
+          'مهلت اتصال به سرور (۱۲ ثانیه) به پایان رسید. لطفاً اتصال اینترنت خود را بررسی کنید.',
+        ),
+      );
     }, OVERALL_TIMEOUT_MS);
   });
 
   const purchaseWorker = async (): Promise<PurchaseSubscriptionResult> => {
     const [db, fsMod] = await Promise.all([
-      withTimeout(getFirebaseDb(), 6000, 'db-init-buy-sub'),
+      withTimeout(getFirebaseDb(), 6000, 'db-init-buy-sub-timeout'),
       import('firebase/firestore'),
     ]);
 
@@ -109,16 +138,16 @@ export async function purchaseAtashiVizhehSubscription(params: {
         ]);
 
         if (banSnap.exists() && banSnap.data()?.banned === true) {
-          throw new Error('حساب شما مسدود شده است.');
+          throw new PurchaseCodedError('account-banned', 'حساب شما مسدود شده است.');
         }
         if (!userSnap.exists()) {
-          throw new Error('اطلاعات حساب روی سرور یافت نشد.');
+          throw new PurchaseCodedError('user-doc-missing', 'اطلاعات حساب روی سرور یافت نشد.');
         }
 
         const userData = userSnap.data() as Record<string, unknown>;
         const currentCoins = Math.max(0, Math.floor(Number(userData.coins) || 0));
         if (currentCoins < COST) {
-          throw new Error('موجودی پوکه برای خرید اشتراک کافی نیست.');
+          throw new PurchaseCodedError('insufficient-coins', 'موجودی پوکه روی سرور برای خرید اشتراک کافی نیست.');
         }
 
         const nextCoins = currentCoins - COST;
@@ -153,7 +182,7 @@ export async function purchaseAtashiVizhehSubscription(params: {
           lastSeenAt: now,
         });
 
-        // Separate admin verified badge from subscription fire tick
+        // Separate admin verified badge (blue check) from subscription fire tick (subExpiresAt)
         const docPayload: Record<string, unknown> = {
           uid: params.user.uid,
           subExpiresAt: expiresAtTimestamp,
@@ -161,19 +190,13 @@ export async function purchaseAtashiVizhehSubscription(params: {
           updatedAt: now,
         };
 
-        // Preserve admin verified status if set
-        if (existingData && existingData.verified === true) {
-          docPayload.verified = true;
-          if (existingData.verifiedAt !== undefined) docPayload.verifiedAt = existingData.verifiedAt;
-          if (existingData.verifiedBy !== undefined) docPayload.verifiedBy = existingData.verifiedBy;
-        }
-
+        // Merge keeps admin verified / verifiedAt / verifiedBy / legacy expiresAt intact
         tx.set(verifiedRef, docPayload, { merge: true });
 
         return { nextCoins, newExpiresAtMs };
       }),
-      8000,
-      'buy-sub-tx',
+      9000,
+      'buy-sub-tx-timeout',
     );
 
     return {
@@ -187,18 +210,28 @@ export async function purchaseAtashiVizhehSubscription(params: {
   try {
     return await Promise.race([purchaseWorker(), timeoutPromise]);
   } catch (err) {
+    const errorCode = extractErrorCode(err);
     const rawMsg = err instanceof Error ? err.message : 'خطای ناشناخته در خرید اشتراک.';
     let faMsg = rawMsg;
-    if (rawMsg.includes('permission-denied') || rawMsg.includes('PERMISSION_DENIED')) {
-      faMsg = 'خطای دسترسی سرور: قوانین امنیتی یا کسر پوکه تأیید نشد.';
-    } else if (rawMsg.includes('unavailable') || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('network')) {
-      faMsg = 'سرور در دسترس نیست یا اتصال اینترنت با وقفه مواجه شد.';
+    if (errorCode === 'permission-denied') {
+      faMsg = 'خطای دسترسی سرور: قوانین Firestore تراکنش خرید اشتراک را رد کرد (ممکن است قوانین منتشر نشده باشند یا سند کاربر نامعتبر باشد).';
+    } else if (errorCode === 'unavailable') {
+      faMsg = 'سرور در دسترس نیست یا اتصال اینترنت قطع شده است.';
+    } else if (errorCode === 'aborted') {
+      faMsg = 'تراکنش به دلیل تداخل همزمان لغو شد. لطفاً دوباره تلاش کنید.';
+    } else if (errorCode === 'failed-precondition') {
+      faMsg = 'پیش‌شرط پایگاه داده برقرار نیست. صفحه را بازآوری کنید و دوباره امتحان کنید.';
+    } else if (errorCode === 'unauthenticated') {
+      faMsg = 'نشست کاربری شما منقضی شده است. دوباره وارد حساب شوید.';
+    } else if (errorCode === 'deadline-exceeded') {
+      faMsg = 'مهلت اتصال به سرور به پایان رسید. اتصال اینترنت را بررسی کرده و دوباره تلاش کنید.';
     }
     return {
       ok: false,
       nextCoins: params.currentCoins,
       newExpiresAtMs: 0,
       messageFa: faMsg,
+      errorCode,
     };
   } finally {
     if (timer) clearTimeout(timer);

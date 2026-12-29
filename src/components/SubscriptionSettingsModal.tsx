@@ -86,8 +86,8 @@ export function SubscriptionSettingsModal({
     }
   };
 
-  const hasDailyGift = canClaimDailyGift(config);
-  const hasFreeSpin = canClaimDailyFreeSpin(config);
+  const hasDailyGift = config.dailyGiftEnabled && canClaimDailyGift(config);
+  const hasFreeSpin = config.freeSpinEnabled && canClaimDailyFreeSpin(config);
 
   const kdRatio = profile.deaths > 0 ? (profile.kills / profile.deaths).toFixed(2) : profile.kills.toFixed(2);
   const headshotPct = profile.kills > 0 ? Math.round((profile.headshots / profile.kills) * 100) : 0;
@@ -366,6 +366,91 @@ export function SubscriptionSettingsModal({
                     className="w-5 h-5 accent-[#FF4757] cursor-pointer"
                   />
                 </div>
+
+                {/* 7. Free Daily Spin */}
+                <div className="rounded-xl border-2 border-[#1A1820] bg-white p-2.5 flex items-center justify-between gap-2 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <RotateCcw className="w-4 h-4 text-[#70A1FF] shrink-0" />
+                    <div>
+                      <span className="text-xs font-black text-[#1A1820] block">۱ چرخش گردونه رایگان روزانه</span>
+                      <span className="text-[10px] font-bold text-[#636E72]">فعال در گردونه کهکشانی و اژدهای آتشین</span>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={config.freeSpinEnabled}
+                    onChange={(e) => updateSetting('freeSpinEnabled', e.target.checked)}
+                    className="w-5 h-5 accent-[#FF4757] cursor-pointer"
+                  />
+                </div>
+
+                {/* 8. 3 Extra Daily Missions */}
+                <div className="rounded-xl border-2 border-[#1A1820] bg-white p-2.5 flex items-center justify-between gap-2 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#FF4757] shrink-0" />
+                    <div>
+                      <span className="text-xs font-black text-[#1A1820] block">۳ مأموریت روزانه اضافی</span>
+                      <span className="text-[10px] font-bold text-[#636E72]">افزودن ۳ مأموریت ویژه با پاداش بالاتر</span>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={config.extraMissions}
+                    onChange={(e) => updateSetting('extraMissions', e.target.checked)}
+                    className="w-5 h-5 accent-[#FF4757] cursor-pointer"
+                  />
+                </div>
+
+                {/* 9. Daily Gift Box */}
+                <div className="rounded-xl border-2 border-[#1A1820] bg-white p-2.5 flex items-center justify-between gap-2 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <Gift className="w-4 h-4 text-[#FFA502] shrink-0" />
+                    <div>
+                      <span className="text-xs font-black text-[#1A1820] block">جعبه هدیه روزانه پوکه</span>
+                      <span className="text-[10px] font-bold text-[#636E72]">فعال بودن دریافت هدیه تصادفی روزانه</span>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={config.dailyGiftEnabled}
+                    onChange={(e) => updateSetting('dailyGiftEnabled', e.target.checked)}
+                    className="w-5 h-5 accent-[#FF4757] cursor-pointer"
+                  />
+                </div>
+
+                {/* 10. Skip & Replace Hard Mission */}
+                <div className="rounded-xl border-2 border-[#1A1820] bg-white p-2.5 flex items-center justify-between gap-2 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <RotateCcw className="w-4 h-4 text-[#E67E22] shrink-0" />
+                    <div>
+                      <span className="text-xs font-black text-[#1A1820] block">جایگزینی مأموریت دشوار</span>
+                      <span className="text-[10px] font-bold text-[#636E72]">رد کردن و جایگزینی ۱ مأموریت سخت در روز</span>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={config.skipMissionEnabled}
+                    onChange={(e) => updateSetting('skipMissionEnabled', e.target.checked)}
+                    className="w-5 h-5 accent-[#FF4757] cursor-pointer"
+                  />
+                </div>
+
+                {/* 11. Detailed Stats */}
+                <div className="rounded-xl border-2 border-[#1A1820] bg-white p-2.5 flex items-center justify-between gap-2 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <Award className="w-4 h-4 text-[#0EA5E9] shrink-0" />
+                    <div>
+                      <span className="text-xs font-black text-[#1A1820] block">آمار تفکیکی سلاح‌ها</span>
+                      <span className="text-[10px] font-bold text-[#636E72]">نمایش تحلیل کامل عملکرد در پروفایل</span>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={config.detailedStatsEnabled}
+                    onChange={(e) => updateSetting('detailedStatsEnabled', e.target.checked)}
+                    className="w-5 h-5 accent-[#FF4757] cursor-pointer"
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -374,9 +459,18 @@ export function SubscriptionSettingsModal({
             <div className="flex flex-col gap-4">
               {/* Kill Sound Choice */}
               <div className="flex flex-col gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-black text-[#1A1820]">
-                  <Volume2 className="w-4 h-4 text-[#FF4757]" />
-                  <span>انتخاب صدای تایید کیل (Kill Sound):</span>
+                <div className="flex items-center justify-between gap-2 text-xs font-black text-[#1A1820]">
+                  <div className="flex items-center gap-1.5">
+                    <Volume2 className="w-4 h-4 text-[#FF4757]" />
+                    <span>انتخاب صدای تایید کیل (Kill Sound):</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="فعال بودن صدای کیل سفارشی"
+                    checked={config.killSoundEnabled}
+                    onChange={(e) => updateSetting('killSoundEnabled', e.target.checked)}
+                    className="w-5 h-5 accent-[#FF4757] cursor-pointer"
+                  />
                 </div>
                 <div className="flex flex-col gap-1.5">
                   {KILL_SOUND_OPTIONS.map((opt) => {
@@ -419,9 +513,18 @@ export function SubscriptionSettingsModal({
 
               {/* MVP Music Choice */}
               <div className="flex flex-col gap-2 pt-2 border-t border-[#1A1820]/15">
-                <div className="flex items-center gap-1.5 text-xs font-black text-[#1A1820]">
-                  <Music className="w-4 h-4 text-[#0EA5E9]" />
-                  <span>انتخاب موسیقی انحصاری MVP:</span>
+                <div className="flex items-center justify-between gap-2 text-xs font-black text-[#1A1820]">
+                  <div className="flex items-center gap-1.5">
+                    <Music className="w-4 h-4 text-[#0EA5E9]" />
+                    <span>انتخاب موسیقی انحصاری MVP:</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="فعال بودن موسیقی MVP سفارشی"
+                    checked={config.mvpMusicEnabled}
+                    onChange={(e) => updateSetting('mvpMusicEnabled', e.target.checked)}
+                    className="w-5 h-5 accent-[#0EA5E9] cursor-pointer"
+                  />
                 </div>
                 <div className="flex flex-col gap-1.5">
                   {MVP_MUSIC_OPTIONS.map((opt) => {

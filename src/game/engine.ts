@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ARSENAL_MAP, ArsenalItem, getItem, GrenadeKind } from './arsenal';
 import { FpsAudio } from './audio';
+import { isSubscriptionRuntimeActive, loadSubscriptionPerks } from './subscriptionPerks';
 import {
   assignTeamLaneWaypoint,
   BOT_DIFFICULTY_CONFIG,
@@ -4716,7 +4717,9 @@ export class FpsEngine {
           const outcome = evaluateMatchOutcome(this.blueRounds, this.redRounds, this.roundNumber);
           if (outcome.over && outcome.winner) {
             const won = outcome.winner === this.onlineMyTeam;
-            const reward = computeMatchWinCoins(won);
+            const baseReward = computeMatchWinCoins(won);
+            const subPerks = loadSubscriptionPerks();
+            const reward = baseReward > 0 && isSubscriptionRuntimeActive() && subPerks.doubleRewards ? baseReward * 2 : baseReward;
             this.matchRewardCoins = reward;
             this.profile.matchesPlayed += 1;
             if (won) {

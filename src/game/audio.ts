@@ -1,6 +1,6 @@
 import { ArsenalItem, GrenadeKind } from './arsenal';
 import { SkinTier } from './cosmetics';
-import { loadSubscriptionPerks } from './subscriptionPerks';
+import { isSubscriptionRuntimeActive, loadSubscriptionPerks } from './subscriptionPerks';
 
 export interface WeaponSoundProfile {
   clickHz: number;
@@ -396,7 +396,11 @@ export class FpsAudio {
     if (kill) {
       try {
         const perks = loadSubscriptionPerks();
-        this.playCustomKillSound(perks.killSound);
+        if (isSubscriptionRuntimeActive() && perks.killSoundEnabled) {
+          this.playCustomKillSound(perks.killSound);
+        } else {
+          this.playCustomKillSound('default');
+        }
       } catch {
         this.playCustomKillSound('default');
       }
@@ -568,7 +572,7 @@ export class FpsAudio {
     if (won) {
       try {
         const perks = loadSubscriptionPerks();
-        if (perks.mvpMusic && perks.mvpMusic !== 'default') {
+        if (isSubscriptionRuntimeActive() && perks.mvpMusicEnabled && perks.mvpMusic && perks.mvpMusic !== 'default') {
           this.playCustomMvpMusic(perks.mvpMusic);
           return;
         }

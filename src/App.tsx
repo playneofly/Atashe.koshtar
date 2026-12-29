@@ -4,6 +4,12 @@ import { EmberDragonBanner } from './components/EmberDragonBanner';
 import { GalaxyDrawBanner } from './components/GalaxyDrawBanner';
 import { ArenaTitleEmblem, PookehIcon } from './components/Icons';
 import { SubscriptionSettingsModal } from './components/SubscriptionSettingsModal';
+import {
+  getReplacedMissionsToday,
+  loadSubscriptionPerks,
+  PERKS_UPDATED_EVENT,
+  setActiveSubscriptionFlag,
+} from './game/subscriptionPerks';
 import { LoginScreen } from './components/LoginScreen';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RotateOverlay } from './components/RotateOverlay';
@@ -388,6 +394,34 @@ export default function App() {
   const [subDaysLeft, setSubDaysLeft] = useState(0);
   const [atashiVizhehOpen, setAtashiVizhehOpen] = useState(false);
   const [subSettingsOpen, setSubSettingsOpen] = useState(false);
+  const [subPerks, setSubPerks] = useState(() => loadSubscriptionPerks());
+  const [incomingEmote, setIncomingEmote] = useState<{ name: string; emoji: string; labelFa: string; seq: number } | null>(null);
+  const lastSeenChatIdRef = useRef<string | null>(null);
+  const emoteSeqRef = useRef(0);
+
+  useEffect(() => {
+    setActiveSubscriptionFlag(isSubscribed);
+  }, [isSubscribed]);
+
+  useEffect(() => {
+    const syncPerks = () => setSubPerks(loadSubscriptionPerks());
+    window.addEventListener(PERKS_UPDATED_EVENT, syncPerks);
+    return () => window.removeEventListener(PERKS_UPDATED_EVENT, syncPerks);
+  }, []);
+
+  // Forward incoming online emote messages to floating in-match emote bubble
+  useEffect(() => {
+    if (lobbyChat.length === 0) return;
+    const latest = lobbyChat[lobbyChat.length - 1];
+    if (!latest || latest.id === lastSeenChatIdRef.current) return;
+    lastSeenChatIdRef.current = latest.id;
+    if (latest.uid === authUser?.uid) return;
+    const m = /^EMOTE:([^:]+):(.+)$/.exec(latest.text);
+    if (m) {
+      emoteSeqRef.current += 1;
+      setIncomingEmote({ name: latest.name, emoji: m[1], labelFa: m[2], seq: emoteSeqRef.current });
+    }
+  }, [lobbyChat, authUser?.uid]);
 
   useEffect(() => {
     if (!authUser || authUser.provider === 'guest') {
@@ -1842,7 +1876,14 @@ export default function App() {
   };
 
   const handleClaimMission = (mission: DailyMissionDef) => {
-    const res = claimMissionReward(cosmetics, mission.id, profile.coins);
+    const includeVipExtras = Boolean(isSubscribed && subPerks.extraMissions);
+    const replacedMap = isSubscribed ? getReplacedMissionsToday(subPerks) : {};
+    const multiplier = isSubscribed && subPerks.doubleRewards ? 2 : 1;
+    const res = claimMissionReward(cosmetics, mission.id, profile.coins, Date.now(), {
+      multiplier,
+      includeVipExtras,
+      replacedMap,
+    });
     if (!res.ok) return;
     const nextProfile = { ...profile, coins: res.nextCoins };
     setProfile(nextProfile);
@@ -1853,7 +1894,10 @@ export default function App() {
     engineRef.current?.playDrawWin('legendary');
   };
 
-  const activeMissions = getActiveDailyMissions(cosmetics);
+  const activeMissions = getActiveDailyMissions(cosmetics, Date.now(), {
+    includeVipExtras: Boolean(isSubscribed && subPerks.extraMissions),
+    replacedMap: isSubscribed ? getReplacedMissionsToday(subPerks) : {},
+  });
   const claimableMissionsCount = activeMissions.filter((m) => {
     const p = cosmetics.missions[m.id];
     return p && !p.claimed && p.progress >= m.target;
@@ -1953,7 +1997,13 @@ export default function App() {
                       {(authUser.displayName || 'ک').slice(0, 1)}
                     </div>
                   )}
-                  <span className="text-[10px] sm:text-xs font-black truncate max-w-[82px]">
+                  <span
+                    className={`text-[10px] sm:text-xs font-black truncate max-w-[82px] ${
+                      isSubscribed && subPerks.gradientName
+                        ? 'bg-gradient-to-r from-[#FF4757] via-[#FFA502] to-[#FF4757] bg-clip-text text-transparent'
+                        : ''
+                    }`}
+                  >
                     {authUser.displayName || 'بازیکن'}
                   </span>
                   {accountVerified && (
@@ -1961,7 +2011,7 @@ export default function App() {
                       <BadgeCheck className="w-4 h-4 text-[#0EA5E9]" />
                     </span>
                   )}
-                  {isSubscribed && (
+                  {isSubscribed && subPerks.fireTick && (
                     <span title="اشتراک آتشی ویژه" className="inline-flex items-center shrink-0 text-[#FF4757]">
                       <Flame className="w-4 h-4 fill-current text-[#FF4757] animate-pulse" />
                     </span>
@@ -2226,6 +2276,14 @@ export default function App() {
             onLockPointer={() => engineRef.current?.requestPointerLock()}
             onPrevSpectate={() => engineRef.current?.prevSpectatorTeammate()}
             onNextSpectate={() => engineRef.current?.nextSpectatorTeammate()}
+            isSubscribed={isSubscribed}
+            playerDisplayName={authUser?.displayName || 'بازیکن'}
+            incomingEmote={incomingEmote}
+            onSendEmote={(em) => {
+              if (lobby && netRef.current) {
+                void netRef.current.sendQuickChat(`EMOTE:${em.emoji}:${em.nameFa}`);
+              }
+            }}
           />
 
           <TouchControls
@@ -2304,6 +2362,7 @@ export default function App() {
         <Suspense fallback={null}>
           <MatchEndModal
             hud={hud}
+            isSubscribed={isSubscribed}
             onRestart={() => {
               if (lobby && netRef.current?.isHost()) {
                 void netRef.current.returnToLobby();
@@ -2373,6 +2432,7 @@ export default function App() {
           <GalaxyDrawModal
             coins={profile.coins}
             cosmetics={cosmetics}
+            isSubscribed={isSubscribed}
             onSpinComplete={handleGalaxySpinComplete}
             onEquipWonSkin={handleEquipWonSkin}
             onSoundTick={(step) => engineRef.current?.playDrawTick(step)}
@@ -2385,6 +2445,7 @@ export default function App() {
           <EmberDragonModal
             coins={profile.coins}
             cosmetics={cosmetics}
+            isSubscribed={isSubscribed}
             onSpinComplete={handleEmberDragonSpinComplete}
             onEquipWonSkin={handleEquipWonSkin}
             onOpenInventory={() => {
@@ -2402,6 +2463,7 @@ export default function App() {
           <MissionsModal
             coins={profile.coins}
             cosmetics={cosmetics}
+            isSubscribed={isSubscribed}
             onClaimMission={handleClaimMission}
             onClose={() => setMissionsOpen(false)}
           />
@@ -2411,6 +2473,9 @@ export default function App() {
           <ProfileModal
             profile={profile}
             favoriteLoadoutId={settings.favoriteLoadoutId}
+            isSubscribed={isSubscribed}
+            isVerified={accountVerified}
+            displayName={authUser?.displayName || 'بازیکن'}
             onReset={handleResetProfile}
             onClose={() => setProfileOpen(false)}
           />
@@ -2470,11 +2535,12 @@ export default function App() {
                 nextProfile,
                 cosmeticsRef.current,
                 settingsRef.current.favoriteLoadoutId,
-                false,
+                true,
                 Date.now(),
                 nextCoins,
                 knownAdminAdjustedAtRef.current,
               );
+              scheduleCloudSave();
             }}
             onOpenGalaxyDraw={() => setGalaxyDrawOpen(true)}
             onOpenProfileStats={() => setProfileOpen(true)}
@@ -2536,6 +2602,8 @@ export default function App() {
             onKickPlayer={(uid) => void netRef.current?.kickPlayer(uid)}
             onSendQuickChat={(text) => void netRef.current?.sendQuickChat(text)}
             onLeaveLobby={() => void handleLeaveLobby()}
+            isSubscribed={isSubscribed}
+            myDisplayName={authUser?.displayName || 'بازیکن'}
           />
         )}
 

@@ -17,12 +17,18 @@ import {
   TIER_META,
 } from '../game/cosmetics';
 import { formatCoinsFa, toFaDigits } from '../game/rules';
+import {
+  canClaimDailyFreeSpin,
+  loadSubscriptionPerks,
+  recordFreeSpinClaimed,
+} from '../game/subscriptionPerks';
 import { PookehIcon } from './Icons';
 import { WeaponPreview3D } from './WeaponPreview3D';
 
 interface GalaxyDrawModalProps {
   coins: number;
   cosmetics: CosmeticSaveState;
+  isSubscribed?: boolean;
   onSpinComplete: (nextState: CosmeticSaveState, nextCoins: number) => void;
   onEquipWonSkin: (skin: CosmeticSkinDef) => void;
   onSoundTick?: (step: number) => void;
@@ -33,6 +39,7 @@ interface GalaxyDrawModalProps {
 export function GalaxyDrawModal({
   coins,
   cosmetics,
+  isSubscribed = false,
   onSpinComplete,
   onEquipWonSkin,
   onSoundTick,
@@ -45,6 +52,7 @@ export function GalaxyDrawModal({
   const [revealedSkin, setRevealedSkin] = useState<CosmeticSkinDef | null>(null);
   const [showOdds, setShowOdds] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [freeSpinUsedLocal, setFreeSpinUsedLocal] = useState(false);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -55,8 +63,11 @@ export function GalaxyDrawModal({
 
   const remaining = useMemo(() => getRemainingGalaxyPool(cosmetics), [cosmetics]);
   const wonCount = cosmetics.luckyDrawWonIds.length;
-  const spinCost = getGalaxyDrawSpinPrice(wonCount);
-  const allCollected = remaining.length === 0 || spinCost === null;
+  const rawSpinCost = getGalaxyDrawSpinPrice(wonCount);
+  const subPerks = loadSubscriptionPerks();
+  const hasFreeSpin = Boolean(isSubscribed && subPerks.freeSpinEnabled && !freeSpinUsedLocal && canClaimDailyFreeSpin(subPerks));
+  const spinCost = rawSpinCost === null ? null : hasFreeSpin ? 0 : rawSpinCost;
+  const allCollected = remaining.length === 0 || rawSpinCost === null;
 
   const inspectedSkin: CosmeticSkinDef = SKIN_MAP[selectedSkinId] ?? SKIN_MAP.awp_saturn;
 
@@ -76,10 +87,14 @@ export function GalaxyDrawModal({
     setErrorMsg(null);
     setRevealedSkin(null);
 
-    const res = performGalaxyDrawSpin(cosmetics, coins);
+    const res = performGalaxyDrawSpin(cosmetics, coins, Math.random(), hasFreeSpin);
     if (!res.ok || !res.wonSlot || !res.wonSkin) {
       setErrorMsg(res.reasonFa ?? 'پوکه کافی نیست!');
       return;
+    }
+    if (hasFreeSpin) {
+      recordFreeSpinClaimed();
+      setFreeSpinUsedLocal(true);
     }
 
     setSpinning(true);
@@ -196,7 +211,11 @@ export function GalaxyDrawModal({
             <div className="flex items-center justify-between text-[11px] lg:text-xs font-black text-[#D6C6FF]">
               <span>آیتم‌های کهکشانی ({toFaDigits(wonCount)} / ۱۰ دریافت شده)</span>
               <span className="text-[11px] text-[#FFD54F]">
-                {allCollected ? 'کلکسیون کامل شد!' : `چرخ بعدی: ${formatCoinsFa(spinCost ?? 0)}`}
+                {allCollected
+                  ? 'کلکسیون کامل شد!'
+                  : hasFreeSpin
+                    ? 'چرخش رایگان روزانه آماده!'
+                    : `چرخ بعدی: ${formatCoinsFa(spinCost ?? 0)}`}
               </span>
             </div>
 
@@ -345,7 +364,9 @@ export function GalaxyDrawModal({
                   ? 'در حال قرعه‌کشی...'
                   : allCollected
                     ? 'همه ۱۰ جایزه کهکشانی دریافت شد!'
-                    : `چرخاندن گردونه (${formatCoinsFa(spinCost ?? 0)})`}
+                    : hasFreeSpin
+                      ? 'چرخش رایگان روزانه (۰ پوکه)'
+                      : `چرخاندن گردونه (${formatCoinsFa(spinCost ?? 0)})`}
               </span>
             </button>
           </div>

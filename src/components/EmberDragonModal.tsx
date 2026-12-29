@@ -17,12 +17,18 @@ import {
   TIER_META,
 } from '../game/cosmetics';
 import { formatCoinsFa, toFaDigits } from '../game/rules';
+import {
+  canClaimDailyFreeSpin,
+  loadSubscriptionPerks,
+  recordFreeSpinClaimed,
+} from '../game/subscriptionPerks';
 import { PookehIcon } from './Icons';
 import { WeaponPreview3D } from './WeaponPreview3D';
 
 interface EmberDragonModalProps {
   coins: number;
   cosmetics: CosmeticSaveState;
+  isSubscribed?: boolean;
   onSpinComplete: (nextState: CosmeticSaveState, nextCoins: number) => void;
   onEquipWonSkin: (skin: CosmeticSkinDef) => void;
   onOpenInventory?: () => void;
@@ -35,6 +41,7 @@ interface EmberDragonModalProps {
 export function EmberDragonModal({
   coins,
   cosmetics,
+  isSubscribed = false,
   onSpinComplete,
   onEquipWonSkin,
   onOpenInventory,
@@ -50,6 +57,7 @@ export function EmberDragonModal({
   const [showDragonFly, setShowDragonFly] = useState(false);
   const [showOdds, setShowOdds] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [freeSpinUsedLocal, setFreeSpinUsedLocal] = useState(false);
 
   const timerRef = useRef<number | null>(null);
   const flyTimerRef = useRef<number | null>(null);
@@ -77,8 +85,11 @@ export function EmberDragonModal({
 
   const remaining = useMemo(() => getRemainingEmberDragonPool(cosmetics), [cosmetics]);
   const wonCount = cosmetics.luckyDraw2WonIds.length;
-  const spinCost = getEmberDragonDrawSpinPrice(wonCount);
-  const allCollected = remaining.length === 0 || spinCost === null;
+  const rawSpinCost = getEmberDragonDrawSpinPrice(wonCount);
+  const subPerks = loadSubscriptionPerks();
+  const hasFreeSpin = Boolean(isSubscribed && subPerks.freeSpinEnabled && !freeSpinUsedLocal && canClaimDailyFreeSpin(subPerks));
+  const spinCost = rawSpinCost === null ? null : hasFreeSpin ? 0 : rawSpinCost;
+  const allCollected = remaining.length === 0 || rawSpinCost === null;
 
   const inspectedSkin: CosmeticSkinDef = SKIN_MAP[selectedSkinId] ?? SKIN_MAP.m4a1s_ember_dragon;
 
@@ -148,10 +159,14 @@ export function EmberDragonModal({
     setErrorMsg(null);
     setRevealedSkin(null);
 
-    const res = performEmberDragonDrawSpin(cosmetics, coins);
+    const res = performEmberDragonDrawSpin(cosmetics, coins, Math.random(), hasFreeSpin);
     if (!res.ok || !res.wonSlot || !res.wonSkin) {
       setErrorMsg(res.reasonFa ?? 'پوکه کافی نیست!');
       return;
+    }
+    if (hasFreeSpin) {
+      recordFreeSpinClaimed();
+      setFreeSpinUsedLocal(true);
     }
 
     const wonSkin = res.wonSkin;
@@ -302,7 +317,11 @@ export function EmberDragonModal({
             <div className="flex items-center justify-between text-[11px] lg:text-xs font-black text-[#FFD6A5]">
               <span>جوایز آتشین ({toFaDigits(wonCount)} / ۱۰ دریافت شده)</span>
               <span className="text-[11px] text-[#FF9F43]">
-                {allCollected ? 'کلکسیون کامل شد!' : `چرخ بعدی: ${formatCoinsFa(spinCost ?? 0)}`}
+                {allCollected
+                  ? 'کلکسیون کامل شد!'
+                  : hasFreeSpin
+                    ? 'چرخش رایگان روزانه آماده!'
+                    : `چرخ بعدی: ${formatCoinsFa(spinCost ?? 0)}`}
               </span>
             </div>
 
@@ -472,7 +491,9 @@ export function EmberDragonModal({
                     ? 'در حال چرخش آتشی...'
                     : allCollected
                       ? 'همه ۱۰ جایزه دریافت شد!'
-                      : `چرخاندن (${formatCoinsFa(spinCost ?? 0)})`}
+                      : hasFreeSpin
+                        ? 'چرخش رایگان روزانه (۰ پوکه)'
+                        : `چرخاندن (${formatCoinsFa(spinCost ?? 0)})`}
                 </span>
               </button>
 
