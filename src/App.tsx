@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Award, BadgeCheck, Crosshair, Flame, LogOut, Play, Plus, Settings, Sliders, Target, Users, WifiOff } from 'lucide-react';
 import { MenuPromoCarousel } from './components/MenuPromoCarousel';
+import { TouchControls } from './components/TouchControls';
 import { PookehIcon } from './components/Icons';
 import { SubscriptionSettingsModal } from './components/SubscriptionSettingsModal';
 import {
@@ -134,9 +135,6 @@ const OnlineModal = lazy(() => import('./components/OnlineModal').then((m) => ({
 const RedeemModal = lazy(() => import('./components/RedeemModal').then((m) => ({ default: m.RedeemModal })));
 const AtashiVizhehModal = lazy(() => import('./components/AtashiVizhehModal').then((m) => ({ default: m.AtashiVizhehModal })));
 const BanScreen = lazy(() => import('./components/BanScreen').then((m) => ({ default: m.BanScreen })));
-const TouchControls = lazy(() =>
-  import('./components/TouchControls').then((m) => ({ default: m.TouchControls })),
-);
 
 const ONLINE_FEATURE_ENABLED = false;
 

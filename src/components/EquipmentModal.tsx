@@ -538,12 +538,23 @@ export function EquipmentModal({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span
-                          className="px-1.5 py-0.5 rounded text-[9px] font-black text-white"
-                          style={{ backgroundColor: tier.badgeBg }}
-                        >
-                          {tier.labelFa}
-                        </span>
+                        <div className="flex items-center gap-1">
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[9px] font-black text-white"
+                            style={{ backgroundColor: tier.badgeBg }}
+                          >
+                            {tier.labelFa}
+                          </span>
+                          {c.team && (
+                            <span
+                              className={`px-1 py-0.5 rounded text-[8.5px] font-black text-white ${
+                                c.team === 'red' ? 'bg-[#D63031]' : 'bg-[#0984E3]'
+                              }`}
+                            >
+                              {c.team === 'red' ? 'مهاجم' : 'مدافع'}
+                            </span>
+                          )}
+                        </div>
                         {equipped ? (
                           <span className="px-1.5 py-0.5 rounded bg-[#2ED573] text-white text-[9px] font-black">تجهیز</span>
                         ) : owned ? (
@@ -712,9 +723,20 @@ export function EquipmentModal({
 
             {tab === 'characters' && (
               <>
-                <div className="shrink-0">
-                  <div className="text-xs sm:text-sm font-black text-[#1A1820] truncate">{selectedChar.nameFa}</div>
-                  <div className="text-[10px] font-bold text-[#57606F] truncate">{selectedChar.descFa}</div>
+                <div className="shrink-0 flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-black text-[#1A1820] truncate">{selectedChar.nameFa}</div>
+                    <div className="text-[10px] font-bold text-[#57606F] truncate">{selectedChar.descFa}</div>
+                  </div>
+                  {selectedChar.team && (
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-black text-white ${
+                        selectedChar.team === 'red' ? 'bg-[#D63031]' : 'bg-[#0984E3]'
+                      }`}
+                    >
+                      {selectedChar.team === 'red' ? 'تیم مهاجم' : 'تیم مدافع'}
+                    </span>
+                  )}
                 </div>
 
                 <WeaponPreview3D character={selectedChar} className="flex-1 min-h-[110px] w-full" />

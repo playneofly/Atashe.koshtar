@@ -37,14 +37,6 @@ interface ActivePointer {
   targetName: string;
 }
 
-function safeCapture(el: Element, pointerId: number): void {
-  try {
-    el.setPointerCapture?.(pointerId);
-  } catch {
-    // Ignore if already released
-  }
-}
-
 export function TouchControls({
   visible,
   scoped,
@@ -69,6 +61,7 @@ export function TouchControls({
   onOpenBuy,
   onDefuse,
 }: TouchControlsProps) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const stickRef = useRef<HTMLDivElement | null>(null);
   const pointersRef = useRef<Map<number, ActivePointer>>(new Map());
 
@@ -81,17 +74,59 @@ export function TouchControls({
     h: typeof window !== 'undefined' ? window.innerHeight : 390,
   }));
 
-  const callbacksRef = useRef({ onMove, onFire, onCrouch, onDefuse });
-  callbacksRef.current = { onMove, onFire, onCrouch, onDefuse };
+  const callbacksRef = useRef({
+    onMove,
+    onLookDelta,
+    onFire,
+    onJump,
+    onCrouch,
+    onSlide,
+    onReload,
+    onScope,
+    onInspect,
+    onQuickSwitch,
+    onDefuse,
+  });
+  callbacksRef.current = {
+    onMove,
+    onLookDelta,
+    onFire,
+    onJump,
+    onCrouch,
+    onSlide,
+    onReload,
+    onScope,
+    onInspect,
+    onQuickSwitch,
+    onDefuse,
+  };
+
   const showTouchDebugRef = useRef(showTouchDebug);
   showTouchDebugRef.current = showTouchDebug;
+  const freezeTimeRef = useRef(freezeTime);
+  freezeTimeRef.current = freezeTime;
 
   const syncDebugState = useCallback(() => {
     if (showTouchDebugRef.current) {
-      setDebugPoints(Array.from(pointersRef.current.values()));
+      setDebugPoints(Array.from(pointersRef.current.values()).map((p) => ({ ...p })));
     } else {
       setDebugPoints((prev) => (prev.length > 0 ? [] : prev));
     }
+  }, []);
+
+  const updateJoystickFromPointer = useCallback((clientX: number, clientY: number) => {
+    const el = stickRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    let dx = clientX - (rect.left + rect.width / 2);
+    let dy = clientY - (rect.top + rect.height / 2);
+    const d = Math.hypot(dx, dy);
+    if (d > MAX_RADIUS) {
+      dx = (dx / d) * MAX_RADIUS;
+      dy = (dy / d) * MAX_RADIUS;
+    }
+    setKnob({ x: dx, y: dy });
+    callbacksRef.current.onMove(dx / MAX_RADIUS, -dy / MAX_RADIUS);
   }, []);
 
   const evaluatePointerStates = useCallback(() => {
@@ -139,7 +174,8 @@ export function TouchControls({
     prevFreezeRef.current = freezeTime;
   }, [freezeTime, resetAllTouches]);
 
-  // Sync viewport & bind global safety reset listeners
+  // Track active pointers via window-level listeners (NO setPointerCapture on pointer-events-none wrapper!)
+  // so multitouch (joystick + look + fire simultaneously) works reliably on iOS Safari, Android Chrome & WebViews.
   useEffect(() => {
     const syncViewport = () => {
       setViewport({ w: window.innerWidth, h: window.innerHeight });
@@ -152,12 +188,31 @@ export function TouchControls({
     const onVisibility = () => {
       if (document.hidden) resetAllTouches();
     };
-    const onGlobalEnd = (e: PointerEvent) => {
-      if (pointersRef.current.has(e.pointerId)) {
-        pointersRef.current.delete(e.pointerId);
-        syncDebugState();
-        evaluatePointerStates();
+    const onGlobalMove = (e: PointerEvent) => {
+      const ptr = pointersRef.current.get(e.pointerId);
+      if (!ptr) return;
+
+      const dx = e.clientX - ptr.lastX;
+      const dy = e.clientY - ptr.lastY;
+      ptr.lastX = e.clientX;
+      ptr.lastY = e.clientY;
+
+      if (ptr.role === 'move') {
+        if (!freezeTimeRef.current) {
+          updateJoystickFromPointer(e.clientX, e.clientY);
+        }
+      } else if (ptr.role === 'look' || ptr.role === 'fire' || ptr.role === 'scope') {
+        if (dx !== 0 || dy !== 0) {
+          callbacksRef.current.onLookDelta(dx, dy);
+        }
       }
+      if (showTouchDebugRef.current) syncDebugState();
+    };
+    const onGlobalEnd = (e: PointerEvent) => {
+      if (!pointersRef.current.has(e.pointerId)) return;
+      pointersRef.current.delete(e.pointerId);
+      evaluatePointerStates();
+      syncDebugState();
     };
 
     window.addEventListener('resize', syncViewport);
@@ -167,9 +222,9 @@ export function TouchControls({
     window.visualViewport?.addEventListener('resize', syncViewport);
     window.addEventListener('blur', resetAllTouches);
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pointermove', onGlobalMove, { passive: true });
     window.addEventListener('pointerup', onGlobalEnd);
     window.addEventListener('pointercancel', onGlobalEnd);
-    window.addEventListener('lostpointercapture', onGlobalEnd);
 
     return () => {
       window.removeEventListener('resize', syncViewport);
@@ -179,32 +234,33 @@ export function TouchControls({
       window.visualViewport?.removeEventListener('resize', syncViewport);
       window.removeEventListener('blur', resetAllTouches);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pointermove', onGlobalMove);
       window.removeEventListener('pointerup', onGlobalEnd);
       window.removeEventListener('pointercancel', onGlobalEnd);
-      window.removeEventListener('lostpointercapture', onGlobalEnd);
     };
-  }, [resetAllTouches, syncDebugState, evaluatePointerStates]);
+  }, [resetAllTouches, syncDebugState, evaluatePointerStates, updateJoystickFromPointer]);
+
+  // Prevent iOS/Android browser scroll/zoom/gesture hijacking on active touch zones without breaking buy click
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !visible) return;
+    const onTouchMove = (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-touch-role]')) {
+        e.preventDefault();
+      }
+    };
+    root.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => {
+      root.removeEventListener('touchmove', onTouchMove);
+    };
+  }, [visible]);
 
   useEffect(() => {
     if (!visible) resetAllTouches();
   }, [visible, resetAllTouches]);
 
   if (!visible) return null;
-
-  const updateJoystickFromPointer = (clientX: number, clientY: number) => {
-    const el = stickRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    let dx = clientX - (rect.left + rect.width / 2);
-    let dy = clientY - (rect.top + rect.height / 2);
-    const d = Math.hypot(dx, dy);
-    if (d > MAX_RADIUS) {
-      dx = (dx / d) * MAX_RADIUS;
-      dy = (dy / d) * MAX_RADIUS;
-    }
-    setKnob({ x: dx, y: dy });
-    onMove(dx / MAX_RADIUS, -dy / MAX_RADIUS);
-  };
 
   const handlePointerDown = (e: React.PointerEvent) => {
     const target = e.target as HTMLElement | null;
@@ -214,14 +270,21 @@ export function TouchControls({
       return;
     }
 
-    e.preventDefault();
-    safeCapture(e.currentTarget, e.pointerId);
+    // Never preventDefault on the buy button so mobile click events always fire reliably
+    if (roleAttr === 'buy') {
+      return;
+    }
 
+    if (e.cancelable) {
+      e.preventDefault();
+    }
+
+    const isFreeze = freezeTimeRef.current;
     let role: ActivePointer['role'] = 'look';
     let targetName = 'ناحیه نگاه (Look)';
 
     if (roleAttr === 'move') {
-      if (freezeTime) {
+      if (isFreeze) {
         role = 'look';
         targetName = 'نگاه (زمان فریز)';
       } else {
@@ -234,31 +297,29 @@ export function TouchControls({
       role = roleAttr as ActivePointer['role'];
       targetName = roleAttr;
       if (role === 'fire') {
-        if (freezeTime) {
+        if (isFreeze) {
           role = 'look';
           targetName = 'نگاه (زمان فریز)';
         } else {
           setFireActive(true);
-          onFire(true);
+          callbacksRef.current.onFire(true);
         }
       } else if (role === 'jump') {
-        if (!freezeTime) onJump();
+        if (!isFreeze) callbacksRef.current.onJump();
       } else if (role === 'crouch') {
-        if (!freezeTime) onCrouch(true);
+        if (!isFreeze) callbacksRef.current.onCrouch(true);
       } else if (role === 'slide') {
-        if (!freezeTime) onSlide();
+        if (!isFreeze) callbacksRef.current.onSlide();
       } else if (role === 'reload') {
-        if (!freezeTime) onReload();
+        if (!isFreeze) callbacksRef.current.onReload();
       } else if (role === 'scope') {
-        onScope();
+        callbacksRef.current.onScope();
       } else if (role === 'inspect') {
-        onInspect();
+        callbacksRef.current.onInspect();
       } else if (role === 'quickSwitch') {
-        onQuickSwitch?.();
-      } else if (role === 'buy') {
-        // Handled on onClick so the opening tap cannot fall through into BuyMenu
+        callbacksRef.current.onQuickSwitch?.();
       } else if (role === 'defuse') {
-        if (!freezeTime) onDefuse(true);
+        if (!isFreeze) callbacksRef.current.onDefuse(true);
       }
     }
 
@@ -271,54 +332,6 @@ export function TouchControls({
     });
     syncDebugState();
   };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    const ptr = pointersRef.current.get(e.pointerId);
-    if (!ptr) return;
-
-    const dx = e.clientX - ptr.lastX;
-    const dy = e.clientY - ptr.lastY;
-    ptr.lastX = e.clientX;
-    ptr.lastY = e.clientY;
-
-    if (ptr.role === 'move') {
-      updateJoystickFromPointer(e.clientX, e.clientY);
-    } else if (ptr.role === 'look') {
-      if (dx !== 0 || dy !== 0) {
-        onLookDelta(dx, dy);
-      }
-    } else if (ptr.role === 'fire' || ptr.role === 'scope') {
-      // Dragging on fire or scope also rotates camera smoothly
-      if (dx !== 0 || dy !== 0) {
-        onLookDelta(dx, dy);
-      }
-    }
-    syncDebugState();
-  };
-
-  const handlePointerUp = (e: React.PointerEvent) => {
-    const ptr = pointersRef.current.get(e.pointerId);
-    if (!ptr) return;
-
-    if (ptr.role === 'move') {
-      setStickActive(false);
-      setKnob({ x: 0, y: 0 });
-      onMove(0, 0);
-    } else if (ptr.role === 'fire') {
-      setFireActive(false);
-      onFire(false);
-    } else if (ptr.role === 'crouch') {
-      onCrouch(false);
-    } else if (ptr.role === 'defuse') {
-      onDefuse(false);
-    }
-
-    pointersRef.current.delete(e.pointerId);
-    evaluatePointerStates();
-    syncDebugState();
-  };
-
-  const handlePointerCancel = handlePointerUp;
 
   // Scale & offsets
   const safeScale = Math.min(touchLayout.buttonScale, Math.max(0.7, viewport.h / 365));
@@ -333,14 +346,11 @@ export function TouchControls({
 
   return (
     <div
+      ref={rootRef}
       dir="ltr"
-      className="fixed inset-0 pointer-events-none z-20 overflow-hidden"
-      style={{ touchAction: 'none' }}
+      className="fixed inset-0 pointer-events-none z-20 overflow-hidden select-none"
+      style={{ touchAction: 'none', WebkitUserSelect: 'none' }}
       onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerCancel}
-      onLostPointerCapture={handlePointerUp}
     >
       {/* Central Screen-Covering Look & Blank Space Zone (Pointer Events Auto) */}
       <div

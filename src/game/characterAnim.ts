@@ -15,6 +15,8 @@ export interface BotAnimInput {
   dead: boolean;
   deathProgress: number; // 0..1 fall progression
   deathVariant: BotDeathVariant;
+  dt?: number; // frame delta seconds for AnimationMixer playback
+  shooting?: boolean; // triggers Run_Shoot / Gun_Shoot clips
 }
 
 export interface BotAnimPose {

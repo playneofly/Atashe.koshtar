@@ -6,7 +6,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ArsenalItem } from '../game/arsenal';
 import { CharacterSkinDef, CosmeticSkinDef, KnifeDef } from '../game/cosmetics';
-import { FpsModelFactory } from '../game/models';
+import { loadCharacterGltf, onAnyCharacterGltfLoaded } from '../game/characterGltfLoader';
+import { BotRig, FpsModelFactory } from '../game/models';
 import { createFpsTextures, FpsTextures } from '../game/textures';
 import { hasWeaponFbxMapping, loadGunFbx, onAnyGunFbxLoaded } from '../game/gunFbxLoader';
 import { isSharedFbxResource } from '../game/gunSkinEffects';
@@ -34,6 +35,7 @@ interface FitBounds {
 interface CachedPreviewEntry {
   wrapper: THREE.Group;
   rig: WeaponRig | null;
+  botRig?: BotRig | null;
   fitBounds: FitBounds;
   isCharacter: boolean;
 }
@@ -204,6 +206,20 @@ class SharedPreviewRenderer {
     }
   }
 
+  public evictCharacters(): void {
+    for (const [k, entry] of Array.from(this.cache.entries())) {
+      if (k.startsWith('char|')) {
+        if (this.currentActive === entry.wrapper) {
+          this.holder.remove(entry.wrapper);
+          this.currentActive = null;
+        }
+        entry.botRig?.disposeGltf?.();
+        disposeObjectTree(entry.wrapper);
+        this.cache.delete(k);
+      }
+    }
+  }
+
   public getOrBuildEntry(
     item?: ArsenalItem,
     knife?: KnifeDef,
@@ -228,20 +244,25 @@ class SharedPreviewRenderer {
 
     let pivot: THREE.Object3D;
     let rig: WeaponRig | null = null;
+    let botRig: BotRig | null = null;
     let targetUnitSpan = 1.0;
     const isCharacter = Boolean(character);
 
     if (character) {
-      const botRig = this.models.createBotRig({
+      const charTeam = character.team ?? 'blue';
+      botRig = this.models.createBotRig({
         bodyColor: character.bodyColor,
         trimColor: character.trimColor,
-        team: 'blue',
+        team: charTeam,
         variant: character.id === 'char_cosmic' ? 3 : character.id === 'char_shadow' ? 2 : 0,
         charSkin: character,
       });
       botRig.hpBarBg.visible = false;
       botRig.shadow.visible = false;
-      botRig.setWeaponKind('rifle');
+      botRig.setEquippedWeapon(
+        character.id === 'char_cosmic' ? 'awp' : character.id === 'char_ronin' ? 'm4a1s' : 'ak47',
+        character.id === 'char_cosmic' ? 'awp_saturn' : character.id === 'char_ronin' ? 'm4a1s_ember_dragon' : null,
+      );
       botRig.applyAnim({
         horizSpeed: 0,
         strafeRatio: 0,
@@ -257,9 +278,10 @@ class SharedPreviewRenderer {
         dead: false,
         deathProgress: 0,
         deathVariant: 0,
+        dt: 0.016,
       });
       pivot = botRig.root;
-      targetUnitSpan = 0.92;
+      targetUnitSpan = 0.94;
     } else if (knife) {
       rig = buildKnifeRig(knife, this.textures, false, skin ?? null);
       pivot = rig.weaponPivot;
@@ -293,6 +315,7 @@ class SharedPreviewRenderer {
     const entry: CachedPreviewEntry = {
       wrapper,
       rig,
+      botRig,
       isCharacter,
       fitBounds: {
         width: _boundsSize.x,
@@ -308,6 +331,7 @@ class SharedPreviewRenderer {
       if (oldestKey) {
         const evicted = this.cache.get(oldestKey);
         if (evicted && evicted.wrapper !== this.currentActive) {
+          evicted.botRig?.disposeGltf?.();
           disposeObjectTree(evicted.wrapper);
           this.cache.delete(oldestKey);
         }
@@ -394,6 +418,26 @@ class SharedPreviewRenderer {
 
     if (entry.rig && opts.dt >= 0) {
       updateWeaponRigEffects(entry.rig, opts.elapsed, opts.dt);
+    }
+    if (entry.botRig && opts.dt > 0) {
+      entry.botRig.applyAnim({
+        horizSpeed: 0,
+        strafeRatio: 0,
+        forwardRatio: 0,
+        walkDist: 0,
+        time: opts.elapsed,
+        crouching: false,
+        airborne: false,
+        aiming: true,
+        aimPitch: 0,
+        reloadProgress: 0,
+        hitReact: 0,
+        dead: false,
+        deathProgress: 0,
+        deathVariant: 0,
+        dt: opts.dt,
+        shooting: false,
+      });
     }
 
     this.holder.rotation.set(opts.pitch, opts.yaw, 0);
@@ -564,28 +608,45 @@ export function WeaponPreview3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interactive]);
 
-  // Swap cached model instantly when selected item changes (and upgrade automatically when FBX finishes loading)
+  // Swap cached model instantly when selected item changes (and upgrade automatically when FBX/GLTF finishes loading)
   useEffect(() => {
     const shared = getSharedPreviewRenderer();
     if (!shared) return;
     if (item && hasWeaponFbxMapping(item.id)) {
       void loadGunFbx(item.id);
     }
+    if (character) {
+      void loadCharacterGltf(character.team === 'red' ? 'punk' : 'swat');
+    }
     const apply = () => {
       const entry = shared.getOrBuildEntry(item, knife, character, skin);
       stateRef.current.entry = entry;
-      stateRef.current.yaw = character ? 0.38 : 1.08;
+      stateRef.current.yaw = character ? 0.32 : 1.08;
       stateRef.current.pitch = character ? 0.04 : 0.08;
       stateRef.current.renderNow(0, 0);
     };
     apply();
-    if (!item) return;
-    return onAnyGunFbxLoaded((loadedId) => {
-      if (loadedId === item.id) {
-        shared.evictWeapon(loadedId);
-        apply();
-      }
-    });
+    const unsubGun = item
+      ? onAnyGunFbxLoaded((loadedId) => {
+          if (loadedId === item.id) {
+            shared.evictWeapon(loadedId);
+            apply();
+          }
+        })
+      : null;
+    const unsubChar = character
+      ? onAnyCharacterGltfLoaded((kind) => {
+          const wantKind = character.team === 'red' ? 'punk' : 'swat';
+          if (kind === wantKind) {
+            shared.evictCharacters();
+            apply();
+          }
+        })
+      : null;
+    return () => {
+      unsubGun?.();
+      unsubChar?.();
+    };
   }, [item, knife, character, skin]);
 
   const label = character?.nameFa ?? knife?.nameFa ?? item?.nameFa ?? 'پیش‌نمایش';

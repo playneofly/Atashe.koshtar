@@ -33,6 +33,7 @@ import {
   CosmeticSaveState,
   getCharacterDef,
   getDefaultCosmeticState,
+  getEffectiveCharacterSkinForTeam,
   getEquippedSkinForTarget,
   getKnifeDef,
   getMythicTracerColor,
@@ -40,6 +41,7 @@ import {
   SKIN_MAP,
   SkinTier,
 } from './cosmetics';
+import { onAnyCharacterGltfLoaded, prefetchCharacters } from './characterGltfLoader';
 import { buildKarvansaraVisuals, KarvansaraBuildResult } from './karvansaraVisuals';
 import { buildNightPortVisuals, NightPortBuildResult } from './nightPortVisuals';
 import { buildArenaMap, getMapCalloutFa } from './map';
@@ -539,10 +541,12 @@ export class FpsEngine {
   private titleHeroRig: BotRig | null = null;
   private titleHeroKey = '';
   private unsubGunFbx: (() => void) | null = null;
+  private unsubCharGltf: (() => void) | null = null;
   private titleBgColor = new THREE.Color(0x070d19);
   private titleFog = new THREE.Fog(0x070d19, 10, 30);
   private titleRingMat: THREE.MeshBasicMaterial | null = null;
   private fatalReported = false;
+  private consecutiveTickErrors = 0;
   private damageFlash = 0;
   private flashBlind = 0;
   private kills = 0;
@@ -1124,6 +1128,62 @@ export class FpsEngine {
       'p90',
     ]);
 
+    // Hot-swap lazy-loaded GLTF character models (Swat for blue/defender, Punk for red/attacker)
+    this.unsubCharGltf = onAnyCharacterGltfLoaded((kind) => {
+      if (this.disposed) return;
+      const targetTeam: TeamId = kind === 'swat' ? 'blue' : 'red';
+      this.titleHeroKey = '';
+      this.syncTitleHeroRig();
+
+      this.bots.forEach((b, idx) => {
+        if (b.team !== targetTeam || b.rig.isGltf) return;
+        const roster = b.team === 'blue' ? BLUE_BOT_ROSTER : RED_BOT_ROSTER;
+        const entry = roster[idx % roster.length];
+        const prevRig = b.rig;
+        const nextRig = this.models.createBotRig({
+          bodyColor: entry.bodyColor,
+          trimColor: entry.trimColor,
+          team: b.team,
+          variant: idx,
+        });
+        nextRig.root.position.set(b.x, b.y, b.z);
+        nextRig.bodyPivot.rotation.y = b.yaw;
+        nextRig.root.visible = this.mode !== 'title' && b.alive;
+        nextRig.hpBarBg.visible = prevRig.hpBarBg.visible;
+        nextRig.setCarryingBomb(b.id === this.bombCarrierId);
+        nextRig.setEquippedWeapon(b.weaponId, null);
+        this.scene.add(nextRig.root);
+        this.scene.remove(prevRig.root);
+        prevRig.disposeGltf?.();
+        this.disposeObject3DResources(prevRig.root);
+        b.rig = nextRig;
+      });
+
+      this.remotePlayers.forEach((rp) => {
+        if (rp.team !== targetTeam || rp.rig.isGltf) return;
+        const prevRig = rp.rig;
+        const effectiveChar = getEffectiveCharacterSkinForTeam(rp.characterId, rp.team);
+        const nextRig = this.models.createBotRig({
+          bodyColor: rp.team === 'blue' ? 0x2980b9 : 0xe55039,
+          trimColor: rp.team === 'blue' ? 0x4fc3f7 : 0xff7043,
+          team: rp.team,
+          variant: 0,
+          charSkin: effectiveChar,
+        });
+        nextRig.root.position.set(rp.x, rp.y, rp.z);
+        nextRig.bodyPivot.rotation.y = rp.yaw;
+        nextRig.root.visible = this.mode !== 'title' && rp.alive;
+        nextRig.hpBarBg.visible = false;
+        nextRig.setEquippedWeapon(rp.weaponId, rp.skinId);
+        this.scene.add(nextRig.root);
+        this.scene.remove(prevRig.root);
+        prevRig.disposeGltf?.();
+        this.disposeObject3DResources(prevRig.root);
+        rp.rig = nextRig;
+      });
+    });
+    prefetchCharacters();
+
     if (!this.isSoftwareGl) {
       try {
         this.renderer.compile(this.scene, this.camera);
@@ -1252,16 +1312,19 @@ export class FpsEngine {
         this.titleHeroRig.customWeaponMount.remove(this.titleHeroRig.customWeaponMount.children[0]);
       }
       this.titleShowcaseGroup.remove(this.titleHeroRig.root);
+      this.titleHeroRig.disposeGltf?.();
       this.disposeObject3DResources(this.titleHeroRig.root);
       this.titleHeroRig = null;
     }
 
     try {
       const charDef = getCharacterDef(charId);
+      // Showcase each character skin on its native team model (cosmic=red/Punk, ronin=blue/Swat)
+      const showcaseTeam: TeamId = charDef.team ?? 'blue';
       const rig = this.models.createBotRig({
         bodyColor: charDef.bodyColor,
         trimColor: charDef.trimColor,
-        team: 'blue',
+        team: showcaseTeam,
         variant: 0,
         charSkin: charDef,
       });
@@ -2419,6 +2482,8 @@ export class FpsEngine {
     this.disposed = true;
     this.unsubGunFbx?.();
     this.unsubGunFbx = null;
+    this.unsubCharGltf?.();
+    this.unsubCharGltf = null;
     if (this.resizeSettleTimer !== null) window.clearTimeout(this.resizeSettleTimer);
     if (this.isTimerFrame) window.clearTimeout(this.frameId);
     else cancelAnimationFrame(this.frameId);
@@ -2452,7 +2517,10 @@ export class FpsEngine {
     this.ownedMapTextures.length = 0;
     this.viewModelCache.forEach((rig) => this.disposeObject3DResources(rig.root));
     this.viewModelCache.clear();
-    this.bots.forEach((b) => this.disposeObject3DResources(b.rig.root));
+    this.bots.forEach((b) => {
+      b.rig.disposeGltf?.();
+      this.disposeObject3DResources(b.rig.root);
+    });
     this.disposeObject3DResources(this.bombMesh);
     this.disposeObject3DResources(this.explosionShockwave);
     this.disposeObject3DResources(this.explosionFireball);
@@ -2467,6 +2535,7 @@ export class FpsEngine {
         while (this.titleHeroRig.customWeaponMount.children.length > 0) {
           this.titleHeroRig.customWeaponMount.remove(this.titleHeroRig.customWeaponMount.children[0]);
         }
+        this.titleHeroRig.disposeGltf?.();
       }
       this.disposeObject3DResources(this.titleShowcaseGroup);
       this.titleShowcaseGroup = null;
@@ -2853,7 +2922,7 @@ export class FpsEngine {
     weaponId: string;
     money: number;
   }): RemotePlayerRig {
-    const charSkin = getCharacterDef(opts.characterId);
+    const charSkin = getEffectiveCharacterSkinForTeam(opts.characterId, opts.team);
     const rig = this.models.createBotRig({
       bodyColor: opts.team === 'blue' ? 0x2980b9 : 0xe55039,
       trimColor: opts.team === 'blue' ? 0x4fc3f7 : 0xff7043,
@@ -3225,6 +3294,8 @@ export class FpsEngine {
         dead: !rp.alive,
         deathProgress: rp.alive ? 0 : 1,
         deathVariant: 0,
+        dt,
+        shooting: rp.muzzleTimer > 0,
       });
     }
   }
@@ -4189,6 +4260,8 @@ export class FpsEngine {
           dead: !rp.alive,
           deathProgress: rp.alive ? 0 : 1,
           deathVariant: 0,
+          dt,
+          shooting: rp.muzzleTimer > 0,
         });
       }
       rp.muzzleTimer = Math.max(0, rp.muzzleTimer - dt);
@@ -4232,6 +4305,8 @@ export class FpsEngine {
         dead: !b.alive,
         deathProgress: b.alive ? 0 : 1,
         deathVariant: b.deathVariant,
+        dt,
+        shooting: b.muzzleTimer > 0,
       });
     }
   }
@@ -4664,6 +4739,8 @@ export class FpsEngine {
             dead: false,
             deathProgress: 0,
             deathVariant: 0,
+            dt,
+            shooting: false,
           });
         }
       } else if (this.mode === 'playing') {
@@ -4690,10 +4767,16 @@ export class FpsEngine {
         this.hudTimer = 0;
         this.emitHud(false);
       }
+      this.consecutiveTickErrors = 0;
       this.scheduleNextFrame();
     } catch (err) {
+      this.consecutiveTickErrors += 1;
       const msg = err instanceof Error ? err.message : String(err);
       console.error('FpsEngine tick error:', err);
+      if (this.consecutiveTickErrors < 4 && !this.disposed) {
+        this.scheduleNextFrame();
+        return;
+      }
       if (!this.fatalReported) {
         this.fatalReported = true;
         this.onFatalError?.(msg || 'خطای غیرمنتظره در موتور سه‌بعدی بازی');
@@ -6411,6 +6494,7 @@ export class FpsEngine {
       if (b.flashTimer > 0) {
         b.flashTimer -= dt;
         const on = b.flashTimer > 0;
+        b.rig.setHitFlash?.(on);
         for (const m of b.rig.flashMeshes) {
           const mat = m.material as THREE.MeshToonMaterial;
           mat.emissive.setHex(on ? 0xffffff : 0x000000);
@@ -6890,6 +6974,8 @@ export class FpsEngine {
         dead: false,
         deathProgress: 0,
         deathVariant: b.deathVariant,
+        dt,
+        shooting: b.muzzleTimer > 0,
       });
 
       b.rig.root.position.set(b.x, b.y, b.z);

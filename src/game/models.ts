@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { ARSENAL_MAP } from './arsenal';
 import { BotAnimInput, computeBotAnimPose } from './characterAnim';
-import { CharacterSkinDef, KNIFE_MAP, SKIN_MAP } from './cosmetics';
+import { getCachedCharacterGltf, instantiateCharacterGltf, loadCharacterGltf } from './characterGltfLoader';
+import { applyCharacterSkinEffects } from './characterSkinEffects';
+import { CHARACTER_MAP, CharacterSkinDef, KNIFE_MAP, SKIN_MAP } from './cosmetics';
 import { FpsTextures } from './textures';
 import { buildKnifeRig, buildWeaponRig } from './weaponBuilder';
 import { beveledBoxGeo, extrudeSideProfile, hollowBarrelGeometry } from './weaponParts';
@@ -192,6 +194,10 @@ export interface BotRig {
   setCarryingBomb: (carrying: boolean) => void;
   updateCarrierBombBlink: (timeSec: number) => void;
   applyAnim: (input: BotAnimInput) => void;
+  isGltf?: boolean;
+  setHitFlash?: (on: boolean) => void;
+  updateEffects?: (timeSec: number, dt: number) => void;
+  disposeGltf?: () => void;
 }
 
 export function buildSmoothOutlineGeometry(source: THREE.BufferGeometry, thickness: number): THREE.BufferGeometry {
@@ -444,14 +450,30 @@ export class FpsModelFactory {
 
     const { team, variant } = opts;
     const isBlue = team === 'blue';
+    // Enforce team restriction: locked skins fall back to default team character
+    const cs =
+      opts.charSkin && (!opts.charSkin.team || opts.charSkin.team === team)
+        ? opts.charSkin
+        : opts.charSkin?.team
+          ? CHARACTER_MAP.char_classic
+          : opts.charSkin ?? null;
+
+    // Prefer lazy-loaded GLTF character model (Swat for blue/defender, Punk for red/attacker)
+    const gltfKind = isBlue ? 'swat' : 'punk';
+    const cachedGltf = getCachedCharacterGltf(gltfKind);
+    if (cachedGltf) {
+      return this.buildGltfBotRig(cachedGltf, team, cs);
+    }
+    // Trigger background load; engine & previews hot-swap once ready
+    void loadCharacterGltf(gltfKind);
+
     const root = new THREE.Group();
     const bodyPivot = new THREE.Group();
     root.add(bodyPivot);
     const flashMeshes: THREE.Mesh[] = [];
     const highDetailNodes: THREE.Object3D[] = [];
 
-    // Distinct cohesive two-team outfits + skin tone variation (or custom CharacterSkinDef!)
-    const cs = opts.charSkin ?? null;
+    // Distinct cohesive two-team outfits + skin tone variation (procedural fallback while GLTF loads)
     const uniformColor = cs
       ? cs.bodyColor
       : isBlue
@@ -973,6 +995,224 @@ export class FpsModelFactory {
       setCarryingBomb,
       updateCarrierBombBlink,
       applyAnim,
+    };
+  }
+
+  private buildGltfBotRig(
+    cached: NonNullable<ReturnType<typeof getCachedCharacterGltf>>,
+    team: 'blue' | 'red',
+    charSkin: CharacterSkinDef | null,
+  ): BotRig {
+    const isBlue = team === 'blue';
+    const root = new THREE.Group();
+    const bodyPivot = new THREE.Group();
+    root.add(bodyPivot);
+
+    const inst = instantiateCharacterGltf(cached);
+    bodyPivot.add(inst.wrapper);
+
+    const skinRuntime = applyCharacterSkinEffects(inst, team, charSkin);
+
+    // Weapon mount attached directly to the calibrated Wrist.R bone anchor
+    const gunGroup = new THREE.Group();
+    inst.weaponAnchor.add(gunGroup);
+    const customWeaponMount = new THREE.Group();
+    customWeaponMount.visible = false;
+    gunGroup.add(customWeaponMount);
+
+    const gunMat = this.toon(0x2b303a).clone();
+    const woodMat = this.toon(0x7c4824).clone();
+    const accentMat = this.toon(charSkin?.trimColor ?? (isBlue ? 0x4fc3f7 : 0xff7043)).clone();
+    const weaponMeshes = this.buildBotWeaponMeshes(gunMat, woodMat, accentMat);
+    Object.values(weaponMeshes).forEach((w) => {
+      w.visible = false;
+      gunGroup.add(w);
+    });
+    weaponMeshes.rifle.visible = true;
+
+    const flashMat = new THREE.SpriteMaterial({
+      map: this.textures.muzzleFlashTex,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      color: 0xffe48f,
+    });
+    const gunFlash = new THREE.Sprite(flashMat);
+    gunFlash.scale.set(0.68, 0.68, 1);
+    gunFlash.position.set(0, 0.04, -0.74);
+    gunFlash.visible = false;
+    gunGroup.add(gunFlash);
+
+    // Bomb carrier backpack attached to Chest bone when available
+    const carrierBombGroup = new THREE.Group();
+    carrierBombGroup.position.set(0, 0.02, -0.17);
+    const c4Body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.16, 0.1),
+      new THREE.MeshStandardMaterial({ color: 0x3a4a30, roughness: 0.7 }),
+    );
+    const c4LedMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b });
+    const c4Led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), c4LedMat);
+    c4Led.position.set(0, 0.04, -0.055);
+    const c4LedGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.textures.muzzleFlashTex,
+        color: 0xff2b2b,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    c4LedGlow.scale.set(0.18, 0.18, 1);
+    c4LedGlow.position.set(0, 0.04, -0.065);
+    carrierBombGroup.add(c4Body, c4Led, c4LedGlow);
+    carrierBombGroup.visible = false;
+    (inst.bones.chest ?? bodyPivot).add(carrierBombGroup);
+
+    // Spawn shield bubble
+    const shieldDome = new THREE.Mesh(
+      new THREE.SphereGeometry(1.12, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.28, wireframe: true }),
+    );
+    shieldDome.position.y = 0.95;
+    shieldDome.visible = false;
+    root.add(shieldDome);
+
+    // Compact billboard HP bar
+    const hpBarBg = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.02, 0.15),
+      new THREE.MeshBasicMaterial({ color: INK_COLOR, side: THREE.DoubleSide }),
+    );
+    hpBarBg.position.set(0, 2.18, 0);
+    const hpBarFill = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.94, 0.09),
+      new THREE.MeshBasicMaterial({ color: isBlue ? 0x2ed573 : 0xff4757, side: THREE.DoubleSide }),
+    );
+    hpBarFill.position.set(0, 0, 0.01);
+    hpBarBg.add(hpBarFill);
+    hpBarBg.visible = false;
+    root.add(hpBarBg);
+
+    // Grounded contact shadow disc
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), this.shadowMat);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.022;
+    root.add(shadow);
+
+    const dummyPivot = new THREE.Group();
+    const dummyHead = (inst.bones.head as THREE.Group) ?? dummyPivot;
+    let lastLodLow = false;
+    let activeWeapon: BotWeaponVisualKind = 'rifle';
+    let activeWeaponKey = '';
+    let usingCustomWeapon = false;
+    let lastAnimTime = 0;
+
+    const setLod = (lowDetail: boolean) => {
+      if (lowDetail === lastLodLow) return;
+      lastLodLow = lowDetail;
+      skinRuntime.setHighDetail(!lowDetail);
+    };
+
+    const setWeaponKind = (kind: BotWeaponVisualKind) => {
+      if (!usingCustomWeapon && kind === activeWeapon) return;
+      usingCustomWeapon = false;
+      customWeaponMount.visible = false;
+      weaponMeshes[activeWeapon].visible = false;
+      activeWeapon = kind;
+      weaponMeshes[kind].visible = true;
+      gunFlash.position.z =
+        kind === 'sniper' ? -0.94 : kind === 'pistol' ? -0.34 : kind === 'knife' ? -0.3 : kind === 'grenade' || kind === 'bomb' ? -0.18 : -0.74;
+    };
+
+    const setEquippedWeapon = (weaponId: string, skinId?: string | null) => {
+      const nextKey = `${weaponId}|${skinId ?? ''}|v${tpWeaponCacheVersion}`;
+      if (nextKey === activeWeaponKey) return;
+      activeWeaponKey = nextKey;
+
+      const tpl = getOrBuildTpWeaponTemplate(weaponId, skinId, this.textures);
+      if (!tpl) {
+        const fallbackKind = inferVisualKindFromWeaponId(weaponId);
+        usingCustomWeapon = false;
+        customWeaponMount.visible = false;
+        weaponMeshes[activeWeapon].visible = false;
+        activeWeapon = fallbackKind;
+        weaponMeshes[fallbackKind].visible = true;
+        gunFlash.position.z = fallbackKind === 'bomb' || fallbackKind === 'grenade' ? -0.18 : -0.68;
+        return;
+      }
+
+      while (customWeaponMount.children.length > 0) {
+        customWeaponMount.remove(customWeaponMount.children[0]);
+      }
+      customWeaponMount.add(tpl.group.clone(true));
+      weaponMeshes[activeWeapon].visible = false;
+      activeWeapon = tpl.kind;
+      usingCustomWeapon = true;
+      customWeaponMount.visible = true;
+      gunFlash.position.copy(tpl.muzzlePos);
+    };
+
+    const setCarryingBomb = (carrying: boolean) => {
+      carrierBombGroup.visible = carrying;
+    };
+
+    const updateCarrierBombBlink = (timeSec: number) => {
+      if (!carrierBombGroup.visible) return;
+      const on = Math.sin(timeSec * 8.5) > 0;
+      c4LedMat.color.setHex(on ? 0xff2b2b : 0x551111);
+      c4LedGlow.visible = on;
+    };
+
+    const applyAnim = (input: BotAnimInput) => {
+      const dt =
+        typeof input.dt === 'number' && Number.isFinite(input.dt)
+          ? input.dt
+          : Math.min(0.08, Math.max(0, input.time - lastAnimTime));
+      lastAnimTime = input.time;
+      inst.applyAnim(input);
+      skinRuntime.update(input.time, dt);
+    };
+
+    return {
+      root,
+      bodyPivot,
+      hipsPivot: (inst.bones.hips as THREE.Group) ?? dummyPivot,
+      spinePivot: (inst.bones.chest as THREE.Group) ?? dummyPivot,
+      headGroup: dummyHead,
+      legL: (inst.bones.upperLegL as THREE.Group) ?? dummyPivot,
+      kneeL: (inst.bones.lowerLegL as THREE.Group) ?? dummyPivot,
+      ankleL: (inst.bones.footL as THREE.Group) ?? dummyPivot,
+      legR: (inst.bones.upperLegR as THREE.Group) ?? dummyPivot,
+      kneeR: (inst.bones.lowerLegR as THREE.Group) ?? dummyPivot,
+      ankleR: (inst.bones.footR as THREE.Group) ?? dummyPivot,
+      armR: (inst.bones.upperArmR as THREE.Group) ?? dummyPivot,
+      elbowR: (inst.bones.lowerArmR as THREE.Group) ?? dummyPivot,
+      armL: (inst.bones.upperArmL as THREE.Group) ?? dummyPivot,
+      elbowL: (inst.bones.lowerArmL as THREE.Group) ?? dummyPivot,
+      gunGroup,
+      gunFlash,
+      flashMeshes: [],
+      highDetailNodes: [],
+      weaponMeshes,
+      hpBarBg,
+      hpBarFill,
+      shadow,
+      shieldDome,
+      carrierBombGroup,
+      customWeaponMount,
+      setLod,
+      setWeaponKind,
+      setEquippedWeapon,
+      setCarryingBomb,
+      updateCarrierBombBlink,
+      applyAnim,
+      isGltf: true,
+      setHitFlash: (on: boolean) => inst.setFlash(on),
+      updateEffects: (timeSec: number, dt: number) => skinRuntime.update(timeSec, dt),
+      disposeGltf: () => {
+        skinRuntime.dispose();
+        inst.dispose();
+      },
     };
   }
 }

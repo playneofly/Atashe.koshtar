@@ -1276,5 +1276,5 @@ export function attachSculptedSkinToFbx(
  */
 export function isSharedFbxResource(res: { userData?: Record<string, unknown> } | null | undefined): boolean {
   if (!res?.userData) return false;
-  return Boolean(res.userData.sharedFbx || res.userData.sharedSkin);
+  return Boolean(res.userData.sharedFbx || res.userData.sharedSkin || res.userData.sharedGltf);
 }

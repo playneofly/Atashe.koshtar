@@ -74,6 +74,7 @@ export interface CharacterSkinDef {
   visorColor: number;
   unlockCoins: number;
   drawOnly?: boolean;
+  team?: 'blue' | 'red'; // undefined = usable on either team; locked skins fall back to default on the opposite team
 }
 
 export interface GalaxyDrawSlot {
@@ -249,21 +250,22 @@ export const CHARACTER_SKINS: CharacterSkinDef[] = [
   {
     id: 'char_ronin',
     nameFa: 'رونین آتشین',
-    descFa: 'سامورایی زره‌پوش با نشان اژدهای آتشین (جایزه قرعه‌کشی اژدهای آتشین)',
-    tier: 'epic',
-    bodyColor: 0x8b0000,
-    trimColor: 0xff9f43,
-    vestColor: 0x1f0a0a,
-    sleeveColor: 0x5a1818,
+    descFa: 'مدافع زره‌پوش اژدهای آتشین با شاخ، فلس اژدها و شکاف‌های گدازه‌ای (جایزه قرعه‌کشی اژدهای آتشین)',
+    tier: 'mythic',
+    bodyColor: 0x261214,
+    trimColor: 0x38bdf8,
+    vestColor: 0x1a0c0e,
+    sleeveColor: 0x1f2b3d,
     gloveColor: 0x140606,
-    visorColor: 0xff5252,
+    visorColor: 0xff5722,
     unlockCoins: 0,
     drawOnly: true,
+    team: 'blue',
   },
   {
     id: 'char_classic',
     nameFa: 'سرباز آبی کلاسیک',
-    descFa: 'لباس تاکتیکی استاندارد یگان ویژه آبی',
+    descFa: 'لباس تاکتیکی استاندارد یگان ویژه (مدافع: SWAT / مهاجم: Punk)',
     tier: 'default',
     bodyColor: 0x2980b9,
     trimColor: 0x74b9ff,
@@ -302,16 +304,17 @@ export const CHARACTER_SKINS: CharacterSkinDef[] = [
   {
     id: 'char_cosmic',
     nameFa: 'فرمانده کهکشانی',
-    descFa: 'زره بنفش کیهانی و کلاه درخشان (جایزه قرعه‌کشی کهکشانی)',
-    tier: 'epic',
-    bodyColor: 0x5b2c6f,
-    trimColor: 0xffd54f,
-    vestColor: 0x2c1654,
-    sleeveColor: 0x6c3483,
-    gloveColor: 0x1f1235,
-    visorColor: 0x00e5ff,
+    descFa: 'مهاجم بنفش کیهانی با نقاب ستاره‌ای، شنل سحابی و ذرات چرخان (جایزه قرعه‌کشی کهکشانی)',
+    tier: 'mythic',
+    bodyColor: 0x4c1d95,
+    trimColor: 0xff5a5f,
+    vestColor: 0x1e1038,
+    sleeveColor: 0x6b21a8,
+    gloveColor: 0x140a24,
+    visorColor: 0xc084fc,
     unlockCoins: 0,
     drawOnly: true,
+    team: 'red',
   },
 ];
 
@@ -382,15 +385,16 @@ export const COSMETIC_SKINS: CosmeticSkinDef[] = [
     targetId: 'char_cosmic',
     nameFa: 'فرمانده کهکشانی',
     codeName: 'Cosmic Commander',
-    tier: 'epic',
-    primaryColor: 0x5b2c6f,
-    secondaryColor: 0x2c1654,
-    accentColor: 0xffd54f,
-    emissiveColor: 0x9b59b6,
-    emissiveIntensity: 0.25,
-    metalness: 0.55,
-    roughness: 0.35,
+    tier: 'mythic',
+    primaryColor: 0x4c1d95,
+    secondaryColor: 0x1e1038,
+    accentColor: 0xff5a5f,
+    emissiveColor: 0xa855f7,
+    emissiveIntensity: 0.65,
+    metalness: 0.72,
+    roughness: 0.24,
     pattern: 'nebula',
+    purpleAura: true,
     drawOnly: true,
   },
   {
@@ -719,15 +723,17 @@ export const COSMETIC_SKINS: CosmeticSkinDef[] = [
     targetId: 'char_ronin',
     nameFa: 'رونین آتشین',
     codeName: 'Ronin',
-    tier: 'epic',
-    primaryColor: 0x8b0000,
-    secondaryColor: 0x1f0a0a,
-    accentColor: 0xff9f43,
-    emissiveColor: 0xff5252,
-    emissiveIntensity: 0.28,
-    metalness: 0.58,
-    roughness: 0.36,
+    tier: 'mythic',
+    primaryColor: 0x261214,
+    secondaryColor: 0x140a0c,
+    accentColor: 0xff6b2b,
+    emissiveColor: 0xff4500,
+    emissiveIntensity: 0.7,
+    metalness: 0.76,
+    roughness: 0.24,
     pattern: 'dragon',
+    emberDragon: true,
+    emberParticles: true,
     drawPool: 'ember_dragon',
     drawOnly: true,
   },
@@ -840,7 +846,7 @@ export const GALAXY_DRAW_POOL: GalaxyDrawSlot[] = [
   { slotIndex: 0, skinId: 'awp_saturn', weight: 1, tier: 'mythic' },
   { slotIndex: 1, skinId: 'usps_starlight', weight: 3, tier: 'legendary' },
   { slotIndex: 2, skinId: 'knife_karambit_galaxy', weight: 4, tier: 'legendary' },
-  { slotIndex: 3, skinId: 'skin_char_cosmic', weight: 8, tier: 'epic' },
+  { slotIndex: 3, skinId: 'skin_char_cosmic', weight: 8, tier: 'mythic' },
   { slotIndex: 4, skinId: 'ak47_nebula', weight: 10, tier: 'epic' },
   { slotIndex: 5, skinId: 'm4a1s_meteor', weight: 12, tier: 'epic' },
   { slotIndex: 6, skinId: 'deagle_eclipse', weight: 14, tier: 'epic' },
@@ -856,7 +862,7 @@ export const EMBER_DRAGON_DRAW_POOL: GalaxyDrawSlot[] = [
   { slotIndex: 1, skinId: 'deagle_phoenix', weight: 3, tier: 'legendary' },
   { slotIndex: 2, skinId: 'knife_katana_magma', weight: 3, tier: 'legendary' },
   { slotIndex: 3, skinId: 'ak47_lava', weight: 9, tier: 'epic' },
-  { slotIndex: 4, skinId: 'skin_char_ronin', weight: 9, tier: 'epic' },
+  { slotIndex: 4, skinId: 'skin_char_ronin', weight: 9, tier: 'mythic' },
   { slotIndex: 5, skinId: 'smoke_fire', weight: 9, tier: 'epic' },
   { slotIndex: 6, skinId: 'mp7_ember', weight: 16.5, tier: 'uncommon' },
   { slotIndex: 7, skinId: 'glock18_ember', weight: 16.5, tier: 'uncommon' },
@@ -1194,6 +1200,21 @@ export function getKnifeDef(knifeId: string): KnifeDef {
 
 export function getCharacterDef(charId: string): CharacterSkinDef {
   return CHARACTER_MAP[charId] ?? CHARACTER_MAP.char_classic;
+}
+
+/**
+ * Returns the character skin if allowed on the given team; otherwise falls back to the
+ * default team character (`char_classic` -> Swat for blue/defender, Punk for red/attacker).
+ */
+export function getEffectiveCharacterSkinForTeam(
+  charId: string,
+  team: 'blue' | 'red',
+): CharacterSkinDef {
+  const def = getCharacterDef(charId);
+  if (def.team && def.team !== team) {
+    return CHARACTER_MAP.char_classic;
+  }
+  return def;
 }
 
 export function getSkinsForTarget(targetId: string): CosmeticSkinDef[] {
