@@ -105,6 +105,13 @@ export interface AuthErrorContext {
   isGoogleEmail?: boolean;
 }
 
+function withPhoneCode(msg: string, code: string, context?: AuthErrorContext): string {
+  if (context?.mode === 'phone' && code) {
+    return `${msg} (${code})`;
+  }
+  return msg;
+}
+
 export function mapFirebaseAuthErrorFa(err: unknown, context?: AuthErrorContext): string {
   const code =
     err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
@@ -125,23 +132,68 @@ export function mapFirebaseAuthErrorFa(err: unknown, context?: AuthErrorContext)
 
   switch (code) {
     case 'auth/invalid-phone-number':
-      return 'شماره موبایل نامعتبر است. لطفاً شماره را با فرمت بین‌المللی (مثل +989123456789) وارد کنید.';
+      return withPhoneCode(
+        'شماره موبایل نامعتبر است. لطفاً شماره ۱۰ رقمی را بدون صفر اول وارد کنید (مثل 9123456789).',
+        code,
+        context,
+      );
     case 'auth/missing-phone-number':
-      return 'لطفاً شماره موبایل خود را وارد کنید.';
+      return withPhoneCode('لطفاً شماره موبایل خود را وارد کنید.', code, context);
     case 'auth/invalid-verification-code':
-      return 'کد تأیید وارد شده اشتباه است. لطفاً دوباره بررسی کنید.';
+      return withPhoneCode('کد تأیید وارد شده اشتباه است. لطفاً دوباره بررسی کنید.', code, context);
     case 'auth/missing-verification-code':
-      return 'لطفاً کد تأیید پیامک‌شده را وارد کنید.';
+      return withPhoneCode('لطفاً کد تأیید پیامک‌شده را وارد کنید.', code, context);
     case 'auth/code-expired':
-      return 'مهلت استفاده از کد تأیید تمام شده است. لطفاً دوباره درخواست ارسال کد بدهید.';
+    case 'auth/session-expired':
+      return withPhoneCode(
+        'مهلت استفاده از کد تأیید تمام شده است. لطفاً دوباره درخواست ارسال کد بدهید.',
+        code,
+        context,
+      );
     case 'auth/captcha-check-failed':
-      return 'تأیید امنیتی reCAPTCHA انجام نشد. لطفاً دوباره تلاش کنید.';
+      return withPhoneCode(
+        'تأیید امنیتی reCAPTCHA انجام نشد. دامنه را در Authorized Domains بررسی کنید و دوباره تلاش کنید.',
+        code,
+        context,
+      );
+    case 'auth/invalid-app-credential':
+      return withPhoneCode(
+        'اعتبارنامه امنیتی reCAPTCHA/برنامه نامعتبر است. دامنه را در Firebase Authentication بررسی کنید.',
+        code,
+        context,
+      );
+    case 'auth/missing-client-identifier':
+      return withPhoneCode(
+        'تأیید امنیتی reCAPTCHA بارگذاری نشد. صفحه را تازه‌سازی کرده و دوباره تلاش کنید.',
+        code,
+        context,
+      );
+    case 'auth/app-not-authorized':
+      return withPhoneCode(
+        'این دامنه یا کلید API مجاز به ارسال پیامک در Firebase نیست.',
+        code,
+        context,
+      );
+    case 'auth/billing-not-enabled':
+      return withPhoneCode(
+        'برای ارسال پیامک واقعی در Firebase باید طرح Blaze (صورتحساب) فعال باشد.',
+        code,
+        context,
+      );
     case 'auth/quota-exceeded':
-      return 'سهمیه ارسال پیامک در سرویس احراز هویت به پایان رسیده است. لطفاً از ورود با گوگل یا ایمیل استفاده کنید.';
+      return withPhoneCode(
+        'سهمیه ارسال پیامک در Firebase به پایان رسیده است. لطفاً از ورود با گوگل یا ایمیل استفاده کنید.',
+        code,
+        context,
+      );
     case 'auth/credential-already-in-use':
-      return 'این شماره موبایل یا حساب قبلاً به حساب کاربری دیگری متصل شده است.';
+      return withPhoneCode(
+        'این شماره موبایل یا حساب قبلاً به حساب کاربری دیگری متصل شده است.',
+        code,
+        context,
+      );
     case 'auth/provider-already-linked':
-      return 'این روش ورود قبلاً به حساب شما متصل شده است.';
+      return withPhoneCode('این روش ورود قبلاً به حساب شما متصل شده است.', code, context);
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
       return 'ایمیل یا رمز عبور اشتباه است. اگر قبلاً با گوگل ثبت‌نام کرده‌اید، از دکمه «ورود با گوگل» استفاده کنید.';
@@ -165,12 +217,22 @@ export function mapFirebaseAuthErrorFa(err: unknown, context?: AuthErrorContext)
       return 'درخواست قبلی ورود لغو شد. لطفاً دوباره روی دکمه «ورود با گوگل» بزنید.';
     case 'auth/network-request-failed':
     case 'auth/timeout':
-      return 'اتصال به اینترنت برقرار نشد. می‌توانید بدون نیاز به اینترنت در حالت مهمان/آفلاین بازی کنید.';
+      return withPhoneCode(
+        context?.mode === 'phone'
+          ? 'اتصال به سرور احراز هویت برقرار نشد. اینترنت را بررسی کنید.'
+          : 'اتصال به اینترنت برقرار نشد. می‌توانید بدون نیاز به اینترنت در حالت مهمان/آفلاین بازی کنید.',
+        code,
+        context,
+      );
     case 'auth/unauthorized-domain':
-      return 'این دامنه در تنظیمات Firebase Authentication مجاز نیست.';
+      return withPhoneCode('این دامنه در تنظیمات Firebase Authentication مجاز نیست.', code, context);
     case 'auth/operation-not-allowed':
       if (context?.mode === 'phone') {
-        return 'ورود با شماره موبایل در تنظیمات Firebase Authentication فعال نیست.';
+        return withPhoneCode(
+          'ورود با شماره موبایل یا ارسال پیامک به کشور +98 در Firebase Authentication فعال/مجاز نیست.',
+          code,
+          context,
+        );
       }
       return context?.mode === 'google'
         ? 'ورود با گوگل در تنظیمات فعال نیست.'
@@ -178,11 +240,19 @@ export function mapFirebaseAuthErrorFa(err: unknown, context?: AuthErrorContext)
     case 'auth/account-exists-with-different-credential':
       return 'این ایمیل قبلاً با حساب گوگل ثبت شده است. لطفاً با دکمه «ورود با گوگل» وارد شوید.';
     case 'auth/user-disabled':
-      return 'این حساب کاربری غیرفعال شده است.';
+      return withPhoneCode('این حساب کاربری غیرفعال شده است.', code, context);
     case 'auth/too-many-requests':
-      return 'تعداد تلاش‌ها زیاد بوده است. لطفاً چند دقیقه صبر کنید و دوباره امتحان کنید.';
+      return withPhoneCode(
+        'تعداد تلاش‌ها زیاد بوده است. لطفاً چند دقیقه صبر کنید و دوباره امتحان کنید.',
+        code,
+        context,
+      );
     case 'auth/internal-error':
-      return 'خطای داخلی در سرور احراز هویت. لطفاً اتصال اینترنت خود را بررسی کنید.';
+      return withPhoneCode(
+        'خطای داخلی در سرور احراز هویت. لطفاً اتصال اینترنت خود را بررسی کنید.',
+        code,
+        context,
+      );
     default:
       if (context?.mode === 'phone') {
         return code
