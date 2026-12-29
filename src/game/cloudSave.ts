@@ -1,9 +1,15 @@
+import { doc, getDoc, onSnapshot, runTransaction } from 'firebase/firestore';
 import { AppAuthUser, reconcileCloudAndLocal, withTimeout } from './authHelpers';
+import { cfGetUserData, cfMe, cfSaveUserData, hasCfSessionToken, isCfApiHost, isCfUserUid } from './cfApi';
 import { GAME_CONFIG } from './config';
 import { CosmeticSaveState, DailyMissionProgress, normalizePromoCode, sanitizeCosmeticState } from './cosmetics';
 import { getFirebaseDb } from './firebase';
 import { getEmptyProfile } from './settings';
 import { ProfileStats } from './types';
+
+function isCfUser(uid: string | null | undefined): boolean {
+  return isCfUserUid(uid) || (isCfApiHost() && hasCfSessionToken());
+}
 
 export interface CloudUserDoc {
   uid: string;
@@ -42,6 +48,12 @@ export interface BanStatusInfo {
   bannedAt: number | null;
 }
 
+export interface SubscriptionStatusInfo {
+  isSubscribed: boolean;
+  subExpiresAtMs: number | null;
+  daysLeft: number;
+}
+
 export interface HydratedUserData {
   profile: ProfileStats;
   cosmetics: CosmeticSaveState;
@@ -53,79 +65,113 @@ export interface HydratedUserData {
   shouldUpload: boolean;
 }
 
+export interface OnlineRedeemResult {
+  ok: boolean;
+  reward: number;
+  nextCoins: number;
+  updatedAt: number;
+  messageFa: string;
+}
+
+export class PromoRedeemValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PromoRedeemValidationError';
+  }
+}
+
+function clampNonNegInt(value: unknown, fallback = 0): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  return Math.floor(num);
+}
+
+function mapFirestoreErrorFa(err: unknown): string {
+  const code = String((err as { code?: string })?.code ?? '').toLowerCase();
+  if (code.includes('permission-denied')) {
+    return 'دسترسی به ذخیره ابری مجاز نیست.';
+  }
+  if (
+    code.includes('unavailable') ||
+    code.includes('failed-precondition') ||
+    code.includes('auth/timeout') ||
+    code.includes('deadline-exceeded')
+  ) {
+    return 'ارتباط با سرور ذخیره ابری برقرار نشد. لطفاً دوباره تلاش کنید.';
+  }
+  return 'خطا در همگام‌سازی اطلاعات حساب. لطفاً دوباره تلاش کنید.';
+}
+
 export function buildCloudPayload(params: {
-  uid: string;
-  displayName: string;
-  photoURL: string | null;
-  email: string | null;
+  user: AppAuthUser;
   profile: ProfileStats;
   cosmetics: CosmeticSaveState;
   favoriteLoadoutId: string;
-  createdAt?: number;
   updatedAt?: number;
   lastSeenAt?: number;
+  createdAt?: number;
 }): CloudUserDoc {
-  const cleanCosmetics = sanitizeCosmeticState(params.cosmetics);
-  const { coins, ...restStats } = params.profile;
-  const safeCoins = Math.max(0, Math.floor(Number(coins) || 0));
-  const resolvedUpdatedAt =
-    typeof params.updatedAt === 'number' && Number.isFinite(params.updatedAt) ? params.updatedAt : Date.now();
-  const resolvedLastSeenAt =
-    typeof params.lastSeenAt === 'number' && Number.isFinite(params.lastSeenAt)
-      ? params.lastSeenAt
-      : resolvedUpdatedAt;
+  const { user, profile, cosmetics, favoriteLoadoutId } = params;
+  const now = Date.now();
+  const cleanCos = sanitizeCosmeticState(cosmetics);
+  const safeCoins = clampNonNegInt(profile.coins, 0);
+  const { coins: _ignoredCoins, ...restStats } = profile;
 
-  const payload: CloudUserDoc = {
-    uid: params.uid,
-    displayName: (params.displayName || 'بازیکن').slice(0, 64),
-    photoURL: params.photoURL ?? null,
-    email: params.email ?? null,
-    coins: safeCoins,
-    skins: {
-      ownedSkinIds: cleanCosmetics.ownedSkinIds,
-      ownedKnifeIds: cleanCosmetics.ownedKnifeIds,
-      ownedCharacterIds: cleanCosmetics.ownedCharacterIds,
-      equippedSkins: cleanCosmetics.equippedSkins,
-      luckyDrawWonIds: cleanCosmetics.luckyDrawWonIds,
-      luckyDraw2WonIds: cleanCosmetics.luckyDraw2WonIds,
-    },
-    loadout: {
-      favoriteLoadoutId: params.favoriteLoadoutId || 'ak47',
-      equippedKnifeId: cleanCosmetics.equippedKnifeId,
-      equippedCharacterId: cleanCosmetics.equippedCharacterId,
-      equippedCharacterIdBlue: cleanCosmetics.equippedCharacterIdBlue,
-      equippedCharacterIdRed: cleanCosmetics.equippedCharacterIdRed,
-      lobbyCharacterTeam: cleanCosmetics.lobbyCharacterTeam,
-    },
-    stats: {
-      matchesPlayed: Math.max(0, Math.floor(Number(restStats.matchesPlayed) || 0)),
-      matchesWon: Math.max(0, Math.floor(Number(restStats.matchesWon) || 0)),
-      roundsWon: Math.max(0, Math.floor(Number(restStats.roundsWon) || 0)),
-      kills: Math.max(0, Math.floor(Number(restStats.kills) || 0)),
-      deaths: Math.max(0, Math.floor(Number(restStats.deaths) || 0)),
-      headshots: Math.max(0, Math.floor(Number(restStats.headshots) || 0)),
-      shotsFired: Math.max(0, Math.floor(Number(restStats.shotsFired) || 0)),
-      shotsHit: Math.max(0, Math.floor(Number(restStats.shotsHit) || 0)),
-      moneyEarned: Math.max(0, Math.floor(Number(restStats.moneyEarned) || 0)),
-      killsByWeapon:
-        restStats.killsByWeapon && typeof restStats.killsByWeapon === 'object'
-          ? { ...restStats.killsByWeapon }
-          : {},
-    },
-    dailyMissions: cleanCosmetics.missions,
-    missionDayKey: cleanCosmetics.missionDayKey,
-    updatedAt: resolvedUpdatedAt,
-    lastSeenAt: resolvedLastSeenAt,
+  const stats: Omit<ProfileStats, 'coins'> = {
+    ...restStats,
+    kills: clampNonNegInt(restStats.kills, 0),
+    deaths: clampNonNegInt(restStats.deaths, 0),
+    headshots: clampNonNegInt(restStats.headshots, 0),
+    wins: clampNonNegInt(restStats.wins, 0),
+    losses: clampNonNegInt(restStats.losses, 0),
+    matches: clampNonNegInt(restStats.matches, 0),
+    shotsFired: clampNonNegInt(restStats.shotsFired, 0),
+    shotsHit: clampNonNegInt(restStats.shotsHit, 0),
+    damageDealt: clampNonNegInt(restStats.damageDealt, 0),
+    bestStreak: clampNonNegInt(restStats.bestStreak, 0),
+    xp: clampNonNegInt(restStats.xp, 0),
+    level: Math.max(1, clampNonNegInt(restStats.level, 1)),
+    score: clampNonNegInt(restStats.score, 0),
   };
 
-  if (typeof params.createdAt === 'number') {
+  const payload: CloudUserDoc = {
+    uid: user.uid,
+    displayName: (user.displayName || 'بازیکن').trim().slice(0, 64),
+    photoURL: user.photoURL ?? null,
+    email: user.email ?? null,
+    coins: safeCoins,
+    skins: {
+      ownedSkinIds: cleanCos.ownedSkinIds,
+      ownedKnifeIds: cleanCos.ownedKnifeIds,
+      ownedCharacterIds: cleanCos.ownedCharacterIds,
+      equippedSkins: cleanCos.equippedSkins,
+      luckyDrawWonIds: cleanCos.luckyDrawWonIds,
+      luckyDraw2WonIds: cleanCos.luckyDraw2WonIds,
+    },
+    loadout: {
+      favoriteLoadoutId: favoriteLoadoutId || 'ak47',
+      equippedKnifeId: cleanCos.equippedKnifeId,
+      equippedCharacterId: cleanCos.equippedCharacterId,
+      equippedCharacterIdBlue: cleanCos.equippedCharacterIdBlue,
+      equippedCharacterIdRed: cleanCos.equippedCharacterIdRed,
+      lobbyCharacterTeam: cleanCos.lobbyCharacterTeam,
+    },
+    stats,
+    dailyMissions: cleanCos.missions,
+    missionDayKey: cleanCos.missionDayKey,
+    updatedAt: typeof params.updatedAt === 'number' && params.updatedAt > 0 ? params.updatedAt : now,
+    lastSeenAt: typeof params.lastSeenAt === 'number' && params.lastSeenAt > 0 ? params.lastSeenAt : now,
+  };
+
+  if (typeof params.createdAt === 'number' && params.createdAt > 0) {
     payload.createdAt = params.createdAt;
   }
+
   return payload;
 }
 
 export function parseCloudPayload(
-  raw: Record<string, unknown> | null | undefined,
+  raw: Partial<CloudUserDoc>,
   fallbackProfile: ProfileStats,
   fallbackCosmetics: CosmeticSaveState,
   fallbackFavoriteLoadoutId: string,
@@ -137,68 +183,66 @@ export function parseCloudPayload(
   lastSeenAt: number;
   adminAdjustedAt: number;
 } {
-  if (!raw || typeof raw !== 'object') {
-    return {
-      profile: fallbackProfile,
-      cosmetics: fallbackCosmetics,
-      favoriteLoadoutId: fallbackFavoriteLoadoutId,
-      updatedAt: 0,
-      lastSeenAt: 0,
-      adminAdjustedAt: 0,
-    };
-  }
-
   const empty = getEmptyProfile();
-  const rawStats = (raw.stats && typeof raw.stats === 'object' ? raw.stats : {}) as Partial<ProfileStats>;
-  const safeCoins = Math.max(0, Math.floor(Number(raw.coins ?? rawStats.coins ?? fallbackProfile.coins) || 0));
+  const rawStats = (raw.stats && typeof raw.stats === 'object' ? raw.stats : {}) as Partial<Omit<ProfileStats, 'coins'>>;
+  const mergedCoins = clampNonNegInt(
+    raw.coins ?? fallbackProfile.coins ?? empty.coins,
+    empty.coins,
+  );
 
   const profile: ProfileStats = {
-    matchesPlayed: Math.max(0, Math.floor(Number(rawStats.matchesPlayed ?? empty.matchesPlayed) || 0)),
-    matchesWon: Math.max(0, Math.floor(Number(rawStats.matchesWon ?? empty.matchesWon) || 0)),
-    roundsWon: Math.max(0, Math.floor(Number(rawStats.roundsWon ?? empty.roundsWon) || 0)),
-    kills: Math.max(0, Math.floor(Number(rawStats.kills ?? empty.kills) || 0)),
-    deaths: Math.max(0, Math.floor(Number(rawStats.deaths ?? empty.deaths) || 0)),
-    headshots: Math.max(0, Math.floor(Number(rawStats.headshots ?? empty.headshots) || 0)),
-    shotsFired: Math.max(0, Math.floor(Number(rawStats.shotsFired ?? empty.shotsFired) || 0)),
-    shotsHit: Math.max(0, Math.floor(Number(rawStats.shotsHit ?? empty.shotsHit) || 0)),
-    moneyEarned: Math.max(0, Math.floor(Number(rawStats.moneyEarned ?? empty.moneyEarned) || 0)),
-    coins: safeCoins,
-    killsByWeapon:
-      rawStats.killsByWeapon && typeof rawStats.killsByWeapon === 'object'
-        ? { ...rawStats.killsByWeapon }
-        : {},
+    ...empty,
+    ...fallbackProfile,
+    ...rawStats,
+    coins: mergedCoins,
   };
 
-  const rawSkins = (raw.skins && typeof raw.skins === 'object' ? raw.skins : {}) as Partial<CosmeticSaveState>;
-  const rawLoadout = (raw.loadout && typeof raw.loadout === 'object' ? raw.loadout : {}) as {
-    favoriteLoadoutId?: string;
-    equippedKnifeId?: string;
-    equippedCharacterId?: string;
-    equippedCharacterIdBlue?: string;
-    equippedCharacterIdRed?: string;
-    lobbyCharacterTeam?: 'blue' | 'red';
-  };
-  const rawMissions =
-    raw.dailyMissions && typeof raw.dailyMissions === 'object'
-      ? (raw.dailyMissions as Record<string, DailyMissionProgress>)
-      : undefined;
-
+  const rawSkins = (raw.skins && typeof raw.skins === 'object' ? raw.skins : {}) as Partial<CloudUserDoc['skins']>;
+  const rawLoadout = (raw.loadout && typeof raw.loadout === 'object' ? raw.loadout : {}) as Partial<CloudUserDoc['loadout']>;
   const rawMissionDayKey = typeof raw.missionDayKey === 'string' ? raw.missionDayKey : undefined;
 
   const cosmetics = sanitizeCosmeticState({
-    ownedKnifeIds: rawSkins.ownedKnifeIds,
-    ownedSkinIds: rawSkins.ownedSkinIds,
-    ownedCharacterIds: rawSkins.ownedCharacterIds,
-    equippedSkins: rawSkins.equippedSkins,
-    luckyDrawWonIds: rawSkins.luckyDrawWonIds,
-    luckyDraw2WonIds: rawSkins.luckyDraw2WonIds,
-    equippedKnifeId: rawLoadout.equippedKnifeId,
-    equippedCharacterId: rawLoadout.equippedCharacterId,
-    equippedCharacterIdBlue: rawLoadout.equippedCharacterIdBlue,
-    equippedCharacterIdRed: rawLoadout.equippedCharacterIdRed,
-    lobbyCharacterTeam: rawLoadout.lobbyCharacterTeam,
-    missionDayKey: rawMissionDayKey,
-    missions: rawMissions,
+    ...fallbackCosmetics,
+    ownedSkinIds: Array.isArray(rawSkins.ownedSkinIds) ? rawSkins.ownedSkinIds : fallbackCosmetics.ownedSkinIds,
+    ownedKnifeIds: Array.isArray(rawSkins.ownedKnifeIds) ? rawSkins.ownedKnifeIds : fallbackCosmetics.ownedKnifeIds,
+    ownedCharacterIds: Array.isArray(rawSkins.ownedCharacterIds)
+      ? rawSkins.ownedCharacterIds
+      : fallbackCosmetics.ownedCharacterIds,
+    equippedSkins:
+      rawSkins.equippedSkins && typeof rawSkins.equippedSkins === 'object'
+        ? rawSkins.equippedSkins
+        : fallbackCosmetics.equippedSkins,
+    luckyDrawWonIds: Array.isArray(rawSkins.luckyDrawWonIds)
+      ? rawSkins.luckyDrawWonIds
+      : fallbackCosmetics.luckyDrawWonIds,
+    luckyDraw2WonIds: Array.isArray(rawSkins.luckyDraw2WonIds)
+      ? rawSkins.luckyDraw2WonIds
+      : fallbackCosmetics.luckyDraw2WonIds,
+    equippedKnifeId:
+      typeof rawLoadout.equippedKnifeId === 'string' && rawLoadout.equippedKnifeId
+        ? rawLoadout.equippedKnifeId
+        : fallbackCosmetics.equippedKnifeId,
+    equippedCharacterId:
+      typeof rawLoadout.equippedCharacterId === 'string' && rawLoadout.equippedCharacterId
+        ? rawLoadout.equippedCharacterId
+        : fallbackCosmetics.equippedCharacterId,
+    equippedCharacterIdBlue:
+      typeof rawLoadout.equippedCharacterIdBlue === 'string' && rawLoadout.equippedCharacterIdBlue
+        ? rawLoadout.equippedCharacterIdBlue
+        : fallbackCosmetics.equippedCharacterIdBlue,
+    equippedCharacterIdRed:
+      typeof rawLoadout.equippedCharacterIdRed === 'string' && rawLoadout.equippedCharacterIdRed
+        ? rawLoadout.equippedCharacterIdRed
+        : fallbackCosmetics.equippedCharacterIdRed,
+    lobbyCharacterTeam:
+      rawLoadout.lobbyCharacterTeam === 'blue' || rawLoadout.lobbyCharacterTeam === 'red'
+        ? rawLoadout.lobbyCharacterTeam
+        : fallbackCosmetics.lobbyCharacterTeam,
+    missions:
+      raw.dailyMissions && typeof raw.dailyMissions === 'object'
+        ? raw.dailyMissions
+        : fallbackCosmetics.missions,
+    missionDayKey: rawMissionDayKey ?? fallbackCosmetics.missionDayKey,
   });
 
   const favoriteLoadoutId =
@@ -206,67 +250,106 @@ export function parseCloudPayload(
       ? rawLoadout.favoriteLoadoutId
       : fallbackFavoriteLoadoutId || 'ak47';
 
-  const updatedAt =
-    typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0;
-  const lastSeenAt =
-    typeof raw.lastSeenAt === 'number' && Number.isFinite(raw.lastSeenAt) ? raw.lastSeenAt : updatedAt;
-  const adminAdjustedAt =
-    typeof raw.adminAdjustedAt === 'number' && Number.isFinite(raw.adminAdjustedAt)
-      ? Math.max(0, Math.floor(raw.adminAdjustedAt))
-      : 0;
-
-  return { profile, cosmetics, favoriteLoadoutId, updatedAt, lastSeenAt, adminAdjustedAt };
-}
-
-export function mapFirestoreErrorFa(err: unknown): string {
-  const code =
-    err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
-      ? (err as { code: string }).code
-      : '';
-  if (code === 'permission-denied') {
-    return 'دسترسی به پایگاه داده Firestore مسدود است یا حساب شما محدود شده است.';
-  }
-  if (code === 'unavailable' || code === 'failed-precondition' || code === 'auth/timeout' || code === 'deadline-exceeded') {
-    return 'حالت آفلاین — اطلاعات روی دستگاه ذخیره می‌شود.';
-  }
-  return 'خطا در همگام‌سازی اطلاعات حساب با سرور ابری.';
-}
-
-/**
- * Reads users/{uid} from Firestore with a strict timeout.
- * Never writes anything during this step so callers can safely gate uploads
- * until the first cloud read succeeds.
- */
-export async function readCloudUserDoc(uid: string): Promise<{
-  exists: boolean;
-  data: Record<string, unknown> | null;
-}> {
-  const [db, fsMod] = await Promise.all([
-    withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'db-init'),
-    import('firebase/firestore'),
-  ]);
-  const userRef = fsMod.doc(db, 'users', uid);
-  const snap = await withTimeout(fsMod.getDoc(userRef), GAME_CONFIG.authTimeoutMs, 'firestore-read');
   return {
-    exists: snap.exists(),
-    data: snap.exists() ? (snap.data() as Record<string, unknown>) : null,
+    profile,
+    cosmetics,
+    favoriteLoadoutId,
+    updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0,
+    lastSeenAt: typeof raw.lastSeenAt === 'number' && Number.isFinite(raw.lastSeenAt) ? raw.lastSeenAt : 0,
+    adminAdjustedAt:
+      typeof raw.adminAdjustedAt === 'number' && Number.isFinite(raw.adminAdjustedAt) ? raw.adminAdjustedAt : 0,
   };
 }
 
-export async function readBanStatus(uid: string): Promise<BanStatusInfo> {
-  try {
-    const [db, fsMod] = await Promise.all([
-      withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'db-init-ban'),
-      import('firebase/firestore'),
-    ]);
-    const banRef = fsMod.doc(db, 'bans', uid);
-    const snap = await withTimeout(fsMod.getDoc(banRef), GAME_CONFIG.authTimeoutMs, 'ban-read');
-    if (!snap.exists()) return { banned: false, reason: '', bannedAt: null };
-    const d = snap.data() as Record<string, unknown>;
+export async function readCloudUserDoc(
+  uid: string,
+): Promise<{ exists: boolean; data: Partial<CloudUserDoc> | null }> {
+  if (!uid) return { exists: false, data: null };
+
+  if (isCfUser(uid)) {
+    const res = await cfGetUserData();
+    if (!res.exists || !res.data) {
+      return { exists: false, data: null };
+    }
+    const rawProfile = (
+      res.data.profile && typeof res.data.profile === 'object' ? res.data.profile : {}
+    ) as Record<string, unknown>;
+    const { coins: _pCoins, ...stats } = rawProfile;
+    const rawCos = (
+      res.data.cosmetics && typeof res.data.cosmetics === 'object' ? res.data.cosmetics : {}
+    ) as Record<string, unknown>;
+    const cleanCos = sanitizeCosmeticState(rawCos as Partial<CosmeticSaveState>);
+    const updatedAt = typeof res.data.updatedAt === 'number' ? res.data.updatedAt : 0;
+    const adminAdjustedAt = typeof res.data.adminAdjustedAt === 'number' ? res.data.adminAdjustedAt : 0;
+
     return {
-      banned: d.banned === true,
-      reason: typeof d.reason === 'string' ? d.reason : '',
-      bannedAt: typeof d.bannedAt === 'number' && Number.isFinite(d.bannedAt) ? d.bannedAt : null,
+      exists: true,
+      data: {
+        uid,
+        coins: clampNonNegInt(res.data.coins ?? rawProfile.coins, 0),
+        skins: {
+          ownedSkinIds: cleanCos.ownedSkinIds,
+          ownedKnifeIds: cleanCos.ownedKnifeIds,
+          ownedCharacterIds: cleanCos.ownedCharacterIds,
+          equippedSkins: cleanCos.equippedSkins,
+          luckyDrawWonIds: cleanCos.luckyDrawWonIds,
+          luckyDraw2WonIds: cleanCos.luckyDraw2WonIds,
+        },
+        loadout: {
+          favoriteLoadoutId:
+            typeof res.data.favoriteLoadoutId === 'string' && res.data.favoriteLoadoutId.trim()
+              ? res.data.favoriteLoadoutId
+              : 'ak47',
+          equippedKnifeId: cleanCos.equippedKnifeId,
+          equippedCharacterId: cleanCos.equippedCharacterId,
+          equippedCharacterIdBlue: cleanCos.equippedCharacterIdBlue,
+          equippedCharacterIdRed: cleanCos.equippedCharacterIdRed,
+          lobbyCharacterTeam: cleanCos.lobbyCharacterTeam,
+        },
+        stats: stats as Omit<ProfileStats, 'coins'>,
+        dailyMissions: cleanCos.missions,
+        missionDayKey: cleanCos.missionDayKey,
+        updatedAt,
+        lastSeenAt: updatedAt,
+        adminAdjustedAt,
+      },
+    };
+  }
+
+  const db = getFirebaseDb();
+  const ref = doc(db, 'users', uid);
+  const snap = await withTimeout(getDoc(ref), 9000, 'خواندن اطلاعات ابری طول کشید.');
+  if (!snap.exists()) {
+    return { exists: false, data: null };
+  }
+  return { exists: true, data: snap.data() as Partial<CloudUserDoc> };
+}
+
+export async function readBanStatus(uid: string): Promise<BanStatusInfo> {
+  if (!uid) return { banned: false, reason: '', bannedAt: null };
+
+  if (isCfUser(uid)) {
+    try {
+      const res = await cfMe();
+      return {
+        banned: Boolean(res.user.isBanned),
+        reason: res.user.banReason || '',
+        bannedAt: res.user.bannedUntil ?? null,
+      };
+    } catch {
+      return { banned: false, reason: '', bannedAt: null };
+    }
+  }
+
+  try {
+    const db = getFirebaseDb();
+    const snap = await withTimeout(getDoc(doc(db, 'bans', uid)), 7000, 'بررسی وضعیت مسدودیت طول کشید.');
+    if (!snap.exists()) return { banned: false, reason: '', bannedAt: null };
+    const data = snap.data() as { banned?: boolean; reason?: string; bannedAt?: number | null };
+    return {
+      banned: Boolean(data.banned ?? true),
+      reason: typeof data.reason === 'string' ? data.reason : '',
+      bannedAt: typeof data.bannedAt === 'number' ? data.bannedAt : null,
     };
   } catch {
     return { banned: false, reason: '', bannedAt: null };
@@ -274,99 +357,144 @@ export async function readBanStatus(uid: string): Promise<BanStatusInfo> {
 }
 
 export async function readVerifiedStatus(uid: string): Promise<boolean> {
+  if (!uid) return false;
+
+  if (isCfUser(uid)) {
+    try {
+      const res = await cfMe();
+      return Boolean(res.user.isVerified);
+    } catch {
+      return false;
+    }
+  }
+
   try {
-    const [db, fsMod] = await Promise.all([
-      withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'db-init-verified'),
-      import('firebase/firestore'),
-    ]);
-    const verRef = fsMod.doc(db, 'verified', uid);
-    const snap = await withTimeout(fsMod.getDoc(verRef), GAME_CONFIG.authTimeoutMs, 'verified-read');
+    const db = getFirebaseDb();
+    const snap = await withTimeout(getDoc(doc(db, 'verified', uid)), 7000, 'بررسی تیک تایید طول کشید.');
     if (!snap.exists()) return false;
-    return snap.data()?.verified === true;
+    const data = snap.data() as { verified?: boolean };
+    return Boolean(data.verified ?? true);
   } catch {
     return false;
   }
 }
 
-export async function subscribeAccountStatus(params: {
+export function subscribeAccountStatus(params: {
   uid: string;
-  onBanChange: (ban: BanStatusInfo) => void;
+  onBanChange: (info: BanStatusInfo) => void;
   onVerifiedChange: (verified: boolean) => void;
-  onSubscriptionChange?: (info: { isSubscribed: boolean; subExpiresAtMs: number | null; daysLeft: number }) => void;
-  onAdminBalanceUpdate: (serverCoins: number, serverAdminAdjustedAt: number) => void;
-}): Promise<() => void> {
-  const [db, fsMod] = await Promise.all([
-    withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'db-init-sub'),
-    import('firebase/firestore'),
-  ]);
+  onAdminBalanceUpdate?: (coins: number, adminAdjustedAt: number) => void;
+  onSubscriptionChange?: (info: SubscriptionStatusInfo) => void;
+}): () => void {
+  const { uid, onBanChange, onVerifiedChange, onAdminBalanceUpdate, onSubscriptionChange } = params;
+  if (!uid) return () => {};
 
-  const unsubBan = fsMod.onSnapshot(
-    fsMod.doc(db, 'bans', params.uid),
+  if (isCfUser(uid)) {
+    let cancelled = false;
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        const me = await cfMe();
+        if (cancelled) return;
+        onBanChange({
+          banned: Boolean(me.user.isBanned),
+          reason: me.user.banReason || '',
+          bannedAt: me.user.bannedUntil ?? null,
+        });
+        onVerifiedChange(Boolean(me.user.isVerified));
+        onSubscriptionChange?.({ isSubscribed: false, subExpiresAtMs: null, daysLeft: 0 });
+      } catch {
+        // Ignore transient network errors during background poll
+      }
+
+      if (cancelled || !onAdminBalanceUpdate) return;
+      try {
+        const dataRes = await cfGetUserData();
+        if (cancelled || !dataRes.exists || !dataRes.data) return;
+        const adminAdjustedAt =
+          typeof dataRes.data.adminAdjustedAt === 'number' ? dataRes.data.adminAdjustedAt : 0;
+        if (adminAdjustedAt > 0 && typeof dataRes.data.coins === 'number') {
+          onAdminBalanceUpdate(clampNonNegInt(dataRes.data.coins, 0), adminAdjustedAt);
+        }
+      } catch {
+        // Ignore transient network errors during background poll
+      }
+    };
+
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 60_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }
+
+  const db = getFirebaseDb();
+  const unsubBan = onSnapshot(
+    doc(db, 'bans', uid),
     (snap) => {
       if (!snap.exists()) {
-        params.onBanChange({ banned: false, reason: '', bannedAt: null });
+        onBanChange({ banned: false, reason: '', bannedAt: null });
         return;
       }
-      const d = snap.data() as Record<string, unknown>;
-      params.onBanChange({
-        banned: d.banned === true,
-        reason: typeof d.reason === 'string' ? d.reason : '',
-        bannedAt: typeof d.bannedAt === 'number' && Number.isFinite(d.bannedAt) ? d.bannedAt : null,
+      const data = snap.data() as { banned?: boolean; reason?: string; bannedAt?: number | null };
+      onBanChange({
+        banned: Boolean(data.banned ?? true),
+        reason: typeof data.reason === 'string' ? data.reason : '',
+        bannedAt: typeof data.bannedAt === 'number' ? data.bannedAt : null,
       });
     },
-    () => {
-      // ignore transient listener errors
-    },
+    () => {},
   );
 
-  const unsubVerified = fsMod.onSnapshot(
-    fsMod.doc(db, 'verified', params.uid),
+  const unsubVerified = onSnapshot(
+    doc(db, 'verified', uid),
     (snap) => {
       if (!snap.exists()) {
-        params.onVerifiedChange(false);
-        params.onSubscriptionChange?.({ isSubscribed: false, subExpiresAtMs: null, daysLeft: 0 });
+        onVerifiedChange(false);
         return;
       }
-      const d = snap.data() as Record<string, unknown>;
-      params.onVerifiedChange(d.verified === true);
-      const rawExp = (d.subExpiresAt ?? d.expiresAt) as { toMillis?: () => number } | number | null | undefined;
-      let expMs: number | null = null;
-      if (rawExp && typeof rawExp === 'object' && typeof rawExp.toMillis === 'function') {
-        expMs = rawExp.toMillis();
-      } else if (typeof rawExp === 'number' && Number.isFinite(rawExp)) {
-        expMs = rawExp;
-      }
-      const now = Date.now();
-      const active = expMs !== null && expMs > now;
-      const daysLeft = active && expMs ? Math.ceil((expMs - now) / (1000 * 60 * 60 * 24)) : 0;
-      params.onSubscriptionChange?.({
-        isSubscribed: active,
-        subExpiresAtMs: active ? expMs : null,
-        daysLeft,
-      });
+      const data = snap.data() as { verified?: boolean };
+      onVerifiedChange(Boolean(data.verified ?? true));
     },
-    () => {
-      // ignore transient listener errors
-    },
+    () => {},
   );
 
-  const unsubUser = fsMod.onSnapshot(
-    fsMod.doc(db, 'users', params.uid),
+  const unsubUser = onSnapshot(
+    doc(db, 'users', uid),
     (snap) => {
       if (!snap.exists()) return;
-      const d = snap.data() as Record<string, unknown>;
-      const serverAdminAdjustedAt =
-        typeof d.adminAdjustedAt === 'number' && Number.isFinite(d.adminAdjustedAt)
-          ? Math.max(0, Math.floor(d.adminAdjustedAt))
-          : 0;
-      const serverCoins = Math.max(0, Math.floor(Number(d.coins) || 0));
-      if (serverAdminAdjustedAt > 0) {
-        params.onAdminBalanceUpdate(serverCoins, serverAdminAdjustedAt);
+      const data = snap.data() as Partial<CloudUserDoc> & {
+        isSubscribed?: boolean;
+        subExpiresAtMs?: number | null;
+        subExpiresAt?: number | null;
+      };
+      if (onAdminBalanceUpdate) {
+        const adj = typeof data.adminAdjustedAt === 'number' ? data.adminAdjustedAt : 0;
+        if (adj > 0 && typeof data.coins === 'number') {
+          onAdminBalanceUpdate(clampNonNegInt(data.coins, 0), adj);
+        }
+      }
+      if (onSubscriptionChange) {
+        const rawExp =
+          typeof data.subExpiresAtMs === 'number'
+            ? data.subExpiresAtMs
+            : typeof data.subExpiresAt === 'number'
+              ? data.subExpiresAt
+              : null;
+        const active = Boolean(data.isSubscribed && rawExp && rawExp > Date.now());
+        const daysLeft = active && rawExp ? Math.max(1, Math.ceil((rawExp - Date.now()) / 86_400_000)) : 0;
+        onSubscriptionChange({
+          isSubscribed: active,
+          subExpiresAtMs: rawExp,
+          daysLeft,
+        });
       }
     },
-    () => {
-      // ignore transient listener errors
-    },
+    () => {},
   );
 
   return () => {
@@ -376,356 +504,278 @@ export async function subscribeAccountStatus(params: {
   };
 }
 
-/**
- * Safely reads users/{uid} and reconciles against local data using updatedAt
- * and adminAdjustedAt so older cloud data never overwrites local progress and
- * admin balance adjustments are never overwritten by stale local cache.
- */
-export async function loadOrMigrateUserSave(
-  user: Pick<AppAuthUser, 'uid' | 'displayName' | 'photoURL' | 'email'>,
-  localProfile: ProfileStats,
-  localCosmetics: CosmeticSaveState,
-  localFavoriteLoadoutId: string,
-  localUpdatedAt = 0,
-  localDirty = false,
-  localSyncedCoins?: number,
-  localKnownAdminAdjustedAt?: number,
-): Promise<HydratedUserData> {
-  const { exists, data } = await readCloudUserDoc(user.uid);
-  const parsed = parseCloudPayload(data, getEmptyProfile(), sanitizeCosmeticState({}), 'ak47');
+export async function loadOrMigrateUserSave(params: {
+  user: AppAuthUser;
+  localProfile: ProfileStats;
+  localCosmetics: CosmeticSaveState;
+  localFavoriteLoadoutId: string;
+  localUpdatedAt?: number;
+}): Promise<HydratedUserData> {
+  const { user, localProfile, localCosmetics, localFavoriteLoadoutId, localUpdatedAt = 0 } = params;
+  const now = Date.now();
+  const cloudRes = await readCloudUserDoc(user.uid);
 
-  const reconciled = reconcileCloudAndLocal({
-    local: {
+  if (!cloudRes.exists || !cloudRes.data) {
+    const saved = await saveUserCloudData({
+      user,
       profile: localProfile,
       cosmetics: localCosmetics,
       favoriteLoadoutId: localFavoriteLoadoutId,
-      updatedAt: localUpdatedAt,
-      dirty: localDirty,
-      syncedCoins: localSyncedCoins,
-      knownAdminAdjustedAt: localKnownAdminAdjustedAt,
-    },
-    cloud: {
-      exists,
-      profile: parsed.profile,
-      cosmetics: parsed.cosmetics,
-      favoriteLoadoutId: parsed.favoriteLoadoutId,
-      updatedAt: parsed.updatedAt,
-      adminAdjustedAt: parsed.adminAdjustedAt,
-    },
+      updatedAt: now,
+      isInitialCreate: true,
+    });
+    return {
+      profile: { ...localProfile, coins: saved.coins },
+      cosmetics: sanitizeCosmeticState(localCosmetics),
+      favoriteLoadoutId: localFavoriteLoadoutId || 'ak47',
+      updatedAt: now,
+      adminAdjustedAt: saved.adminAdjustedAt,
+      migrated: true,
+      source: 'local',
+      shouldUpload: false,
+    };
+  }
+
+  const parsed = parseCloudPayload(cloudRes.data, localProfile, localCosmetics, localFavoriteLoadoutId);
+  const reconciled = reconcileCloudAndLocal({
+    localUpdatedAt,
+    cloudUpdatedAt: parsed.updatedAt,
+    hasCloudDoc: true,
   });
 
-  if (reconciled.shouldUpload) {
-    await saveUserCloudData({
-      user,
-      profile: reconciled.profile,
-      cosmetics: reconciled.cosmetics,
-      favoriteLoadoutId: reconciled.favoriteLoadoutId,
-      updatedAt: reconciled.updatedAt,
-      createdAt: !exists ? Date.now() : undefined,
-      syncedCoins: reconciled.profile.coins,
-      knownAdminAdjustedAt: reconciled.adminAdjustedAt,
-    });
+  if (reconciled.source === 'local') {
+    if (reconciled.shouldUpload) {
+      const saved = await saveUserCloudData({
+        user,
+        profile: localProfile,
+        cosmetics: localCosmetics,
+        favoriteLoadoutId: localFavoriteLoadoutId,
+        updatedAt: Math.max(localUpdatedAt, now),
+      });
+      return {
+        profile: { ...localProfile, coins: saved.coins },
+        cosmetics: sanitizeCosmeticState(localCosmetics),
+        favoriteLoadoutId: localFavoriteLoadoutId || 'ak47',
+        updatedAt: Math.max(localUpdatedAt, now),
+        adminAdjustedAt: Math.max(parsed.adminAdjustedAt, saved.adminAdjustedAt),
+        migrated: false,
+        source: 'local',
+        shouldUpload: false,
+      };
+    }
+    return {
+      profile: localProfile,
+      cosmetics: sanitizeCosmeticState(localCosmetics),
+      favoriteLoadoutId: localFavoriteLoadoutId || 'ak47',
+      updatedAt: localUpdatedAt,
+      adminAdjustedAt: parsed.adminAdjustedAt,
+      migrated: false,
+      source: 'local',
+      shouldUpload: reconciled.shouldUpload,
+    };
   }
 
   return {
-    profile: reconciled.profile,
-    cosmetics: reconciled.cosmetics,
-    favoriteLoadoutId: reconciled.favoriteLoadoutId,
-    updatedAt: reconciled.updatedAt,
-    adminAdjustedAt: reconciled.adminAdjustedAt,
-    migrated: reconciled.migrated,
-    source: reconciled.source,
-    shouldUpload: reconciled.shouldUpload,
+    profile: parsed.profile,
+    cosmetics: parsed.cosmetics,
+    favoriteLoadoutId: parsed.favoriteLoadoutId,
+    updatedAt: parsed.updatedAt,
+    adminAdjustedAt: parsed.adminAdjustedAt,
+    migrated: false,
+    source: 'cloud',
+    shouldUpload: false,
   };
 }
 
 export async function saveUserCloudData(params: {
-  user: Pick<AppAuthUser, 'uid' | 'displayName' | 'photoURL' | 'email'>;
+  user: AppAuthUser;
   profile: ProfileStats;
   cosmetics: CosmeticSaveState;
   favoriteLoadoutId: string;
   updatedAt?: number;
-  createdAt?: number;
-  syncedCoins?: number;
-  knownAdminAdjustedAt?: number;
+  isInitialCreate?: boolean;
 }): Promise<{ coins: number; adminAdjustedAt: number }> {
-  const [db, fsMod] = await Promise.all([
-    withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'db-init-save'),
-    import('firebase/firestore'),
-  ]);
-  const userRef = fsMod.doc(db, 'users', params.user.uid);
-  const now = Date.now();
+  const { user, profile, cosmetics, favoriteLoadoutId, updatedAt, isInitialCreate = false } = params;
+  const now = typeof updatedAt === 'number' && updatedAt > 0 ? updatedAt : Date.now();
+
+  if (isCfUser(user.uid)) {
+    const cleanCosmetics = sanitizeCosmeticState(cosmetics);
+    const { coins, ...restStats } = profile;
+    const safeCoins = clampNonNegInt(coins, 0);
+    const res = await cfSaveUserData({
+      profile: { ...restStats, coins: safeCoins },
+      cosmetics: cleanCosmetics as unknown as Record<string, unknown>,
+      favoriteLoadoutId: favoriteLoadoutId || 'ak47',
+      coins: safeCoins,
+      updatedAt: now,
+    });
+    return {
+      coins: typeof res.coins === 'number' ? clampNonNegInt(res.coins, safeCoins) : safeCoins,
+      adminAdjustedAt: typeof res.adminAdjustedAt === 'number' ? res.adminAdjustedAt : 0,
+    };
+  }
+
+  const db = getFirebaseDb();
+  const ref = doc(db, 'users', user.uid);
   const payload = buildCloudPayload({
-    uid: params.user.uid,
-    displayName: params.user.displayName || 'بازیکن',
-    photoURL: params.user.photoURL ?? null,
-    email: params.user.email ?? null,
-    profile: params.profile,
-    cosmetics: params.cosmetics,
-    favoriteLoadoutId: params.favoriteLoadoutId,
-    updatedAt: params.updatedAt ?? now,
-    lastSeenAt: now,
-    createdAt: params.createdAt,
+    user,
+    profile,
+    cosmetics,
+    favoriteLoadoutId,
+    updatedAt: now,
+    lastSeenAt: Date.now(),
+    createdAt: isInitialCreate ? now : undefined,
   });
 
-  return withTimeout(
-    fsMod.runTransaction(db, async (tx) => {
-      const snap = await tx.get(userRef);
-      if (!snap.exists()) {
-        tx.set(userRef, {
-          ...payload,
-          createdAt: payload.createdAt ?? now,
-        });
-        return { coins: payload.coins, adminAdjustedAt: 0 };
-      }
+  try {
+    return await withTimeout(
+      runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) {
+          tx.set(ref, { ...payload, createdAt: now });
+          return { coins: payload.coins, adminAdjustedAt: 0 };
+        }
+        const existing = snap.data() as Partial<CloudUserDoc>;
+        const existingAdj = typeof existing.adminAdjustedAt === 'number' ? existing.adminAdjustedAt : 0;
+        const serverNewerAdmin = existingAdj > 0 && existingAdj >= now;
+        const nextCoins = serverNewerAdmin
+          ? clampNonNegInt(existing.coins, payload.coins)
+          : payload.coins;
 
-      const serverData = snap.data() as Record<string, unknown>;
-      const serverCoins = Math.max(0, Math.floor(Number(serverData.coins) || 0));
-      const serverAdminAdjustedAt =
-        typeof serverData.adminAdjustedAt === 'number' && Number.isFinite(serverData.adminAdjustedAt)
-          ? Math.max(0, Math.floor(serverData.adminAdjustedAt))
-          : 0;
-      const knownAdminAdj = Math.max(0, Math.floor(Number(params.knownAdminAdjustedAt) || 0));
-
-      let resolvedCoins = payload.coins;
-      if (serverAdminAdjustedAt > knownAdminAdj) {
-        const delta =
-          typeof params.syncedCoins === 'number' && Number.isFinite(params.syncedCoins)
-            ? payload.coins - params.syncedCoins
-            : 0;
-        resolvedCoins = Math.max(0, serverCoins + delta);
-      }
-
-      const { createdAt: _omitCreatedAt, ...restPayload } = payload;
-      tx.set(
-        userRef,
-        {
-          ...restPayload,
-          coins: resolvedCoins,
-        },
-        { merge: true },
-      );
-
-      return { coins: resolvedCoins, adminAdjustedAt: serverAdminAdjustedAt };
-    }),
-    GAME_CONFIG.authTimeoutMs,
-    'firestore-write',
-  );
-}
-
-export interface OnlineRedeemResult {
-  ok: boolean;
-  reward: number;
-  nextCoins: number;
-  updatedAt: number;
-  messageFa: string;
-}
-
-class PromoRedeemValidationError extends Error {
-  constructor(messageFa: string) {
-    super(messageFa);
-    this.name = 'PromoRedeemValidationError';
+        tx.set(
+          ref,
+          {
+            ...payload,
+            coins: nextCoins,
+            adminAdjustedAt: existingAdj || undefined,
+          },
+          { merge: true },
+        );
+        return { coins: nextCoins, adminAdjustedAt: existingAdj };
+      }),
+      10000,
+      'ذخیره اطلاعات ابری طول کشید.',
+    );
+  } catch (err) {
+    throw new Error(mapFirestoreErrorFa(err));
   }
 }
 
 export async function redeemPromoCodeOnline(params: {
-  user: Pick<AppAuthUser, 'uid' | 'displayName' | 'photoURL' | 'email' | 'provider'>;
-  rawCode: string;
+  user: AppAuthUser;
+  code: string;
   currentCoins: number;
-  fallbackProfile: ProfileStats;
-  fallbackCosmetics: CosmeticSaveState;
-  fallbackFavoriteLoadoutId: string;
 }): Promise<OnlineRedeemResult> {
-  if (!params.user || params.user.provider === 'guest' || !params.user.uid) {
+  const { user, code, currentCoins } = params;
+  const normalized = normalizePromoCode(code);
+  if (!normalized) {
     return {
       ok: false,
       reward: 0,
-      nextCoins: params.currentCoins,
+      nextCoins: currentCoins,
       updatedAt: 0,
-      messageFa: 'برای استفاده از کد هدیه باید با حساب گوگل یا ایمیل وارد شوید.',
+      messageFa: 'کد هدیه معتبر نیست.',
     };
   }
 
-  const trimmed = params.rawCode.trim();
-  if (!trimmed) {
+  if (isCfUser(user.uid)) {
     return {
       ok: false,
       reward: 0,
-      nextCoins: params.currentCoins,
+      nextCoins: currentCoins,
       updatedAt: 0,
-      messageFa: 'لطفاً کد هدیه را وارد کنید!',
+      messageFa: 'استفاده از کد هدیه روی سرور جدید به‌زودی فعال می‌شود.',
     };
   }
 
-  const normalizedCode = normalizePromoCode(trimmed);
-  if (!normalizedCode) {
-    return {
-      ok: false,
-      reward: 0,
-      nextCoins: params.currentCoins,
-      updatedAt: 0,
-      messageFa: 'کد وارد شده نامعتبر یا اشتباه است!',
-    };
-  }
+  const db = getFirebaseDb();
+  const promoRef = doc(db, 'promoCodes', normalized);
+  const redemptionRef = doc(db, 'promoCodes', normalized, 'redemptions', user.uid);
+  const userRef = doc(db, 'users', user.uid);
 
   try {
-    const [db, fsMod] = await Promise.all([
-      withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'db-init-redeem'),
-      import('firebase/firestore'),
-    ]);
-
-    const userRef = fsMod.doc(db, 'users', params.user.uid);
-    const initialUserSnap = await withTimeout(
-      fsMod.getDoc(userRef),
-      GAME_CONFIG.authTimeoutMs,
-      'redeem-user-check',
-    );
-    if (!initialUserSnap.exists()) {
-      await saveUserCloudData({
-        user: params.user,
-        profile: params.fallbackProfile,
-        cosmetics: params.fallbackCosmetics,
-        favoriteLoadoutId: params.fallbackFavoriteLoadoutId,
-        createdAt: Date.now(),
-      });
-    }
-
-    const codeRef = fsMod.doc(db, 'promoCodes', normalizedCode);
-    const redemptionRef = fsMod.doc(db, 'promoCodes', normalizedCode, 'redemptions', params.user.uid);
-    const banRef = fsMod.doc(db, 'bans', params.user.uid);
-
-    const txRes = await withTimeout(
-      fsMod.runTransaction(db, async (tx) => {
-        const [banSnap, codeSnap, redemptionSnap, userSnap] = await Promise.all([
-          tx.get(banRef),
-          tx.get(codeRef),
-          tx.get(redemptionRef),
-          tx.get(userRef),
-        ]);
-
-        if (banSnap.exists() && banSnap.data()?.banned === true) {
-          throw new PromoRedeemValidationError('حساب شما مسدود شده است و امکان استفاده از کد هدیه وجود ندارد.');
+    return await withTimeout(
+      runTransaction(db, async (tx) => {
+        const promoSnap = await tx.get(promoRef);
+        if (!promoSnap.exists()) {
+          throw new PromoRedeemValidationError('این کد هدیه وجود ندارد یا منقضی شده است.');
         }
 
-        if (!codeSnap.exists()) {
-          throw new PromoRedeemValidationError('کد وارد شده نامعتبر یا اشتباه است!');
-        }
+        const promo = promoSnap.data() as {
+          active?: boolean;
+          rewardCoins?: number;
+          reward?: number;
+          maxUses?: number;
+          usedCount?: number;
+          expiresAt?: number;
+        };
 
-        const promo = codeSnap.data() as Record<string, unknown>;
-        if (promo.enabled !== true) {
-          throw new PromoRedeemValidationError('این کد هدیه در حال حاضر غیرفعال است.');
+        if (promo.active === false) {
+          throw new PromoRedeemValidationError('این کد هدیه غیرفعال شده است.');
         }
-
-        const rawExpires = promo.expiresAt as { toMillis?: () => number } | number | null | undefined;
-        let expiresAtMs: number | null = null;
-        if (rawExpires && typeof rawExpires === 'object' && typeof rawExpires.toMillis === 'function') {
-          expiresAtMs = rawExpires.toMillis();
-        } else if (typeof rawExpires === 'number' && Number.isFinite(rawExpires)) {
-          expiresAtMs = rawExpires;
-        }
-        if (expiresAtMs !== null && Date.now() >= expiresAtMs) {
+        if (typeof promo.expiresAt === 'number' && promo.expiresAt > 0 && Date.now() > promo.expiresAt) {
           throw new PromoRedeemValidationError('مهلت استفاده از این کد هدیه به پایان رسیده است.');
         }
 
-        const usedCount = Math.max(0, Math.floor(Number(promo.usedCount) || 0));
-        const maxUses =
-          promo.maxUses === null || promo.maxUses === undefined
-            ? null
-            : Math.max(0, Math.floor(Number(promo.maxUses) || 0));
-        if (maxUses !== null && usedCount >= maxUses) {
+        const redSnap = await tx.get(redemptionRef);
+        if (redSnap.exists()) {
+          throw new PromoRedeemValidationError('شما قبلاً از این کد هدیه استفاده کرده‌اید.');
+        }
+
+        const usedCount = clampNonNegInt(promo.usedCount, 0);
+        const maxUses = typeof promo.maxUses === 'number' && promo.maxUses > 0 ? promo.maxUses : 0;
+        if (maxUses > 0 && usedCount >= maxUses) {
           throw new PromoRedeemValidationError('ظرفیت استفاده از این کد هدیه تکمیل شده است.');
         }
 
-        if (redemptionSnap.exists()) {
-          throw new PromoRedeemValidationError('شما قبلاً از این کد هدیه استفاده کرده‌اید!');
+        const reward = clampNonNegInt(promo.rewardCoins ?? promo.reward, 0);
+        if (reward <= 0) {
+          throw new PromoRedeemValidationError('مقدار پاداش این کد نامعتبر است.');
         }
 
-        if (!userSnap.exists()) {
-          throw new PromoRedeemValidationError('اطلاعات حساب هنوز روی سرور ثبت نشده است. چند لحظه بعد دوباره تلاش کنید.');
-        }
-
-        const amount = Math.max(0, Math.floor(Number(promo.amount) || 0));
-        if (amount <= 0) {
-          throw new PromoRedeemValidationError('مقدار پاداش این کد معتبر نیست.');
-        }
-
-        const serverCoins = Math.max(0, Math.floor(Number(userSnap.data()?.coins) || 0));
-        const nextCoins = serverCoins + amount;
+        const userSnap = await tx.get(userRef);
         const now = Date.now();
+        const existingCoins = userSnap.exists()
+          ? clampNonNegInt((userSnap.data() as Partial<CloudUserDoc>).coins, currentCoins)
+          : clampNonNegInt(currentCoins, 0);
+        const nextCoins = Math.min(GAME_CONFIG.economy?.maxCoins ?? 99_999_999, existingCoins + reward);
 
-        tx.update(codeRef, {
-          usedCount: usedCount + 1,
-        });
         tx.set(redemptionRef, {
-          uid: params.user.uid,
-          code: normalizedCode,
-          amount,
-          redeemedAt: fsMod.serverTimestamp(),
+          uid: user.uid,
+          code: normalized,
+          reward,
+          redeemedAt: now,
         });
-        tx.update(userRef, {
-          coins: nextCoins,
+        tx.set(promoRef, { usedCount: usedCount + 1 }, { merge: true });
+        tx.set(userRef, { coins: nextCoins, updatedAt: now }, { merge: true });
+
+        return {
+          ok: true,
+          reward,
+          nextCoins,
           updatedAt: now,
-          lastSeenAt: now,
-        });
-
-        return { reward: amount, nextCoins, updatedAt: now };
+          messageFa: `کد هدیه با موفقیت ثبت شد! ${reward.toLocaleString('fa-IR')} سکه به حساب شما اضافه شد.`,
+        };
       }),
-      GAME_CONFIG.authTimeoutMs + 2000,
-      'redeem-transaction',
+      10000,
+      'بررسی کد هدیه طول کشید.',
     );
-
-    return {
-      ok: true,
-      reward: txRes.reward,
-      nextCoins: txRes.nextCoins,
-      updatedAt: txRes.updatedAt,
-      messageFa: 'کد هدیه با موفقیت اعمال شد!',
-    };
   } catch (err) {
     if (err instanceof PromoRedeemValidationError) {
       return {
         ok: false,
         reward: 0,
-        nextCoins: params.currentCoins,
+        nextCoins: currentCoins,
         updatedAt: 0,
         messageFa: err.message,
       };
     }
-
-    const code =
-      err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
-        ? (err as { code: string }).code
-        : '';
-    if (code === 'permission-denied') {
-      return {
-        ok: false,
-        reward: 0,
-        nextCoins: params.currentCoins,
-        updatedAt: 0,
-        messageFa: 'کد هدیه معتبر نیست، منقضی شده یا قبلاً استفاده شده است.',
-      };
-    }
-    if (
-      code === 'unavailable' ||
-      code === 'auth/timeout' ||
-      code === 'deadline-exceeded' ||
-      (typeof navigator !== 'undefined' && !navigator.onLine)
-    ) {
-      return {
-        ok: false,
-        reward: 0,
-        nextCoins: params.currentCoins,
-        updatedAt: 0,
-        messageFa: 'اتصال به اینترنت برای بررسی کد هدیه برقرار نیست.',
-      };
-    }
-
     return {
       ok: false,
       reward: 0,
-      nextCoins: params.currentCoins,
+      nextCoins: currentCoins,
       updatedAt: 0,
-      messageFa: 'خطا در بررسی کد هدیه. لطفاً دوباره تلاش کنید.',
+      messageFa: mapFirestoreErrorFa(err),
     };
   }
 }
