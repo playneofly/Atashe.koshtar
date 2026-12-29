@@ -74,7 +74,14 @@ import {
   sampleFloorHeight,
   selectRoundMvp,
 } from './rules';
-import { loadProfile, saveProfile } from './settings';
+import { detectDefaultTouch, loadProfile, saveProfile } from './settings';
+import {
+  computeMapShadowFrustum,
+  computeQualityProfile,
+  QualityRenderProfile,
+  ShadowFrustumBounds,
+  TITLE_SHADOW_FRUSTUM,
+} from './graphicsQuality';
 import { createFpsTextures, FpsTextures } from './textures';
 import {
   ActiveSlot,
@@ -375,6 +382,8 @@ export class FpsEngine {
   private readonly models: FpsModelFactory;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly sunLight: THREE.DirectionalLight;
+  private environmentTex: THREE.Texture | null = null;
+  private qualityProfile!: QualityRenderProfile;
 
   private readonly viewModelAnchor = new THREE.Group();
   private readonly viewModelCache = new Map<string, WeaponRig>();
@@ -415,6 +424,8 @@ export class FpsEngine {
   private readonly sharedDecoyMat = new THREE.MeshBasicMaterial({ color: 0xffd54f });
   private ownedMapTextures: THREE.Texture[] = [];
   private titleParticleTex: THREE.CanvasTexture | null = null;
+  private impactTex: THREE.CanvasTexture | null = null;
+  private burnMarkGeo: THREE.BufferGeometry | null = null;
   private contextLost = false;
 
   // Online Host-Authoritative Multiplayer state
@@ -708,13 +719,7 @@ export class FpsEngine {
     this.scene.background = new THREE.Color(this.map.palette.skyMid);
     this.scene.fog = new THREE.Fog(this.map.palette.fogColor, 46, 128);
 
-    try {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      pmrem.dispose();
-    } catch {
-      // Proceed cleanly without PMREM environment if GPU refuses it
-    }
+    this.initEnvironmentMap();
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
@@ -729,16 +734,11 @@ export class FpsEngine {
     this.sunLight = new THREE.DirectionalLight(this.map.palette.sunColor, 1.45);
     this.sunLight.position.set(28, 42, 22);
     this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.camera.near = 4;
-    this.sunLight.shadow.camera.far = 110;
-    const d = 40;
-    this.sunLight.shadow.camera.left = -d;
-    this.sunLight.shadow.camera.right = d;
-    this.sunLight.shadow.camera.top = d;
-    this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.0005;
     this.sunLight.castShadow = !this.isSoftwareGl && initialSettings.quality !== 'low';
     this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+    this.applySunShadowFrustum(computeMapShadowFrustum(this.map, this.sunLight.position));
 
     const rim = new THREE.DirectionalLight(0x8ae2ff, 0.45);
     rim.position.set(-24, 18, -26);
@@ -915,7 +915,9 @@ export class FpsEngine {
     }
     const impactTex = new THREE.CanvasTexture(impactCanvas);
     impactTex.colorSpace = THREE.SRGBColorSpace;
+    this.impactTex = impactTex;
     const burnGeo = new THREE.CircleGeometry(0.18, 16);
+    this.burnMarkGeo = burnGeo;
     for (let i = 0; i < 36; i++) {
       const bm = new THREE.Mesh(
         burnGeo,
@@ -1159,7 +1161,7 @@ export class FpsEngine {
           b.y - this.camera.position.y,
           b.z - this.camera.position.z,
         );
-        nextRig.setLod(distToCam > 22);
+        nextRig.setLod(distToCam > this.qualityProfile.botLodDistance);
         nextRig.applyAnim({
           horizSpeed: Math.hypot(b.vx, b.vz),
           strafeRatio: 0,
@@ -1568,6 +1570,7 @@ export class FpsEngine {
       this.sunLight.position.set(28, 42, 22);
       this.sunLight.intensity = 1.45;
     }
+    this.applySunShadowFrustum(computeMapShadowFrustum(mapData, this.sunLight.position));
 
     const S = mapData.halfSize;
 
@@ -2507,6 +2510,7 @@ export class FpsEngine {
 
   private handleContextRestored = (): void => {
     this.contextLost = false;
+    this.initEnvironmentMap();
     this.applyQuality(this.settings.quality);
     this.handleResize();
     if (!this.isSoftwareGl) {
@@ -2631,6 +2635,31 @@ export class FpsEngine {
       h.mesh.geometry.dispose();
       (h.mesh.material as THREE.Material).dispose();
     });
+    this.burnMarks.forEach((bm) => {
+      (bm.mesh.material as THREE.Material).dispose();
+    });
+    this.burnMarkGeo?.dispose();
+    this.burnMarkGeo = null;
+    this.impactTex?.dispose();
+    this.impactTex = null;
+    this.dragonSpirals.forEach((ds) => this.disposeObject3DResources(ds.group));
+    if (this.mythicFxGroup) {
+      this.disposeObject3DResources(this.mythicFxGroup);
+      this.mythicFxGroup = null;
+    }
+    this.fireSmokeMat?.dispose();
+    this.fireSmokeMat = null;
+    if (this.sunLight.shadow.map) {
+      this.sunLight.shadow.map.dispose();
+      (this.sunLight.shadow as { map: THREE.WebGLRenderTarget | null }).map = null;
+    }
+    if (this.environmentTex) {
+      if (this.scene.environment === this.environmentTex) {
+        this.scene.environment = null;
+      }
+      this.environmentTex.dispose();
+      this.environmentTex = null;
+    }
     this.sharedGrenadeGeo.dispose();
     Object.values(this.sharedGrenadeMats).forEach((m) => m.dispose());
     this.sharedSmokeGeo.dispose();
@@ -2645,6 +2674,38 @@ export class FpsEngine {
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
+  }
+
+  private initEnvironmentMap(): void {
+    if (this.environmentTex) {
+      if (this.scene.environment === this.environmentTex) {
+        this.scene.environment = null;
+      }
+      this.environmentTex.dispose();
+      this.environmentTex = null;
+    }
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmrem.dispose();
+      this.environmentTex = env;
+      this.scene.environment = env;
+    } catch {
+      // Proceed cleanly without PMREM environment if GPU refuses it
+    }
+  }
+
+  private applySunShadowFrustum(bounds: ShadowFrustumBounds): void {
+    const cam = this.sunLight.shadow.camera;
+    cam.left = bounds.left;
+    cam.right = bounds.right;
+    cam.top = bounds.top;
+    cam.bottom = bounds.bottom;
+    cam.near = bounds.near;
+    cam.far = bounds.far;
+    cam.updateProjectionMatrix();
+    this.sunLight.shadow.needsUpdate = true;
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   public forceResize(): void {
@@ -2784,20 +2845,50 @@ export class FpsEngine {
     this.emitHud(true);
   }
 
+  public getQualityProfile(): Readonly<QualityRenderProfile> {
+    return this.qualityProfile;
+  }
+
   private applyQuality(q: QualityLevel): void {
-    const cappedDpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    if (this.isSoftwareGl || q === 'low') {
-      this.renderer.setPixelRatio(1);
-      this.renderer.shadowMap.enabled = false;
-      this.sunLight.castShadow = false;
-    } else if (q === 'medium') {
-      this.renderer.setPixelRatio(cappedDpr);
-      this.renderer.shadowMap.enabled = true;
-      this.sunLight.castShadow = true;
+    const isCompactDevice = detectDefaultTouch() || window.innerWidth <= 920;
+    const maxTextureSize = this.renderer.capabilities?.maxTextureSize || 1024;
+    const profile = computeQualityProfile(q, {
+      isSoftwareGl: this.isSoftwareGl,
+      isCompactDevice,
+      devicePixelRatio: window.devicePixelRatio || 1,
+      maxTextureSize,
+    });
+    this.qualityProfile = profile;
+
+    if (this.renderer.getPixelRatio() !== profile.pixelRatio) {
+      this.renderer.setPixelRatio(profile.pixelRatio);
+      this.handleResize();
+    }
+
+    this.renderer.shadowMap.enabled = profile.shadowsEnabled;
+    this.sunLight.castShadow = profile.shadowsEnabled;
+
+    if (!profile.shadowsEnabled) {
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        (this.sunLight.shadow as { map: THREE.WebGLRenderTarget | null }).map = null;
+      }
     } else {
-      this.renderer.setPixelRatio(cappedDpr);
-      this.renderer.shadowMap.enabled = true;
-      this.sunLight.castShadow = true;
+      const curW = this.sunLight.shadow.mapSize.x;
+      const curH = this.sunLight.shadow.mapSize.y;
+      if (curW !== profile.shadowMapSize || curH !== profile.shadowMapSize) {
+        this.sunLight.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
+        if (this.sunLight.shadow.map) {
+          this.sunLight.shadow.map.dispose();
+          (this.sunLight.shadow as { map: THREE.WebGLRenderTarget | null }).map = null;
+        }
+      }
+      this.sunLight.shadow.needsUpdate = true;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    if (this.titleParticles) {
+      this.titleParticles.visible = this.mode === 'title' && profile.enableTitleParticles;
     }
   }
 
@@ -4655,6 +4746,7 @@ export class FpsEngine {
       this.sunLight.color.setHex(0xfff1dc);
       this.sunLight.position.set(6, 10, 8);
       this.sunLight.intensity = 1.55;
+      this.applySunShadowFrustum(TITLE_SHADOW_FRUSTUM);
       this.syncTitleHeroRig();
     } else {
       const pal = this.map.palette;
@@ -4680,6 +4772,7 @@ export class FpsEngine {
         this.sunLight.position.set(28, 42, 22);
         this.sunLight.intensity = 1.45;
       }
+      this.applySunShadowFrustum(computeMapShadowFrustum(this.map, this.sunLight.position));
     }
   }
 
@@ -4771,7 +4864,7 @@ export class FpsEngine {
         this.camera.fov = 38;
         this.camera.updateProjectionMatrix();
         if (this.titleParticles) {
-          this.titleParticles.visible = true;
+          this.titleParticles.visible = this.qualityProfile.enableTitleParticles;
           this.titleParticles.rotation.y = this.titleTime * 0.1;
           this.titleParticles.position.y = Math.sin(this.titleTime * 0.65) * 0.35;
         }
@@ -7015,7 +7108,7 @@ export class FpsEngine {
         b.y - this.camera.position.y,
         b.z - this.camera.position.z,
       );
-      b.rig.setLod(distToCam > 22);
+      b.rig.setLod(distToCam > this.qualityProfile.botLodDistance);
       b.rig.setEquippedWeapon(knifeSprint ? 'knife_tactical' : b.weaponId, null);
       b.rig.updateCarrierBombBlink(this.titleTime);
       b.rig.applyAnim({
@@ -7450,6 +7543,7 @@ export class FpsEngine {
   }
 
   private spawnShell(x: number, y: number, z: number, sideDir = 1): void {
+    if (!this.qualityProfile.enableShellCasings) return;
     const s = this.shells[this.shellCursor];
     this.shellCursor = (this.shellCursor + 1) % MAX_SHELLS;
     const rx = Math.cos(this.yaw) * sideDir;
@@ -7625,18 +7719,20 @@ export class FpsEngine {
           life: SATURN_KILL_FX_CONFIG.durationSec * 0.5,
         },
       ];
-      for (const spec of ringSpecs) {
-        const ring = this.skinHalos[this.skinHaloCursor];
-        this.skinHaloCursor = (this.skinHaloCursor + 1) % this.skinHalos.length;
-        ring.active = true;
-        ring.maxLife = spec.life;
-        ring.life = spec.life;
-        ring.mesh.position.set(x, y, z);
-        ring.mesh.rotation.set(spec.tiltX, spec.tiltY, 0);
-        ring.mesh.scale.setScalar(spec.scale);
-        (ring.mesh.material as THREE.MeshBasicMaterial).color.setHex(spec.color);
-        (ring.mesh.material as THREE.MeshBasicMaterial).opacity = 0.96;
-        ring.mesh.visible = true;
+      if (this.qualityProfile.enableExtraKillRings) {
+        for (const spec of ringSpecs) {
+          const ring = this.skinHalos[this.skinHaloCursor];
+          this.skinHaloCursor = (this.skinHaloCursor + 1) % this.skinHalos.length;
+          ring.active = true;
+          ring.maxLife = spec.life;
+          ring.life = spec.life;
+          ring.mesh.position.set(x, y, z);
+          ring.mesh.rotation.set(spec.tiltX, spec.tiltY, 0);
+          ring.mesh.scale.setScalar(spec.scale);
+          (ring.mesh.material as THREE.MeshBasicMaterial).color.setHex(spec.color);
+          (ring.mesh.material as THREE.MeshBasicMaterial).opacity = 0.96;
+          ring.mesh.visible = true;
+        }
       }
       this.spawnCartoonBurst(x, y + 0.15, z, true);
     }
@@ -7717,7 +7813,7 @@ export class FpsEngine {
   }
 
   private spawnParticles(x: number, y: number, z: number, count: number, colorHex: number, speed: number): void {
-    const mult = this.settings.quality === 'low' ? 0.5 : this.settings.quality === 'medium' ? 0.8 : 1;
+    const mult = this.qualityProfile.particleMultiplier;
     const n = Math.max(1, Math.round(count * mult));
     _color.setHex(colorHex);
     for (let i = 0; i < n; i++) {
