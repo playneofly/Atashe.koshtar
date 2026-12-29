@@ -238,3 +238,30 @@ export async function logoutUser(): Promise<void> {
 
 export { detectInAppBrowser, mapFirebaseAuthErrorFa };
 export type { AppAuthUser, AuthProviderKind, User };
+
+export async function linkGoogleAccount(): Promise<User> {
+  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+  const provider = new authMod.GoogleAuthProvider();
+  if (auth.currentUser) {
+    const cred = await authMod.linkWithPopup(auth.currentUser, provider);
+    return cred.user;
+  }
+  throw new Error('کاربر وارد نشده است');
+}
+
+export async function linkPhoneAccount(phoneNumber: string, containerId: string): Promise<any> {
+  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+  if (!auth.currentUser) {
+    throw new Error('کاربر وارد نشده است');
+  }
+  const appVerifier = new authMod.RecaptchaVerifier(auth, containerId, { size: 'invisible' });
+  return authMod.linkWithPhoneNumber(auth.currentUser, phoneNumber, appVerifier);
+}
+
+export async function unlinkAccount(providerId: string): Promise<User> {
+  const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+  if (!auth.currentUser) {
+    throw new Error('کاربر وارد نشده است');
+  }
+  return authMod.unlink(auth.currentUser, providerId);
+}
