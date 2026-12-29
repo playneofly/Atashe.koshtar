@@ -2,7 +2,7 @@ import { CosmeticSaveState, sanitizeCosmeticState } from './cosmetics';
 import { getEmptyProfile } from './settings';
 import { ProfileStats } from './types';
 
-export type AuthProviderKind = 'google' | 'email' | 'guest';
+export type AuthProviderKind = 'google' | 'email' | 'phone' | 'guest';
 
 export interface AppAuthUser {
   uid: string;
@@ -28,8 +28,6 @@ export interface CachedUidData {
   favoriteLoadoutId: string;
   updatedAt: number;
   dirty: boolean;
-  syncedCoins?: number;
-  knownAdminAdjustedAt?: number;
 }
 
 export const GUEST_UID = 'guest_local';
@@ -56,6 +54,33 @@ export function detectInAppBrowser(userAgent: string): InAppBrowserInfo {
   return { isInApp: false, appNameFa: null };
 }
 
+export function normalizeDigitsToAscii(input: string): string {
+  const faDigits = '۰۱۲۳۴۵۶۷۸۹';
+  const arDigits = '٠١٢٣٤٥٦٧٨٩';
+  return (input || '')
+    .replace(/[۰-۹]/g, (d) => String(faDigits.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String(arDigits.indexOf(d)));
+}
+
+export function normalizePhoneNumberE164(input: string): string | null {
+  const ascii = normalizeDigitsToAscii(input).trim();
+  if (!ascii) return null;
+  let cleaned = ascii.replace(/[\s\-().]/g, '');
+  if (cleaned.startsWith('00')) {
+    cleaned = '+' + cleaned.slice(2);
+  } else if (/^09\d{9}$/.test(cleaned)) {
+    cleaned = '+98' + cleaned.slice(1);
+  } else if (/^989\d{9}$/.test(cleaned)) {
+    cleaned = '+' + cleaned;
+  } else if (/^9\d{9}$/.test(cleaned)) {
+    cleaned = '+98' + cleaned;
+  }
+  if (!/^\+[1-9]\d{6,14}$/.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
+}
+
 export function isValidEmail(email: string): boolean {
   const trimmed = email.trim();
   if (!trimmed || trimmed.length > 254) return false;
@@ -76,7 +101,7 @@ export function validateDisplayName(name: string): string | null {
 }
 
 export interface AuthErrorContext {
-  mode?: 'google' | 'signin' | 'signup' | 'reset';
+  mode?: 'google' | 'signin' | 'signup' | 'reset' | 'phone';
   isGoogleEmail?: boolean;
 }
 
@@ -99,6 +124,24 @@ export function mapFirebaseAuthErrorFa(err: unknown, context?: AuthErrorContext)
   }
 
   switch (code) {
+    case 'auth/invalid-phone-number':
+      return 'شماره موبایل نامعتبر است. لطفاً شماره را با فرمت بین‌المللی (مثل +989123456789) وارد کنید.';
+    case 'auth/missing-phone-number':
+      return 'لطفاً شماره موبایل خود را وارد کنید.';
+    case 'auth/invalid-verification-code':
+      return 'کد تأیید وارد شده اشتباه است. لطفاً دوباره بررسی کنید.';
+    case 'auth/missing-verification-code':
+      return 'لطفاً کد تأیید پیامک‌شده را وارد کنید.';
+    case 'auth/code-expired':
+      return 'مهلت استفاده از کد تأیید تمام شده است. لطفاً دوباره درخواست ارسال کد بدهید.';
+    case 'auth/captcha-check-failed':
+      return 'تأیید امنیتی reCAPTCHA انجام نشد. لطفاً دوباره تلاش کنید.';
+    case 'auth/quota-exceeded':
+      return 'سهمیه ارسال پیامک در سرویس احراز هویت به پایان رسیده است. لطفاً از ورود با گوگل یا ایمیل استفاده کنید.';
+    case 'auth/credential-already-in-use':
+      return 'این شماره موبایل یا حساب قبلاً به حساب کاربری دیگری متصل شده است.';
+    case 'auth/provider-already-linked':
+      return 'این روش ورود قبلاً به حساب شما متصل شده است.';
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
       return 'ایمیل یا رمز عبور اشتباه است. اگر قبلاً با گوگل ثبت‌نام کرده‌اید، از دکمه «ورود با گوگل» استفاده کنید.';
@@ -126,6 +169,9 @@ export function mapFirebaseAuthErrorFa(err: unknown, context?: AuthErrorContext)
     case 'auth/unauthorized-domain':
       return 'این دامنه در تنظیمات Firebase Authentication مجاز نیست.';
     case 'auth/operation-not-allowed':
+      if (context?.mode === 'phone') {
+        return 'ورود با شماره موبایل در تنظیمات Firebase Authentication فعال نیست.';
+      }
       return context?.mode === 'google'
         ? 'ورود با گوگل در تنظیمات فعال نیست.'
         : 'ورود با ایمیل و رمز عبور در تنظیمات فعال نیست.';
@@ -138,6 +184,11 @@ export function mapFirebaseAuthErrorFa(err: unknown, context?: AuthErrorContext)
     case 'auth/internal-error':
       return 'خطای داخلی در سرور احراز هویت. لطفاً اتصال اینترنت خود را بررسی کنید.';
     default:
+      if (context?.mode === 'phone') {
+        return code
+          ? `خطا در ورود با شماره موبایل (${code}). لطفاً دوباره تلاش کنید یا از گوگل/ایمیل استفاده کنید.`
+          : 'ارسال یا تأیید کد پیامک انجام نشد. لطفاً دوباره تلاش کنید.';
+      }
       if (context?.mode === 'signin' || context?.mode === 'signup' || context?.mode === 'reset') {
         return code
           ? `خطا در انجام درخواست (${code}). لطفاً اتصال اینترنت را بررسی کرده و دوباره تلاش کنید.`
@@ -208,7 +259,7 @@ export function getActiveSession(): ActiveSessionRecord | null {
     const p = JSON.parse(raw) as Partial<ActiveSessionRecord>;
     if (!p || typeof p.uid !== 'string' || !p.uid.trim()) return null;
     const provider: AuthProviderKind =
-      p.provider === 'google' || p.provider === 'email' || p.provider === 'guest'
+      p.provider === 'google' || p.provider === 'email' || p.provider === 'phone' || p.provider === 'guest'
         ? p.provider
         : 'google';
     return {
@@ -281,14 +332,6 @@ export function loadUidCache(uid: string): CachedUidData | null {
           : 'ak47',
       updatedAt: typeof p.updatedAt === 'number' && Number.isFinite(p.updatedAt) ? p.updatedAt : 0,
       dirty: Boolean(p.dirty),
-      syncedCoins:
-        typeof p.syncedCoins === 'number' && Number.isFinite(p.syncedCoins)
-          ? Math.max(0, Math.floor(p.syncedCoins))
-          : undefined,
-      knownAdminAdjustedAt:
-        typeof p.knownAdminAdjustedAt === 'number' && Number.isFinite(p.knownAdminAdjustedAt)
-          ? Math.max(0, Math.floor(p.knownAdminAdjustedAt))
-          : undefined,
     };
   } catch {
     return null;
@@ -309,10 +352,6 @@ export function saveUidCache(record: CachedUidData): void {
         favoriteLoadoutId: record.favoriteLoadoutId || 'ak47',
         updatedAt: record.updatedAt,
         dirty: record.dirty,
-        ...(typeof record.syncedCoins === 'number' ? { syncedCoins: record.syncedCoins } : {}),
-        ...(typeof record.knownAdminAdjustedAt === 'number'
-          ? { knownAdminAdjustedAt: record.knownAdminAdjustedAt }
-          : {}),
       }),
     );
   } catch {
@@ -341,8 +380,6 @@ export interface ReconcileInput {
     favoriteLoadoutId: string;
     updatedAt: number;
     dirty: boolean;
-    syncedCoins?: number;
-    knownAdminAdjustedAt?: number;
   };
   cloud: {
     exists: boolean;
@@ -350,7 +387,6 @@ export interface ReconcileInput {
     cosmetics: CosmeticSaveState;
     favoriteLoadoutId: string;
     updatedAt: number;
-    adminAdjustedAt?: number;
   };
 }
 
@@ -360,7 +396,6 @@ export interface ReconcileResult {
   cosmetics: CosmeticSaveState;
   favoriteLoadoutId: string;
   updatedAt: number;
-  adminAdjustedAt: number;
   shouldUpload: boolean;
   migrated: boolean;
 }
@@ -370,7 +405,6 @@ export interface ReconcileResult {
  * 1) Never overwrite newer local data with older cloud data.
  * 2) Never overwrite populated progress with empty defaults.
  * 3) If cloud is missing, keep local and upload it (first-time migration).
- * 4) Admin coin adjustments (cloud.adminAdjustedAt > local.knownAdminAdjustedAt) are NEVER overwritten by stale local cache.
  */
 export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): ReconcileResult {
   const localHasData = hasMeaningfulProgress(local.profile, local.cosmetics);
@@ -382,40 +416,16 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
       cosmetics: sanitizeCosmeticState(local.cosmetics),
       favoriteLoadoutId: local.favoriteLoadoutId || 'ak47',
       updatedAt: local.updatedAt || Date.now(),
-      adminAdjustedAt: 0,
       shouldUpload: true,
       migrated: true,
     };
   }
 
-  const cloudAdminAdjustedAt = Math.max(0, Math.floor(Number(cloud.adminAdjustedAt) || 0));
-  const localKnownAdminAdjustedAt = Math.max(0, Math.floor(Number(local.knownAdminAdjustedAt) || 0));
-  const adminAdjusted = cloudAdminAdjustedAt > localKnownAdminAdjustedAt;
-  const offlineCoinDelta =
-    adminAdjusted && local.dirty && typeof local.syncedCoins === 'number'
-      ? local.profile.coins - local.syncedCoins
-      : 0;
-  const adminProtectedCoins = Math.max(0, cloud.profile.coins + offlineCoinDelta);
+  const cloudHasData = hasMeaningfulProgress(cloud.profile, cloud.cosmetics);
 
-  const cloudHasData = hasMeaningfulProgress(cloud.profile, cloud.cosmetics) || cloudAdminAdjustedAt > 0;
-
-  const finalize = (res: Omit<ReconcileResult, 'adminAdjustedAt'>): ReconcileResult => {
-    if (!adminAdjusted) {
-      return { ...res, adminAdjustedAt: cloudAdminAdjustedAt };
-    }
-    return {
-      ...res,
-      profile: {
-        ...res.profile,
-        coins: adminProtectedCoins,
-      },
-      adminAdjustedAt: cloudAdminAdjustedAt,
-    };
-  };
-
-  // Never let empty cloud defaults clobber real local progress (unless admin explicitly reset coins)
+  // Never let empty cloud defaults clobber real local progress
   if (!cloudHasData && localHasData) {
-    return finalize({
+    return {
       source: 'local',
       profile: local.profile,
       cosmetics: sanitizeCosmeticState(local.cosmetics),
@@ -423,12 +433,12 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
       updatedAt: Math.max(local.updatedAt, Date.now()),
       shouldUpload: true,
       migrated: false,
-    });
+    };
   }
 
-  // Strictly newer unsynced local data wins and pushes up (keeping admin-adjusted coins intact)
+  // Strictly newer unsynced local data wins and pushes up
   if (local.dirty && local.updatedAt > cloud.updatedAt) {
-    return finalize({
+    return {
       source: 'local',
       profile: local.profile,
       cosmetics: sanitizeCosmeticState(local.cosmetics),
@@ -436,25 +446,25 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
       updatedAt: local.updatedAt,
       shouldUpload: true,
       migrated: false,
-    });
+    };
   }
 
-  // Newer cloud data or newer admin adjustment wins
-  if (cloud.updatedAt > local.updatedAt || (adminAdjusted && !local.dirty)) {
-    return finalize({
+  // Newer cloud data wins
+  if (cloud.updatedAt > local.updatedAt) {
+    return {
       source: 'cloud',
       profile: cloud.profile,
       cosmetics: sanitizeCosmeticState(cloud.cosmetics),
       favoriteLoadoutId: cloud.favoriteLoadoutId || 'ak47',
-      updatedAt: Math.max(cloud.updatedAt, cloudAdminAdjustedAt),
-      shouldUpload: offlineCoinDelta !== 0,
+      updatedAt: cloud.updatedAt,
+      shouldUpload: false,
       migrated: false,
-    });
+    };
   }
 
   // Equal timestamps: dirty local wins; otherwise prefer cloud when it has data
   if (local.dirty && localHasData) {
-    return finalize({
+    return {
       source: 'local',
       profile: local.profile,
       cosmetics: sanitizeCosmeticState(local.cosmetics),
@@ -462,22 +472,22 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
       updatedAt: local.updatedAt || Date.now(),
       shouldUpload: true,
       migrated: false,
-    });
+    };
   }
 
   if (cloudHasData || !localHasData) {
-    return finalize({
+    return {
       source: 'cloud',
       profile: cloud.profile,
       cosmetics: sanitizeCosmeticState(cloud.cosmetics),
       favoriteLoadoutId: cloud.favoriteLoadoutId || 'ak47',
       updatedAt: cloud.updatedAt || local.updatedAt || Date.now(),
-      shouldUpload: offlineCoinDelta !== 0,
+      shouldUpload: false,
       migrated: false,
-    });
+    };
   }
 
-  return finalize({
+  return {
     source: 'local',
     profile: local.profile,
     cosmetics: sanitizeCosmeticState(local.cosmetics),
@@ -485,5 +495,5 @@ export function reconcileCloudAndLocal({ local, cloud }: ReconcileInput): Reconc
     updatedAt: local.updatedAt || Date.now(),
     shouldUpload: true,
     migrated: false,
-  });
+  };
 }
