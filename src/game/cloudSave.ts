@@ -86,18 +86,39 @@ function clampNonNegInt(value: unknown, fallback = 0): number {
   return Math.floor(num);
 }
 
-function mapFirestoreErrorFa(err: unknown): string {
-  const code = String((err as { code?: string })?.code ?? '').toLowerCase();
-  if (code.includes('permission-denied')) {
-    return 'دسترسی به ذخیره ابری مجاز نیست.';
+export function mapFirestoreErrorFa(err: unknown): string {
+  const rawCode = String((err as { code?: string })?.code ?? '').toLowerCase();
+  const rawMsg = String((err as { message?: string })?.message ?? err ?? '').toLowerCase();
+  const status = Number((err as { status?: number })?.status ?? 0);
+
+  if (
+    rawCode.includes('permission-denied') ||
+    rawCode.includes('unauthenticated') ||
+    status === 401 ||
+    rawMsg.includes('unauthorized')
+  ) {
+    return 'دسترسی به ذخیره ابری مجاز نیست. لطفاً دوباره وارد حساب خود شوید.';
+  }
+  if (status === 403 || rawMsg.includes('forbidden')) {
+    return 'شما اجازه انجام این عملیات روی ذخیره ابری را ندارید.';
+  }
+  if (status === 429 || rawMsg.includes('too many requests') || rawMsg.includes('rate limit')) {
+    return 'تعداد درخواست‌ها زیاد بوده است. لطفاً کمی بعد دوباره تلاش کنید.';
   }
   if (
-    code.includes('unavailable') ||
-    code.includes('failed-precondition') ||
-    code.includes('auth/timeout') ||
-    code.includes('deadline-exceeded')
+    rawCode.includes('unavailable') ||
+    rawCode.includes('failed-precondition') ||
+    rawCode.includes('auth/timeout') ||
+    rawCode.includes('deadline-exceeded') ||
+    rawMsg.includes('failed to fetch') ||
+    rawMsg.includes('networkerror') ||
+    rawMsg.includes('network error') ||
+    rawMsg.includes('timeout')
   ) {
     return 'ارتباط با سرور ذخیره ابری برقرار نشد. لطفاً دوباره تلاش کنید.';
+  }
+  if (status >= 500) {
+    return 'سرور موقتاً دچار خطا شده است. لطفاً کمی بعد دوباره تلاش کنید.';
   }
   return 'خطا در همگام‌سازی اطلاعات حساب. لطفاً دوباره تلاش کنید.';
 }
