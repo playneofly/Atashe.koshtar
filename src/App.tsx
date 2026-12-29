@@ -67,6 +67,7 @@ import {
   signInWithGoogle,
   subscribeAuthState,
   toAppAuthUser,
+  type User,
 } from './game/firebase';
 import {
   BanStatusInfo,
@@ -136,6 +137,9 @@ const OnlineModal = lazy(() => import('./components/OnlineModal').then((m) => ({
 const RedeemModal = lazy(() => import('./components/RedeemModal').then((m) => ({ default: m.RedeemModal })));
 const AtashiVizhehModal = lazy(() => import('./components/AtashiVizhehModal').then((m) => ({ default: m.AtashiVizhehModal })));
 const BanScreen = lazy(() => import('./components/BanScreen').then((m) => ({ default: m.BanScreen })));
+const AccountSecurityModal = lazy(() =>
+  import('./components/AccountSecurityModal').then((m) => ({ default: m.AccountSecurityModal })),
+);
 
 const ONLINE_FEATURE_ENABLED = false;
 
@@ -304,6 +308,7 @@ export default function App() {
     () => boot.authStatus,
   );
   const [authUser, setAuthUser] = useState<AppAuthUser | null>(() => boot.authUser);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authBusyAction, setAuthBusyAction] = useState<'google' | 'email' | 'reset' | null>(null);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [authErrorFa, setAuthErrorFa] = useState<string | null>(null);
@@ -352,6 +357,7 @@ export default function App() {
   const [emberDragonOpen, setEmberDragonOpen] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [accountSecurityOpen, setAccountSecurityOpen] = useState(false);
   const [coinShopOpen, setCoinShopOpen] = useState(false);
   const [redeemOpen, setRedeemOpen] = useState(false);
   const [buyMenuOpen, setBuyMenuOpen] = useState(false);
@@ -458,6 +464,7 @@ export default function App() {
     emberDragonOpen ||
     missionsOpen ||
     profileOpen ||
+    accountSecurityOpen ||
     coinShopOpen ||
     redeemOpen ||
     onlineModalOpen ||
@@ -902,6 +909,7 @@ export default function App() {
     setEmberDragonOpen(false);
     setMissionsOpen(false);
     setProfileOpen(false);
+    setAccountSecurityOpen(false);
     setCoinShopOpen(false);
     setRedeemOpen(false);
     setOnlineModalOpen(false);
@@ -1094,6 +1102,7 @@ export default function App() {
               setAccountVerified(false);
               authUserRef.current = null;
               setAuthUser(null);
+              setFirebaseUser(null);
               setAvatarFailed(false);
               closeAllOverlays();
               setAuthStatus('signed_out');
@@ -1105,6 +1114,7 @@ export default function App() {
 
           // Real Firebase user restored (Google or Email)
           setIsOffline(false);
+          setFirebaseUser(fbUser);
           const provider = detectUserProvider(fbUser, current?.provider === 'google' ? 'google' : 'email');
           const appUser = toAppAuthUser(fbUser, provider);
           // Avoid wiping displayName if newly created email user hasn't propagated profile yet
@@ -1309,6 +1319,7 @@ export default function App() {
     try {
       const fbUser = await signInWithGoogle();
       if (fbUser) {
+        setFirebaseUser(fbUser);
         const appUser = toAppAuthUser(fbUser, 'google');
         activateLocalUserSession(appUser, { syncCloud: true });
       }
@@ -1328,6 +1339,7 @@ export default function App() {
     explicitSignInRef.current = true;
     try {
       const fbUser = await signInWithEmail(email, password);
+      setFirebaseUser(fbUser);
       const appUser = toAppAuthUser(fbUser, 'email');
       activateLocalUserSession(appUser, { syncCloud: true });
     } catch (err) {
@@ -1348,6 +1360,7 @@ export default function App() {
     explicitSignInRef.current = true;
     try {
       const fbUser = await createAccountWithEmail(name, email, password);
+      setFirebaseUser(fbUser);
       const appUser = toAppAuthUser(fbUser, 'email');
       appUser.displayName = name.trim() || appUser.displayName;
       activateLocalUserSession(appUser, { syncCloud: true, isNewEmailAccount: true });
@@ -1684,6 +1697,7 @@ export default function App() {
     setBanInfo(null);
     setAccountVerified(false);
     setAuthUser(null);
+    setFirebaseUser(null);
     setAvatarFailed(false);
     setAuthErrorFa(null);
     setAuthNoticeFa(null);
@@ -1736,6 +1750,7 @@ export default function App() {
         !emberDragonOpen &&
         !missionsOpen &&
         !profileOpen &&
+        !accountSecurityOpen &&
         !coinShopOpen &&
         !redeemOpen
       ) {
@@ -1771,6 +1786,7 @@ export default function App() {
     emberDragonOpen,
     missionsOpen,
     profileOpen,
+    accountSecurityOpen,
     coinShopOpen,
     redeemOpen,
   ]);
@@ -2084,9 +2100,20 @@ export default function App() {
             {/* Right cluster (RTL start): Profile chip + پوکه balance */}
             <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 min-w-0">
               {authUser && (
-                <div
+                <button
+                  type="button"
                   data-testid="menu-user-card"
-                  className="flex items-center gap-1.5 bg-[#0B1325]/75 backdrop-blur-md border border-white/12 text-white rounded-2xl pl-2.5 pr-1.5 py-1 shadow-[0_6px_20px_rgba(0,0,0,0.35)] min-w-0 max-w-[205px] sm:max-w-[260px]"
+                  aria-label="تنظیمات حساب و امنیت"
+                  title="حساب و امنیت"
+                  style={{ touchAction: 'manipulation' }}
+                  onClick={() => {
+                    if (authUser.provider === 'guest' || !firebaseUser) {
+                      showTransientCloudNotice('برای مدیریت حساب و امنیت، لطفاً با حساب کاربری وارد شوید.');
+                      return;
+                    }
+                    setAccountSecurityOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 bg-[#0B1325]/75 hover:bg-[#152340]/90 active:scale-[0.98] backdrop-blur-md border border-white/12 hover:border-white/25 text-white rounded-2xl pl-2.5 pr-1.5 py-1 shadow-[0_6px_20px_rgba(0,0,0,0.35)] min-w-0 max-w-[205px] sm:max-w-[260px] cursor-pointer transition-all"
                 >
                   {authUser.photoURL && !avatarFailed ? (
                     <img
@@ -2128,7 +2155,7 @@ export default function App() {
                       </span>
                     )}
                   </div>
-                </div>
+                </button>
               )}
 
               {(isOffline || authUser?.provider === 'guest') && (
@@ -2601,6 +2628,15 @@ export default function App() {
             displayName={authUser?.displayName || 'بازیکن'}
             onReset={handleResetProfile}
             onClose={() => setProfileOpen(false)}
+          />
+        )}
+
+        {accountSecurityOpen && firebaseUser && (
+          <AccountSecurityModal
+            user={firebaseUser}
+            onClose={() => setAccountSecurityOpen(false)}
+            onNotice={(msg) => showTransientCloudNotice(msg)}
+            onError={(msg) => showTransientCloudNotice(msg)}
           />
         )}
 
