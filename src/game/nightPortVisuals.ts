@@ -1,11 +1,35 @@
 import * as THREE from 'three';
 import { FpsTextures } from './textures';
 import { ArenaMapData } from './types';
+import { mergeStaticByMaterial } from './weaponParts';
 
 export interface NightPortBuildResult {
   group: THREE.Group;
   update: (dt: number) => void;
   dispose: () => void;
+}
+
+function makeWorldScaledBox(w: number, h: number, d: number, tileScale = 0.24): THREE.BoxGeometry {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  const norm = geo.attributes.normal as THREE.BufferAttribute;
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) {
+    const nx = Math.abs(norm.getX(i));
+    const ny = Math.abs(norm.getY(i));
+    const x = pos.getX(i) + w * 0.5;
+    const y = pos.getY(i) + h * 0.5;
+    const z = pos.getZ(i) + d * 0.5;
+    if (ny > 0.7) {
+      uv.setXY(i, x * tileScale, z * tileScale);
+    } else if (nx > 0.7) {
+      uv.setXY(i, z * tileScale, y * tileScale);
+    } else {
+      uv.setXY(i, x * tileScale, y * tileScale);
+    }
+  }
+  uv.needsUpdate = true;
+  return geo;
 }
 
 function makeAsphaltTexture(): THREE.CanvasTexture {
@@ -184,9 +208,14 @@ function makePuddleTexture(): THREE.CanvasTexture {
 export function buildNightPortVisuals(
   map: ArenaMapData,
   textures: FpsTextures,
-  _isSoftwareGl: boolean,
+  isSoftwareGl: boolean,
 ): NightPortBuildResult {
   const group = new THREE.Group();
+  const staticGroup = new THREE.Group();
+  group.add(staticGroup);
+  const skipMerge = new Set<THREE.Object3D>();
+  const shadowCasterMats = new Set<THREE.Material>();
+
   const ownedGeos: THREE.BufferGeometry[] = [];
   const ownedMats: THREE.Material[] = [];
   const ownedTexs: THREE.Texture[] = [];
@@ -195,8 +224,9 @@ export function buildNightPortVisuals(
     ownedGeos.push(g);
     return g;
   };
-  const regMat = <T extends THREE.Material>(m: T): T => {
+  const regMat = <T extends THREE.Material>(m: T, castsShadow = true): T => {
     ownedMats.push(m);
+    if (castsShadow) shadowCasterMats.add(m);
     return m;
   };
   const regTex = <T extends THREE.Texture>(t: T): T => {
@@ -217,20 +247,33 @@ export function buildNightPortVisuals(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: asphaltTex,
+      normalMap: textures.envConcreteNormalTex,
+      normalScale: new THREE.Vector2(0.45, 0.45),
       roughness: 0.42,
       metalness: 0.18,
     }),
+    false,
   );
   const dockFloor = new THREE.Mesh(regGeo(new THREE.BoxGeometry(92.4, 1.8, 106.4)), dockMat);
   dockFloor.position.set(-7.2, -0.9, 0);
   dockFloor.receiveShadow = true;
+  skipMerge.add(dockFloor);
   group.add(dockFloor);
 
   // Quay wall face dropping into the dark sea at X = 39
-  const quayWallMat = regMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 }));
-  const quayFace = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.2, 2.8, 106.4)), quayWallMat);
+  const quayWallMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      map: textures.wallTex,
+      normalMap: textures.envConcreteNormalTex,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      roughness: 0.85,
+    }),
+    false,
+  );
+  const quayFace = new THREE.Mesh(regGeo(makeWorldScaledBox(1.2, 2.8, 106.4, 0.2)), quayWallMat);
   quayFace.position.set(38.9, -1.4, 0);
-  group.add(quayFace);
+  staticGroup.add(quayFace);
 
   // Yellow hazard stripe running along quay edge
   const hazardMat = regMat(
@@ -373,19 +416,30 @@ export function buildNightPortVisuals(
   // 4) Moored Cargo Ship (Site A playable deck X=39..51.2 + outer superstructure out to X=68)
   const shipHullMat = regMat(new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.68, metalness: 0.25 }));
   const shipDarkMat = regMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.35 }));
-  const shipDeckMat = regMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.52, metalness: 0.28 }));
-  const shipCabinMat = regMat(new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.6 }));
-  const warmWinMat = regMat(new THREE.MeshBasicMaterial({ color: 0xfde68a }));
+  const shipDeckMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      map: textures.bridgeTex,
+      normalMap: textures.envConcreteNormalTex,
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      roughness: 0.52,
+      metalness: 0.32,
+    }),
+    false,
+  );
+  const shipCabinMat = regMat(new THREE.MeshStandardMaterial({ color: 0xcbd8e6, roughness: 0.6 }));
+  const warmWinMat = regMat(new THREE.MeshBasicMaterial({ color: 0xfde68a }), false);
 
   // Lower hull extending from quay X=39 out into sea X=67
   const shipHull = new THREE.Mesh(regGeo(new THREE.BoxGeometry(28.5, 3.0, 40.5)), shipHullMat);
   shipHull.position.set(53.4, -0.3, 0);
-  group.add(shipHull);
+  staticGroup.add(shipHull);
 
   // Upper playable + outer cargo deck slab
-  const shipDeck = new THREE.Mesh(regGeo(new THREE.BoxGeometry(29.0, 0.5, 38.0)), shipDeckMat);
+  const shipDeck = new THREE.Mesh(regGeo(makeWorldScaledBox(29.0, 0.5, 38.0, 0.35)), shipDeckMat);
   shipDeck.position.set(53.5, 1.35, 0);
   shipDeck.receiveShadow = true;
+  skipMerge.add(shipDeck);
   group.add(shipDeck);
 
   // Ship bow (north) & stern (south) tapers
@@ -395,38 +449,38 @@ export function buildNightPortVisuals(
   bowGeo.scale(1.15, 0.26, 1.0);
   const shipBow = new THREE.Mesh(bowGeo, shipDarkMat);
   shipBow.position.set(53.5, 0.2, -24.5);
-  group.add(shipBow);
+  staticGroup.add(shipBow);
 
   // Glowing wheelhouse bridge superstructure perched out on the sea side (X = 56..66, non-playable scenic centerpiece)
   const bridgeBase = new THREE.Mesh(regGeo(new THREE.BoxGeometry(9.6, 10.5, 18.0)), shipCabinMat);
   bridgeBase.position.set(61.5, 6.8, -1.5);
-  group.add(bridgeBase);
+  staticGroup.add(bridgeBase);
 
   const bridgeTop = new THREE.Mesh(regGeo(new THREE.BoxGeometry(11.4, 2.8, 20.5)), shipCabinMat);
   bridgeTop.position.set(61.2, 12.6, -1.5);
-  group.add(bridgeTop);
+  staticGroup.add(bridgeTop);
 
   // Bridge glowing window strip (facing arena)
   const winStrip = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.25, 1.15, 18.4)), warmWinMat);
   winStrip.position.set(55.48, 12.7, -1.5);
-  group.add(winStrip);
+  staticGroup.add(winStrip);
 
   const cabinWinRow = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.25, 0.75, 14.0)), warmWinMat);
   cabinWinRow.position.set(56.68, 8.6, -1.5);
-  group.add(cabinWinRow);
+  staticGroup.add(cabinWinRow);
 
   // Smokestack funnel with orange band
   const funnel = new THREE.Mesh(regGeo(new THREE.BoxGeometry(4.2, 5.2, 5.0)), shipDarkMat);
   funnel.position.set(62.2, 16.4, 2.5);
-  group.add(funnel);
-  const funnelBand = new THREE.Mesh(regGeo(new THREE.BoxGeometry(4.4, 1.2, 5.2)), regMat(new THREE.MeshBasicMaterial({ color: 0xea580c })));
+  staticGroup.add(funnel);
+  const funnelBand = new THREE.Mesh(regGeo(new THREE.BoxGeometry(4.4, 1.2, 5.2)), regMat(new THREE.MeshBasicMaterial({ color: 0xea580c }), false));
   funnelBand.position.set(62.2, 17.6, 2.5);
-  group.add(funnelBand);
+  staticGroup.add(funnelBand);
 
   // 5) Towering Harbor Gantry Cranes (central road crane + dock cargo crane over ship)
   const craneOrange = regMat(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.55, metalness: 0.35 }));
   const craneSteel = regMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.5 }));
-  const beaconMat = regMat(new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
+  const beaconMat = regMat(new THREE.MeshBasicMaterial({ color: 0xff3b30 }), false);
   const beacons: THREE.Mesh[] = [];
 
   const addBeacon = (x: number, y: number, z: number) => {
@@ -441,21 +495,21 @@ export function buildNightPortVisuals(
     for (const sz of [-4.2, 4.2]) {
       const leg = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.1, 14.5, 1.1)), craneOrange);
       leg.position.set(sx, 7.25, sz);
-      group.add(leg);
+      staticGroup.add(leg);
     }
     const sideBeam = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.2, 1.2, 9.6)), craneOrange);
     sideBeam.position.set(sx, 14.4, 0);
-    group.add(sideBeam);
+    staticGroup.add(sideBeam);
   }
   const cCrossN = new THREE.Mesh(regGeo(new THREE.BoxGeometry(26.4, 1.4, 1.2)), craneOrange);
   cCrossN.position.set(0, 14.6, -4.2);
-  group.add(cCrossN);
+  staticGroup.add(cCrossN);
   const cCrossS = new THREE.Mesh(regGeo(new THREE.BoxGeometry(26.4, 1.4, 1.2)), craneOrange);
   cCrossS.position.set(0, 14.6, 4.2);
-  group.add(cCrossS);
+  staticGroup.add(cCrossS);
   const trolley = new THREE.Mesh(regGeo(new THREE.BoxGeometry(3.4, 2.0, 7.2)), craneSteel);
   trolley.position.set(0, 15.6, 0);
-  group.add(trolley);
+  staticGroup.add(trolley);
   addBeacon(-12.2, 15.6, -4.2);
   addBeacon(12.2, 15.6, 4.2);
 
@@ -463,31 +517,171 @@ export function buildNightPortVisuals(
   for (const sz of [-15.2, 15.2]) {
     const landLeg = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.25, 22.0, 1.25)), craneOrange);
     landLeg.position.set(36.2, 11.0, sz);
-    group.add(landLeg);
+    staticGroup.add(landLeg);
     const seaLeg = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.25, 22.0, 1.25)), craneOrange);
     seaLeg.position.set(49.5, 11.0, sz);
-    group.add(seaLeg);
+    staticGroup.add(seaLeg);
     const boom = new THREE.Mesh(regGeo(new THREE.BoxGeometry(38.0, 1.4, 1.35)), craneOrange);
     boom.position.set(49.5, 19.6, sz);
-    group.add(boom);
+    staticGroup.add(boom);
     addBeacon(68.2, 20.6, sz);
     addBeacon(36.2, 22.4, sz);
   }
   const topTie = new THREE.Mesh(regGeo(new THREE.BoxGeometry(1.3, 1.3, 31.8)), craneOrange);
   topTie.position.set(49.5, 22.0, 0);
-  group.add(topTie);
+  staticGroup.add(topTie);
 
-  // 6) Playable Elevated Decks (crane bridge, overlook, warehouse catwalk) — crisp dark steel grating + orange trim
-  const deckSteelMat = regMat(new THREE.MeshStandardMaterial({ color: 0x3f4e63, roughness: 0.48, metalness: 0.42 }));
+  // 6) Playable Elevated Decks & Remaining Nightport PBR Structures (Walls, Tunnel, Warehouse, Crates, Ramps)
+  const deckSteelMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3f4e63,
+      map: textures.bridgeTex,
+      normalMap: textures.envConcreteNormalTex,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.48,
+      metalness: 0.46,
+    }),
+  );
+  const npConcreteWallMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2c3a4c,
+      map: textures.wallTex,
+      normalMap: textures.envConcreteNormalTex,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.86,
+      metalness: 0.06,
+    }),
+  );
+  const npBuildingCladdingMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38495e,
+      map: textures.containerTex,
+      normalMap: textures.envCorrugatedNormalTex,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughness: 0.62,
+      metalness: 0.36,
+    }),
+  );
+  const npScreenWallMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x47596e,
+      map: textures.stuccoTex,
+      normalMap: textures.envStuccoNormalTex,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.82,
+      metalness: 0.08,
+    }),
+  );
+  const npWoodCrateMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb67b42,
+      map: textures.crateTex,
+      normalMap: textures.woodNormalTex,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughness: 0.78,
+      metalness: 0.04,
+    }),
+  );
+  const npBarrierMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      map: textures.wallTex,
+      normalMap: textures.envConcreteNormalTex,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      roughness: 0.84,
+      metalness: 0.1,
+    }),
+  );
+  const npOrangeRailMat = regMat(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5, metalness: 0.38 }));
+  const npCyanRailMat = regMat(new THREE.MeshStandardMaterial({ color: 0x2689b8, roughness: 0.48, metalness: 0.42 }));
+  const npRampMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x9aa6b4,
+      map: textures.rampTex,
+      normalMap: textures.envConcreteNormalTex,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      roughness: 0.72,
+      metalness: 0.28,
+    }),
+  );
+
+  const deckAndSpecialIds = new Set([
+    'np-crane-bridge', 'np-overlook-a', 'np-catwalk-b',
+    'np-ship-cont-1', 'np-ship-cont-2',
+    'np-cont-se-1', 'np-cont-se-2', 'np-cont-se-3', 'np-cont-upper',
+    'np-cont-ne-1', 'np-cont-ne-2',
+    'np-shelf-nw', 'np-shelf-sw', 'np-shelf-ne', 'np-shelf-se',
+  ]);
+
   for (const id of ['np-crane-bridge', 'np-overlook-a', 'np-catwalk-b']) {
     const s = map.solids.find((b) => b.id === id);
     if (!s) continue;
     const w = s.maxX - s.minX;
     const h = s.maxY - s.minY;
     const d = s.maxZ - s.minZ;
-    const deck = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w, h, d)), deckSteelMat);
+    const deck = new THREE.Mesh(regGeo(makeWorldScaledBox(w, h, d, 0.35)), deckSteelMat);
     deck.position.set((s.minX + s.maxX) * 0.5, (s.minY + s.maxY) * 0.5, (s.minZ + s.maxZ) * 0.5);
-    group.add(deck);
+    staticGroup.add(deck);
+  }
+
+  for (const s of map.solids) {
+    if (s.hiddenVisual || deckAndSpecialIds.has(s.id)) continue;
+    const w = s.maxX - s.minX;
+    const h = s.maxY - s.minY;
+    const d = s.maxZ - s.minZ;
+    const cx = (s.minX + s.maxX) * 0.5;
+    const cy = (s.minY + s.maxY) * 0.5;
+    const cz = (s.minZ + s.maxZ) * 0.5;
+
+    let mat: THREE.Material = npConcreteWallMat;
+    let tileScale = 0.24;
+    if (s.kind === 'bridge') {
+      mat = deckSteelMat;
+      tileScale = 0.35;
+    } else if (s.kind === 'building') {
+      mat = s.id.includes('screen') ? npScreenWallMat : npBuildingCladdingMat;
+      tileScale = 0.22;
+    } else if (s.kind === 'crate') {
+      if (s.id.includes('par')) {
+        mat = s.id.includes('cw-par') ? npCyanRailMat : npOrangeRailMat;
+      } else if (s.id.includes('mid-bar')) {
+        mat = npBarrierMat;
+      } else {
+        mat = npWoodCrateMat;
+        tileScale = 1 / Math.max(1.2, Math.min(w, d));
+      }
+    } else if (s.id.includes('rail')) {
+      mat = craneSteel;
+    }
+
+    const m = new THREE.Mesh(regGeo(makeWorldScaledBox(w, h, d, tileScale)), mat);
+    m.position.set(cx, cy, cz);
+    staticGroup.add(m);
+  }
+
+  for (const r of map.ramps) {
+    if (r.hiddenVisual) continue;
+    const w = r.maxX - r.minX;
+    const d = r.maxZ - r.minZ;
+    const rise = r.yHigh - r.yLow;
+    const cx = (r.minX + r.maxX) * 0.5;
+    const cy = (r.yLow + r.yHigh) * 0.5 - 0.08;
+    const cz = (r.minZ + r.maxZ) * 0.5;
+    if (r.axis === 'z') {
+      const len = Math.hypot(d, rise);
+      const deck = new THREE.Mesh(regGeo(makeWorldScaledBox(w, 0.24, len, 0.3)), npRampMat);
+      const angle = Math.atan2(rise, d);
+      deck.position.set(cx, cy, cz);
+      deck.rotation.x = r.lowSide === 'min' ? -angle : angle;
+      staticGroup.add(deck);
+    } else {
+      const len = Math.hypot(w, rise);
+      const deck = new THREE.Mesh(regGeo(makeWorldScaledBox(len, 0.24, d, 0.3)), npRampMat);
+      const angle = Math.atan2(rise, w);
+      deck.position.set(cx, cy, cz);
+      deck.rotation.z = r.lowSide === 'min' ? angle : -angle;
+      staticGroup.add(deck);
+    }
   }
 
   // 7) Instanced Corrugated Shipping Containers (matches exact collision boxes + scenic background stacks!)
@@ -518,11 +712,15 @@ export function buildNightPortVisuals(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: textures.containerTex,
+      normalMap: textures.envCorrugatedNormalTex,
+      normalScale: new THREE.Vector2(0.9, 0.9),
       roughness: 0.56,
-      metalness: 0.25,
+      metalness: 0.34,
     }),
   );
   const contInst = new THREE.InstancedMesh(regGeo(new THREE.BoxGeometry(1, 1, 1)), contMat, totalCont);
+  contInst.castShadow = !isSoftwareGl;
+  contInst.receiveShadow = true;
   const tmpColor = new THREE.Color();
   contBoxes.forEach((b, i) => {
     dummy.position.set((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, (b.minZ + b.maxZ) * 0.5);
@@ -551,8 +749,16 @@ export function buildNightPortVisuals(
   // 8) Warehouse Storage Shelves (multi-tier steel racks loaded with cargo boxes) + open roof girders
   const shelfIds = ['np-shelf-nw', 'np-shelf-sw', 'np-shelf-ne', 'np-shelf-se'];
   const shelfFrameMat = regMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48, metalness: 0.55 }));
-  const shelfCrateMat = regMat(new THREE.MeshStandardMaterial({ color: 0xb45309, map: textures.crateTex, roughness: 0.72 }));
-  const shelfBlueCrateMat = regMat(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.6 }));
+  const shelfCrateMat = regMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb45309,
+      map: textures.crateTex,
+      normalMap: textures.woodNormalTex,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      roughness: 0.74,
+    }),
+  );
+  const shelfBlueCrateMat = regMat(new THREE.MeshStandardMaterial({ color: 0x166494, roughness: 0.62, metalness: 0.14 }));
 
   shelfIds.forEach((id, idx) => {
     const s = map.solids.find((b) => b.id === id);
@@ -568,7 +774,7 @@ export function buildNightPortVisuals(
       for (const pz of [-0.46, 0.46]) {
         const post = new THREE.Mesh(regGeo(new THREE.BoxGeometry(0.16, h, 0.16)), shelfFrameMat);
         post.position.set(cx + px * w, h * 0.5, cz + pz * d);
-        group.add(post);
+        staticGroup.add(post);
       }
     }
     // 3 rack plank levels + cargo boxes sitting on shelves
@@ -576,20 +782,20 @@ export function buildNightPortVisuals(
       if (ly > h - 0.1) return;
       const deck = new THREE.Mesh(regGeo(new THREE.BoxGeometry(w, 0.12, d)), shelfFrameMat);
       deck.position.set(cx, ly, cz);
-      group.add(deck);
+      staticGroup.add(deck);
       if (tier < 2) {
         const box1 = new THREE.Mesh(
           regGeo(new THREE.BoxGeometry(w * 0.78, 0.88, d * 0.36)),
           (tier + idx) % 2 === 0 ? shelfCrateMat : shelfBlueCrateMat,
         );
         box1.position.set(cx, ly + 0.5, cz - d * 0.22);
-        group.add(box1);
+        staticGroup.add(box1);
         const box2 = new THREE.Mesh(
           regGeo(new THREE.BoxGeometry(w * 0.78, 0.88, d * 0.36)),
           (tier + idx) % 2 === 0 ? shelfBlueCrateMat : shelfCrateMat,
         );
         box2.position.set(cx, ly + 0.5, cz + d * 0.22);
-        group.add(box2);
+        staticGroup.add(box2);
       }
     });
   });
@@ -598,7 +804,7 @@ export function buildNightPortVisuals(
   for (let z = -15; z <= 15; z += 7.5) {
     const truss = new THREE.Mesh(regGeo(new THREE.BoxGeometry(23.5, 0.48, 0.55)), shelfFrameMat);
     truss.position.set(-38.2, 6.35, z);
-    group.add(truss);
+    staticGroup.add(truss);
   }
 
   // 9) Instanced Harbor Lamp Poles + Warm Emissive Heads + Baked Additive Ground Light Pools (0 PointLights!)
@@ -694,6 +900,16 @@ export function buildNightPortVisuals(
   addSign('تونل', '#2dd4bf', '#14b8a6', -18.0, 4.5, -24.1, 3.8, 1.15, Math.PI);
   addSign('گمرک شمال', '#60a5fa', '#2563eb', 0, 5.5, -33.1, 6.2, 1.75, 0);
 
+  mergeStaticByMaterial(staticGroup, skipMerge, group);
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj !== dockFloor && obj !== seaMesh) {
+      obj.receiveShadow = true;
+      if (shadowCasterMats.has(obj.material as THREE.Material)) {
+        obj.castShadow = !isSoftwareGl;
+      }
+    }
+  });
+
   let animTime = 0;
   const update = (dt: number) => {
     animTime += dt;
@@ -709,6 +925,11 @@ export function buildNightPortVisuals(
   };
 
   const dispose = () => {
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh || obj instanceof THREE.Points) {
+        obj.geometry?.dispose();
+      }
+    });
     ownedGeos.forEach((g) => g.dispose());
     ownedMats.forEach((m) => m.dispose());
     ownedTexs.forEach((t) => t.dispose());

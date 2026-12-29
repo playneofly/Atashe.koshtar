@@ -42,6 +42,7 @@ import {
   SkinTier,
 } from './cosmetics';
 import { onAnyCharacterGltfLoaded, prefetchCharacters, preloadBothCharacters } from './characterGltfLoader';
+import { buildClassicMapVisuals, ClassicMapBuildResult } from './classicMapVisuals';
 import { buildKarvansaraVisuals, KarvansaraBuildResult } from './karvansaraVisuals';
 import { buildNightPortVisuals, NightPortBuildResult } from './nightPortVisuals';
 import { buildArenaMap, getMapCalloutFa } from './map';
@@ -361,6 +362,7 @@ export class FpsEngine {
 
   private map: ArenaMapData;
   private mapGroup = new THREE.Group();
+  private classicMapVisuals: ClassicMapBuildResult | null = null;
   private karvansaraVisuals: KarvansaraBuildResult | null = null;
   private nightPortVisuals: NightPortBuildResult | null = null;
   private bombMesh: THREE.Group;
@@ -1484,20 +1486,38 @@ export class FpsEngine {
     c.height = 256;
     const ctx = c.getContext('2d')!;
     ctx.clearRect(0, 0, 256, 256);
-    ctx.fillStyle = colorHex;
-    ctx.globalAlpha = 0.22;
+    // Subtle weathered tactical spray stencil (no thick cartoon outline)
+    ctx.strokeStyle = colorHex;
+    ctx.globalAlpha = 0.42;
+    ctx.lineWidth = 6;
+    ctx.setLineDash([28, 14]);
     ctx.beginPath();
-    ctx.arc(128, 128, 114, 0, Math.PI * 2);
+    ctx.arc(128, 128, 108, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = colorHex;
+    ctx.globalAlpha = 0.14;
+    ctx.beginPath();
+    ctx.arc(128, 128, 96, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = 0.92;
-    ctx.strokeStyle = '#1A1820';
-    ctx.lineWidth = 10;
-    ctx.font = '900 124px sans-serif';
+
+    ctx.globalAlpha = 0.86;
+    ctx.font = '800 120px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.strokeText(label, 128, 134);
     ctx.fillStyle = colorHex;
     ctx.fillText(label, 128, 134);
+
+    // Subtle concrete wear specks over painted stencil
+    ctx.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 95; i++) {
+      const sx = ((i * 73) % 240) + 8;
+      const sy = ((i * 137) % 240) + 8;
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(sx, sy, 3 + (i % 4), 2 + (i % 3));
+    }
+    ctx.globalCompositeOperation = 'source-over';
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
@@ -1530,6 +1550,8 @@ export class FpsEngine {
 
   private rebuildWorldForMap(mapData: ArenaMapData): void {
     this.map = mapData;
+    this.classicMapVisuals?.dispose();
+    this.classicMapVisuals = null;
     this.karvansaraVisuals?.dispose();
     this.karvansaraVisuals = null;
     this.nightPortVisuals?.dispose();
@@ -1572,8 +1594,6 @@ export class FpsEngine {
     }
     this.applySunShadowFrustum(computeMapShadowFrustum(mapData, this.sunLight.position));
 
-    const S = mapData.halfSize;
-
     // Sky dome gradient shader
     const skyDome = new THREE.Mesh(
       new THREE.SphereGeometry(isNightPort ? 240 : 150, 20, 14),
@@ -1592,38 +1612,48 @@ export class FpsEngine {
     );
     this.mapGroup.add(skyDome);
 
+    const isWaterOuter = isNightPort || mapData.id === 'harbor';
     const outer = new THREE.Mesh(
-      new THREE.PlaneGeometry(isNightPort ? 520 : 340, isNightPort ? 520 : 340),
-      new THREE.MeshBasicMaterial({ color: pal.waterOrOuterColor }),
+      new THREE.PlaneGeometry(isNightPort ? 520 : 380, isNightPort ? 520 : 380),
+      new THREE.MeshStandardMaterial({
+        color: isWaterOuter ? (isNightPort ? 0x0b1f36 : 0x16556e) : pal.waterOrOuterColor,
+        roughness: isWaterOuter ? 0.28 : 0.94,
+        metalness: isWaterOuter ? 0.45 : 0.02,
+      }),
     );
     outer.rotation.x = -Math.PI / 2;
-    outer.position.y = isNightPort ? -1.15 : -0.9;
+    outer.position.y = isNightPort ? -1.15 : -0.95;
+    outer.receiveShadow = true;
     this.mapGroup.add(outer);
 
     if (isNightPort) {
       this.nightPortVisuals = buildNightPortVisuals(mapData, this.textures, this.isSoftwareGl);
       this.mapGroup.add(this.nightPortVisuals.group);
-    } else if (!isKarvansara) {
-      const floor = new THREE.Mesh(
-        new THREE.BoxGeometry(S * 2 + 2.4, 1.6, S * 2 + 2.4),
-        this.models.toon(pal.floorTint, this.textures.floorTex),
-      );
-      floor.position.set(0, -0.8, 0);
-      floor.receiveShadow = true;
-      this.mapGroup.add(floor);
-    } else {
+    } else if (isKarvansara) {
       this.karvansaraVisuals = buildKarvansaraVisuals(mapData, this.textures, this.isSoftwareGl);
       this.mapGroup.add(this.karvansaraVisuals.group);
+    } else {
+      this.classicMapVisuals = buildClassicMapVisuals(
+        mapData,
+        this.textures,
+        this.isSoftwareGl,
+        this.qualityProfile.effectiveLevel,
+      );
+      this.mapGroup.add(this.classicMapVisuals.group);
     }
 
-    // Painted Bomb Site A & B rings + floor labels (elevated cleanly to site.y!)
+    // Painted Bomb Site A & B stencil markers (elevated cleanly to site.y!)
     for (const site of mapData.bombSites) {
-      const siteColor = site.id === 'A' ? 0xff5252 : 0xff9f43;
-      const cssColor = site.id === 'A' ? '#FF5252' : '#FF9F43';
+      const siteColor = site.id === 'A' ? 0xd94b43 : 0xd98636;
+      const cssColor = site.id === 'A' ? '#D94B43' : '#D98636';
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(site.radius - 0.35, site.radius, 32),
-        new THREE.MeshBasicMaterial({
+        new THREE.RingGeometry(site.radius - 0.26, site.radius, 36),
+        new THREE.MeshStandardMaterial({
           color: siteColor,
+          roughness: 0.78,
+          metalness: 0.05,
+          transparent: true,
+          opacity: 0.72,
           side: THREE.DoubleSide,
           polygonOffset: true,
           polygonOffsetFactor: -1,
@@ -1638,8 +1668,10 @@ export class FpsEngine {
       this.ownedMapTextures.push(decalTex);
       const decal = new THREE.Mesh(
         new THREE.PlaneGeometry(site.radius * 1.45, site.radius * 1.45),
-        new THREE.MeshBasicMaterial({
+        new THREE.MeshStandardMaterial({
           map: decalTex,
+          roughness: 0.85,
+          metalness: 0.02,
           transparent: true,
           depthWrite: false,
           polygonOffset: true,
@@ -1652,57 +1684,15 @@ export class FpsEngine {
       this.mapGroup.add(decal);
     }
 
-    for (const b of mapData.solids) {
-      if (b.hiddenVisual) continue;
-      const w = b.maxX - b.minX;
-      const h = b.maxY - b.minY;
-      const d = b.maxZ - b.minZ;
-      const cx = (b.minX + b.maxX) * 0.5;
-      const cy = (b.minY + b.maxY) * 0.5;
-      const cz = (b.minZ + b.maxZ) * 0.5;
-
-      let mat: THREE.MeshToonMaterial;
-      let outline = 0.05;
-      if (b.kind === 'container') mat = this.models.toon(b.color ?? 0xe55039, this.textures.containerTex);
-      else if (b.kind === 'crate') { mat = this.models.toon(0xffffff, this.textures.crateTex); outline = 0.036; }
-      else if (b.kind === 'building') { mat = this.models.toon(b.color ?? pal.buildingA, this.textures.stuccoTex); outline = 0.042; }
-      else if (b.kind === 'bridge') { mat = this.models.toon(0xffffff, this.textures.bridgeTex); outline = 0.045; }
-      else { mat = this.models.toon(b.color ?? pal.wallColor, this.textures.wallTex); outline = 0.038; }
-
-      const mesh = this.models.addOutlined(this.mapGroup, new THREE.BoxGeometry(w, h, d), mat, outline, b.kind !== 'wall');
-      mesh.position.set(cx, cy, cz);
-    }
-
-    // Ramps (supports both X and Z axes)
-    for (const r of mapData.ramps) {
-      if (r.hiddenVisual) continue;
-      const w = r.maxX - r.minX;
-      const d = r.maxZ - r.minZ;
-      const rise = r.yHigh - r.yLow;
-      if (r.axis === 'z') {
-        const len = Math.hypot(d, rise);
-        const deck = this.models.addOutlined(this.mapGroup, new THREE.BoxGeometry(w, 0.24, len), this.models.toon(0xffffff, this.textures.rampTex), 0.035);
-        const angle = Math.atan2(rise, d);
-        deck.position.set((r.minX + r.maxX) * 0.5, (r.yLow + r.yHigh) * 0.5 - 0.08, (r.minZ + r.maxZ) * 0.5);
-        deck.rotation.x = r.lowSide === 'min' ? -angle : angle;
-      } else {
-        const len = Math.hypot(w, rise);
-        const deck = this.models.addOutlined(this.mapGroup, new THREE.BoxGeometry(len, 0.24, d), this.models.toon(0xffffff, this.textures.rampTex), 0.035);
-        const angle = Math.atan2(rise, w);
-        deck.position.set((r.minX + r.maxX) * 0.5, (r.yLow + r.yHigh) * 0.5 - 0.08, (r.minZ + r.maxZ) * 0.5);
-        deck.rotation.z = r.lowSide === 'min' ? angle : -angle;
-      }
-    }
-
-    // Instanced props for 60 FPS mobile performance
+    // Instanced realistic multi-part PBR props for 60 FPS mobile performance
     const groups: Record<'barrel' | 'cone' | 'bollard' | 'bush', typeof mapData.propSpots> = {
       barrel: [], cone: [], bollard: [], bush: [],
     };
     for (const p of mapData.propSpots) groups[p.kind].push(p);
-    const makeInst = (items: typeof mapData.propSpots, geo: THREE.BufferGeometry, mat: THREE.Material, yOff: number, tints?: number[]) => {
+    const makeInst = (items: typeof mapData.propSpots, geo: THREE.BufferGeometry, mat: THREE.Material, yOff: number, tints?: number[], castShadow = true) => {
       if (items.length === 0) return;
       const inst = new THREE.InstancedMesh(geo, mat, items.length);
-      inst.castShadow = !this.isSoftwareGl;
+      inst.castShadow = castShadow && !this.isSoftwareGl;
       inst.receiveShadow = true;
       items.forEach((p, idx) => {
         _dummy.position.set(p.x, p.y + yOff * p.scale, p.z);
@@ -1717,40 +1707,106 @@ export class FpsEngine {
       inst.computeBoundingSphere();
       this.mapGroup.add(inst);
     };
-    makeInst(groups.barrel, new THREE.CylinderGeometry(0.46, 0.46, 1.15, 10), this.models.toon(0xffffff), 0.575, [0xe53935, 0x2e86de, 0xf39c12]);
-    makeInst(groups.cone, new THREE.ConeGeometry(0.28, 0.68, 8), this.models.toon(0xff6b35), 0.34);
-    makeInst(groups.bollard, new THREE.CylinderGeometry(0.22, 0.28, 0.85, 8), this.models.toon(0xffd13b), 0.425);
-    makeInst(groups.bush, new THREE.DodecahedronGeometry(0.95, 0), this.models.toon(0x46b94c), 0.62);
 
-    // Horizon mesas (skip on Karvansara dunes and Night Port open sea horizon)
-    if (!isKarvansara && !isNightPort) {
-      [[-58, -56, 28, 20], [62, -52, 32, 24], [-64, 48, 26, 18], [60, 58, 30, 22]].forEach(([x, z, r, h], i) => {
-        const m = this.models.addOutlined(
-          this.mapGroup,
-          new THREE.CylinderGeometry(r * 0.45, r * 0.72, h, 7),
-          this.models.toon(i % 2 === 0 ? pal.buildingA : pal.wallColor),
-          0.28,
-          false,
-        );
-        m.position.set(x, h * 0.5 - 1.5, z);
+    if (groups.barrel.length > 0) {
+      const barrelBodyMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.46,
+        metalness: 0.62,
       });
+      const barrelRimMat = new THREE.MeshStandardMaterial({
+        color: 0x1e242c,
+        roughness: 0.36,
+        metalness: 0.78,
+      });
+      makeInst(groups.barrel, new THREE.CylinderGeometry(0.44, 0.44, 1.14, 14), barrelBodyMat, 0.57, [0x8c2d25, 0x24476b, 0x4a5d3a]);
+      makeInst(groups.barrel, new THREE.CylinderGeometry(0.46, 0.46, 0.08, 14), barrelRimMat, 0.34, undefined, false);
+      makeInst(groups.barrel, new THREE.CylinderGeometry(0.46, 0.46, 0.08, 14), barrelRimMat, 0.82, undefined, false);
     }
 
-    // Clouds (warm sunset peach-gold on Karvansara, faint moonlit slate on Night Port)
-    const cloudMat = this.models.toon(isNightPort ? 0x263a57 : isKarvansara ? 0xffd3a1 : 0xffffff);
+    if (groups.cone.length > 0) {
+      const coneBaseMat = new THREE.MeshStandardMaterial({ color: 0x1c2026, roughness: 0.86, metalness: 0.08 });
+      const coneBodyMat = new THREE.MeshStandardMaterial({ color: 0xd95826, roughness: 0.56, metalness: 0.06 });
+      const coneBandMat = new THREE.MeshStandardMaterial({ color: 0xe6ecf2, roughness: 0.3, metalness: 0.14 });
+      makeInst(groups.cone, new THREE.BoxGeometry(0.62, 0.07, 0.62), coneBaseMat, 0.035, undefined, false);
+      makeInst(groups.cone, new THREE.ConeGeometry(0.24, 0.66, 12), coneBodyMat, 0.36);
+      makeInst(groups.cone, new THREE.CylinderGeometry(0.11, 0.15, 0.15, 12, 1, true), coneBandMat, 0.43, undefined, false);
+    }
+
+    if (groups.bollard.length > 0) {
+      const bollardSteelMat = new THREE.MeshStandardMaterial({ color: 0x343f4a, roughness: 0.42, metalness: 0.68 });
+      const bollardCapMat = new THREE.MeshStandardMaterial({ color: 0xc89624, roughness: 0.48, metalness: 0.28 });
+      makeInst(groups.bollard, new THREE.CylinderGeometry(0.2, 0.24, 0.84, 12), bollardSteelMat, 0.42);
+      makeInst(groups.bollard, new THREE.CylinderGeometry(0.21, 0.21, 0.14, 12), bollardCapMat, 0.72, undefined, false);
+    }
+
+    if (groups.bush.length > 0) {
+      const foliageGeo = new THREE.IcosahedronGeometry(0.58, 1);
+      const foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.0 });
+      const stemMat = new THREE.MeshStandardMaterial({ color: 0x5c422c, roughness: 0.92, metalness: 0.0 });
+      const bushColors = [0x4c6838, 0x5b7540, 0x435e35, 0x677c45];
+      const bushInst = new THREE.InstancedMesh(foliageGeo, foliageMat, groups.bush.length * 3);
+      bushInst.castShadow = !this.isSoftwareGl;
+      bushInst.receiveShadow = true;
+      const stemInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.16, 0.42, 6), stemMat, groups.bush.length);
+      stemInst.receiveShadow = true;
+      let bi = 0;
+      groups.bush.forEach((p, idx) => {
+        const s = p.scale;
+        _dummy.position.set(p.x, p.y + 0.2 * s, p.z);
+        _dummy.rotation.set(0, p.rot, 0);
+        _dummy.scale.setScalar(s);
+        _dummy.updateMatrix();
+        stemInst.setMatrixAt(idx, _dummy.matrix);
+
+        const offsets: [number, number, number, number][] = [
+          [0, 0.56, 0, 1.0],
+          [Math.cos(p.rot) * 0.34, 0.44, Math.sin(p.rot) * 0.34, 0.78],
+          [-Math.sin(p.rot) * 0.3, 0.42, Math.cos(p.rot) * 0.3, 0.74],
+        ];
+        for (let k = 0; k < offsets.length; k++) {
+          const [ox, oy, oz, cs] = offsets[k];
+          _dummy.position.set(p.x + ox * s, p.y + oy * s, p.z + oz * s);
+          _dummy.rotation.set(0.2 * k, p.rot + k * 0.9, 0);
+          _dummy.scale.set(s * cs * 1.1, s * cs * 0.85, s * cs);
+          _dummy.updateMatrix();
+          bushInst.setMatrixAt(bi, _dummy.matrix);
+          _color.setHex(bushColors[(idx + k) % bushColors.length]);
+          bushInst.setColorAt(bi, _color);
+          bi++;
+        }
+      });
+      stemInst.instanceMatrix.needsUpdate = true;
+      stemInst.computeBoundingSphere();
+      bushInst.instanceMatrix.needsUpdate = true;
+      if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+      bushInst.computeBoundingSphere();
+      this.mapGroup.add(stemInst, bushInst);
+    }
+
+    // Soft atmospheric clouds without dark cartoon outlines
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: isNightPort ? 0x263a57 : isKarvansara ? 0xfad2a8 : 0xf4f7fb,
+      roughness: 0.96,
+      metalness: 0.0,
+      transparent: true,
+      opacity: isNightPort ? 0.24 : 0.66,
+      depthWrite: false,
+    });
     for (let i = 0; i < 8; i++) {
       const c = new THREE.Group();
-      const s1 = this.models.addOutlined(c, new THREE.SphereGeometry(2.8, 8, 6), cloudMat, 0.14, false);
-      const s2 = this.models.addOutlined(c, new THREE.SphereGeometry(2.0, 8, 6), cloudMat, 0.12, false);
-      s2.position.set(-2.5, -0.4, 0);
-      const s3 = this.models.addOutlined(c, new THREE.SphereGeometry(2.1, 8, 6), cloudMat, 0.12, false);
-      s3.position.set(2.4, -0.3, 0);
-      s1.scale.set(1.3, 0.72, 0.75);
+      const s1 = new THREE.Mesh(new THREE.SphereGeometry(3.1, 10, 7), cloudMat);
+      const s2 = new THREE.Mesh(new THREE.SphereGeometry(2.2, 9, 6), cloudMat);
+      s2.position.set(-2.6, -0.35, 0.2);
+      const s3 = new THREE.Mesh(new THREE.SphereGeometry(2.3, 9, 6), cloudMat);
+      s3.position.set(2.5, -0.25, -0.2);
+      s1.scale.set(1.45, 0.64, 0.82);
+      c.add(s1, s2, s3);
       const angle = (i / 8) * Math.PI * 2;
-      const baseY = 25 + (i % 3) * 4;
-      c.position.set(Math.cos(angle) * 62, baseY, Math.sin(angle) * 62);
+      const baseY = 27 + (i % 3) * 4;
+      c.position.set(Math.cos(angle) * 68, baseY, Math.sin(angle) * 68);
       this.mapGroup.add(c);
-      this.clouds.push({ mesh: c, speed: 0.45 + (i % 3) * 0.2, baseY, phase: i });
+      this.clouds.push({ mesh: c, speed: 0.42 + (i % 3) * 0.18, baseY, phase: i });
     }
     if (!this.isSoftwareGl && this.camera && !this.contextLost && this.bots.length > 0) {
       try {
@@ -2586,6 +2642,8 @@ export class FpsEngine {
     this.resizeObserver?.disconnect();
     this.clearActiveHazards();
     this.clearRemotePlayers();
+    this.classicMapVisuals?.dispose();
+    this.classicMapVisuals = null;
     this.karvansaraVisuals?.dispose();
     this.karvansaraVisuals = null;
     this.nightPortVisuals?.dispose();
@@ -4901,6 +4959,7 @@ export class FpsEngine {
         ? dt * computeRoundEndTimeScale(this.roundEndElapsed)
         : dt;
       if (this.mode !== 'title') {
+        this.classicMapVisuals?.update(fxDt);
         this.karvansaraVisuals?.update(fxDt);
         this.nightPortVisuals?.update(fxDt);
       }

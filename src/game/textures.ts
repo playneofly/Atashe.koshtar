@@ -9,6 +9,11 @@ export interface FpsTextures {
   rampTex: THREE.CanvasTexture;
   wallTex: THREE.CanvasTexture;
   bridgeTex: THREE.CanvasTexture;
+  envConcreteNormalTex: THREE.CanvasTexture;
+  envCorrugatedNormalTex: THREE.CanvasTexture;
+  envStuccoNormalTex: THREE.CanvasTexture;
+  envSandFloorTex: THREE.CanvasTexture;
+  envIndustrialFloorTex: THREE.CanvasTexture;
   contactShadowTex: THREE.CanvasTexture;
   muzzleFlashTex: THREE.CanvasTexture;
   cartoonBurstTex: THREE.CanvasTexture;
@@ -169,146 +174,294 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
   toonGradient.generateMipmaps = false;
   toonGradient.needsUpdate = true;
 
-  // Sunlit harbor concrete pavers
+  // 1. Weathered Harbor / Concrete Pavers + Normal Map (world-scaled UVs)
   const [fC, fCtx] = makeCanvas(256, 256);
-  fCtx.fillStyle = '#E8D5B0';
+  const [fH, fHCtx] = makeCanvas(256, 256);
+  fCtx.fillStyle = '#CFC5B4';
   fCtx.fillRect(0, 0, 256, 256);
+  fHCtx.fillStyle = '#888888';
+  fHCtx.fillRect(0, 0, 256, 256);
   for (let y = 0; y < 256; y += 64) {
     for (let x = 0; x < 256; x += 64) {
-      fCtx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#EBDAB7' : '#DFC9A0';
+      const n = pseudoNoise(x * 0.13 + 3, y * 0.17 + 5);
+      const baseR = Math.round(196 + n * 24);
+      const baseG = Math.round(188 + n * 22);
+      const baseB = Math.round(172 + n * 20);
+      fCtx.fillStyle = `rgb(${baseR},${baseG},${baseB})`;
       fCtx.fillRect(x + 2, y + 2, 60, 60);
-      fCtx.strokeStyle = 'rgba(26, 24, 32, 0.24)';
-      fCtx.lineWidth = 3;
-      fCtx.strokeRect(x + 1.5, y + 1.5, 61, 61);
+      const hv = Math.round(142 + n * 34);
+      fHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+      fHCtx.fillRect(x + 2, y + 2, 60, 60);
+      // Subtle mortar joint
+      fCtx.strokeStyle = 'rgba(58, 52, 44, 0.34)';
+      fCtx.lineWidth = 2;
+      fCtx.strokeRect(x + 1, y + 1, 62, 62);
+      fHCtx.strokeStyle = '#383838';
+      fHCtx.lineWidth = 2.5;
+      fHCtx.strokeRect(x + 1, y + 1, 62, 62);
     }
   }
-  fCtx.fillStyle = 'rgba(255,255,255,0.22)';
-  fCtx.fillRect(24, 24, 20, 8);
-  fCtx.fillRect(156, 148, 28, 10);
-  const floorTex = finalizeColor(fC, 12, 12, maxAniso);
-
-  // Corrugated shipping container texture
-  const [coC, coCtx] = makeCanvas(256, 128);
-  coCtx.fillStyle = '#FFFFFF';
-  coCtx.fillRect(0, 0, 256, 128);
-  for (let x = 0; x < 256; x += 16) {
-    coCtx.fillStyle = '#E0E0E0';
-    coCtx.fillRect(x, 8, 7, 112);
-    coCtx.fillStyle = '#B8B8B8';
-    coCtx.fillRect(x + 7, 8, 2, 112);
+  // Fine stone aggregate, salt/sand dust, and hairline weathering
+  for (let i = 0; i < 650; i++) {
+    const px = pseudoNoise(i, 19) * 256;
+    const py = pseudoNoise(i, 23) * 256;
+    const light = i % 3 === 0;
+    fCtx.fillStyle = light ? 'rgba(244,238,226,0.16)' : 'rgba(72,66,58,0.14)';
+    fCtx.fillRect(px, py, 2 + (i % 3), 2);
+    const hv = light ? 176 : 96;
+    fHCtx.fillStyle = `rgba(${hv},${hv},${hv},0.35)`;
+    fHCtx.fillRect(px, py, 2, 2);
   }
-  coCtx.fillStyle = '#DCDCDC';
-  coCtx.fillRect(0, 0, 256, 10);
-  coCtx.fillRect(0, 118, 256, 10);
-  coCtx.strokeStyle = '#1A1820';
-  coCtx.lineWidth = 5;
-  coCtx.strokeRect(2.5, 2.5, 251, 123);
-  coCtx.fillStyle = 'rgba(26,24,32,0.28)';
-  coCtx.fillRect(20, 22, 42, 12);
-  coCtx.fillRect(20, 38, 28, 6);
-  const containerTex = finalizeColor(coC, 1, 1, maxAniso);
+  const fPatch = fCtx.createRadialGradient(84, 168, 6, 84, 168, 56);
+  fPatch.addColorStop(0, 'rgba(92, 84, 70, 0.16)');
+  fPatch.addColorStop(1, 'rgba(92, 84, 70, 0)');
+  fCtx.fillStyle = fPatch;
+  fCtx.fillRect(0, 0, 256, 256);
+  const floorTex = finalizeColor(fC, 1, 1, maxAniso);
+  const envConcreteNormalTex = heightCanvasToNormal(fH, 2.0, 1, 1, maxAniso);
 
-  // Wooden cartoon cargo crate
+  // 1b. Desert Limestone & Windblown Sand Pavers (world-scaled UVs)
+  const [sfC, sfCtx] = makeCanvas(256, 256);
+  sfCtx.fillStyle = '#D7B98A';
+  sfCtx.fillRect(0, 0, 256, 256);
+  for (let row = 0; row < 4; row++) {
+    const y = row * 64;
+    const off = (row % 2) * 32;
+    for (let col = -1; col < 5; col++) {
+      const x = col * 64 + off;
+      const n = pseudoNoise(col + row * 9, row + 11);
+      const r = Math.round(206 + n * 24);
+      const g = Math.round(176 + n * 22);
+      const b = Math.round(126 + n * 18);
+      sfCtx.fillStyle = `rgb(${r},${g},${b})`;
+      sfCtx.fillRect(x + 2, y + 2, 60, 60);
+      sfCtx.strokeStyle = 'rgba(116, 84, 46, 0.28)';
+      sfCtx.lineWidth = 2;
+      sfCtx.strokeRect(x + 1.5, y + 1.5, 61, 61);
+    }
+  }
+  for (let i = 0; i < 420; i++) {
+    sfCtx.fillStyle = i % 2 === 0 ? 'rgba(248, 226, 184, 0.2)' : 'rgba(128, 92, 52, 0.14)';
+    sfCtx.fillRect(pseudoNoise(i, 31) * 256, pseudoNoise(i, 37) * 256, 3, 2);
+  }
+  sfCtx.fillStyle = 'rgba(242, 214, 162, 0.2)';
+  for (let s = 0; s < 10; s++) {
+    sfCtx.fillRect(0, pseudoNoise(s, 41) * 250, 256, 6);
+  }
+  const envSandFloorTex = finalizeColor(sfC, 1, 1, maxAniso);
+
+  // 1c. Heavy Poured Industrial Warehouse Concrete Slab (world-scaled UVs)
+  const [ifC, ifCtx] = makeCanvas(256, 256);
+  ifCtx.fillStyle = '#8F98A2';
+  ifCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 128) {
+    for (let x = 0; x < 256; x += 128) {
+      const n = pseudoNoise(x + 1, y + 2);
+      const base = Math.round(134 + n * 16);
+      ifCtx.fillStyle = `rgb(${base},${base + 5},${base + 11})`;
+      ifCtx.fillRect(x + 2, y + 2, 124, 124);
+      ifCtx.strokeStyle = 'rgba(32, 38, 46, 0.42)';
+      ifCtx.lineWidth = 2.5;
+      ifCtx.strokeRect(x + 1, y + 1, 126, 126);
+    }
+  }
+  for (let i = 0; i < 700; i++) {
+    ifCtx.fillStyle = i % 3 === 0 ? 'rgba(218,226,234,0.12)' : 'rgba(38,44,52,0.15)';
+    ifCtx.fillRect(pseudoNoise(i, 47) * 256, pseudoNoise(i, 53) * 256, 2.5, 2);
+  }
+  const oilSpot = ifCtx.createRadialGradient(174, 86, 4, 174, 86, 42);
+  oilSpot.addColorStop(0, 'rgba(30, 34, 40, 0.28)');
+  oilSpot.addColorStop(1, 'rgba(30, 34, 40, 0)');
+  ifCtx.fillStyle = oilSpot;
+  ifCtx.fillRect(0, 0, 256, 256);
+  const envIndustrialFloorTex = finalizeColor(ifC, 1, 1, maxAniso);
+
+  // 2. Realistic Corrugated Steel Shipping Container + Normal Map
+  const [coC, coCtx] = makeCanvas(256, 128);
+  const [coH, coHCtx] = makeCanvas(256, 128);
+  coCtx.fillStyle = '#E8ECEF';
+  coCtx.fillRect(0, 0, 256, 128);
+  coHCtx.fillStyle = '#808080';
+  coHCtx.fillRect(0, 0, 256, 128);
+  for (let x = 0; x < 256; x += 12) {
+    // Raised rib + sloped shadow
+    coCtx.fillStyle = '#F2F5F7';
+    coCtx.fillRect(x + 1, 10, 5, 108);
+    coCtx.fillStyle = '#CBD3DA';
+    coCtx.fillRect(x + 6, 10, 4, 108);
+    coCtx.fillStyle = '#B2BCC6';
+    coCtx.fillRect(x + 10, 10, 2, 108);
+    coHCtx.fillStyle = '#D8D8D8';
+    coHCtx.fillRect(x + 1, 10, 5, 108);
+    coHCtx.fillStyle = '#505050';
+    coHCtx.fillRect(x + 7, 10, 4, 108);
+  }
+  // Top & bottom structural container rails + corner posts
+  coCtx.fillStyle = '#D5DCE2';
+  coCtx.fillRect(0, 0, 256, 11);
+  coCtx.fillRect(0, 117, 256, 11);
+  coCtx.fillRect(0, 0, 10, 128);
+  coCtx.fillRect(246, 0, 10, 128);
+  coHCtx.fillStyle = '#F0F0F0';
+  coHCtx.fillRect(0, 0, 256, 10);
+  coHCtx.fillRect(0, 118, 256, 10);
+  coCtx.fillRect(0, 0, 9, 128);
+  coCtx.fillRect(247, 0, 9, 128);
+  // Subtle edge wear & cargo data stencil (no thick cartoon outline)
+  for (let i = 0; i < 65; i++) {
+    const wx = pseudoNoise(i, 61) * 244;
+    const wy = pseudoNoise(i, 67) * 120;
+    coCtx.fillStyle = i % 3 === 0 ? 'rgba(92, 62, 42, 0.22)' : 'rgba(255, 255, 255, 0.2)';
+    coCtx.fillRect(wx, wy, 4 + (i % 6), 2);
+  }
+  coCtx.fillStyle = 'rgba(24, 30, 38, 0.38)';
+  coCtx.fillRect(22, 24, 38, 9);
+  coCtx.fillRect(22, 36, 24, 5);
+  coCtx.fillRect(198, 24, 34, 6);
+  const containerTex = finalizeColor(coC, 1, 1, maxAniso);
+  const envCorrugatedNormalTex = heightCanvasToNormal(coH, 2.3, 1, 1, maxAniso);
+
+  // 3. Weathered Timber Plank Cargo Crate (no cartoon ink borders)
   const [crC, crCtx] = makeCanvas(128, 128);
-  crCtx.fillStyle = '#F2993D';
+  crCtx.fillStyle = '#C79B68';
   crCtx.fillRect(0, 0, 128, 128);
-  crCtx.fillStyle = '#DC7B24';
-  crCtx.fillRect(14, 14, 100, 100);
-  crCtx.strokeStyle = '#1A1820';
-  crCtx.lineWidth = 6;
-  crCtx.strokeRect(3, 3, 122, 122);
-  crCtx.strokeRect(16, 16, 96, 96);
-  crCtx.strokeStyle = '#1A1820';
-  crCtx.lineWidth = 3;
-  [44, 64, 84].forEach((y) => {
-    crCtx.beginPath();
-    crCtx.moveTo(16, y);
-    crCtx.lineTo(112, y);
-    crCtx.stroke();
-  });
-  crCtx.strokeStyle = '#FAB95B';
+  // Inner recessed planks
+  for (let py = 14; py < 114; py += 20) {
+    const shade = pseudoNoise(py, 71);
+    const r = Math.round(168 + shade * 24);
+    const g = Math.round(122 + shade * 20);
+    const b = Math.round(76 + shade * 16);
+    crCtx.fillStyle = `rgb(${r},${g},${b})`;
+    crCtx.fillRect(14, py, 100, 18);
+    crCtx.fillStyle = 'rgba(56, 34, 14, 0.42)';
+    crCtx.fillRect(14, py + 18, 100, 2);
+    // Subtle wood grain lines
+    crCtx.fillStyle = 'rgba(78, 46, 18, 0.18)';
+    crCtx.fillRect(18, py + 6, 92, 1.5);
+    crCtx.fillRect(24, py + 12, 84, 1);
+  }
+  // Structural outer frame & diagonal brace
+  crCtx.fillStyle = '#D5AC7A';
+  crCtx.fillRect(0, 0, 128, 14);
+  crCtx.fillRect(0, 114, 128, 14);
+  crCtx.fillRect(0, 14, 14, 100);
+  crCtx.fillRect(114, 14, 14, 100);
+  crCtx.strokeStyle = 'rgba(68, 42, 18, 0.42)';
+  crCtx.lineWidth = 2;
+  crCtx.strokeRect(14, 14, 100, 100);
+  crCtx.strokeStyle = '#DFB989';
   crCtx.lineWidth = 10;
   crCtx.beginPath();
-  crCtx.moveTo(20, 20);
-  crCtx.lineTo(108, 108);
+  crCtx.moveTo(16, 16);
+  crCtx.lineTo(112, 112);
   crCtx.stroke();
-  crCtx.strokeStyle = '#1A1820';
-  crCtx.lineWidth = 3;
+  crCtx.strokeStyle = 'rgba(58, 36, 16, 0.42)';
+  crCtx.lineWidth = 1.5;
   crCtx.beginPath();
-  crCtx.moveTo(24, 16);
-  crCtx.lineTo(112, 104);
-  crCtx.moveTo(16, 24);
-  crCtx.lineTo(104, 112);
+  crCtx.moveTo(21, 14);
+  crCtx.lineTo(114, 107);
+  crCtx.moveTo(14, 21);
+  crCtx.lineTo(107, 114);
   crCtx.stroke();
+  // Darkened iron nail heads at corners
+  crCtx.fillStyle = 'rgba(34, 32, 30, 0.65)';
+  for (const [nx, ny] of [[7, 7], [121, 7], [7, 121], [121, 121], [64, 7], [64, 121]]) {
+    crCtx.beginPath();
+    crCtx.arc(nx, ny, 2.2, 0, Math.PI * 2);
+    crCtx.fill();
+  }
   const crateTex = finalizeColor(crC, 1, 1, maxAniso);
 
-  // Stucco concrete facade
-  const [stC, stCtx] = makeCanvas(128, 128);
-  stCtx.fillStyle = '#FFFFFF';
-  stCtx.fillRect(0, 0, 128, 128);
-  stCtx.fillStyle = '#EBEBEB';
-  stCtx.fillRect(0, 92, 128, 36);
-  stCtx.strokeStyle = 'rgba(26,24,32,0.22)';
-  stCtx.lineWidth = 3;
-  stCtx.strokeRect(2, 2, 124, 124);
-  stCtx.beginPath();
-  stCtx.moveTo(0, 92);
-  stCtx.lineTo(128, 92);
-  stCtx.moveTo(64, 0);
-  stCtx.lineTo(64, 92);
-  stCtx.stroke();
-  const stuccoTex = finalizeColor(stC, 2, 1, maxAniso);
-
-  // Ramp hazard chevron surface
-  const [rC, rCtx] = makeCanvas(128, 128);
-  rCtx.fillStyle = '#3B4A59';
-  rCtx.fillRect(0, 0, 128, 128);
-  rCtx.fillStyle = '#FFD13B';
-  for (let y = -16; y < 144; y += 36) {
-    rCtx.fillRect(0, y, 16, 22);
-    rCtx.fillRect(112, y, 16, 22);
-    rCtx.fillStyle = '#5B7083';
-    rCtx.beginPath();
-    rCtx.moveTo(32, y + 18);
-    rCtx.lineTo(64, y);
-    rCtx.lineTo(96, y + 18);
-    rCtx.lineTo(96, y + 28);
-    rCtx.lineTo(64, y + 10);
-    rCtx.lineTo(32, y + 28);
-    rCtx.closePath();
-    rCtx.fill();
-    rCtx.fillStyle = '#FFD13B';
+  // 4. Weathered Architectural Stucco / Rendered Plaster + Normal Map
+  const [stC, stCtx] = makeCanvas(256, 256);
+  const [stH, stHCtx] = makeCanvas(128, 128);
+  const stGrad = stCtx.createLinearGradient(0, 0, 0, 256);
+  stGrad.addColorStop(0, '#F4F1EA');
+  stGrad.addColorStop(0.74, '#ECE7DC');
+  stGrad.addColorStop(1, '#D6CEC0');
+  stCtx.fillStyle = stGrad;
+  stCtx.fillRect(0, 0, 256, 256);
+  stHCtx.fillStyle = '#808080';
+  stHCtx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 650; i++) {
+    const px = pseudoNoise(i, 79) * 256;
+    const py = pseudoNoise(i, 83) * 256;
+    stCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(92,82,68,0.11)';
+    stCtx.fillRect(px, py, 3, 2);
+    const hv = i % 2 === 0 ? 152 : 104;
+    stHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    stHCtx.fillRect((px * 0.5) | 0, (py * 0.5) | 0, 2, 2);
   }
-  const rampTex = finalizeColor(rC, 1, 2, maxAniso);
+  // Architectural reveal seam & subtle plinth band
+  stCtx.fillStyle = 'rgba(78, 70, 58, 0.2)';
+  stCtx.fillRect(0, 198, 256, 2);
+  stCtx.fillRect(128, 0, 1.5, 198);
+  const stuccoTex = finalizeColor(stC, 1, 1, maxAniso);
+  const envStuccoNormalTex = heightCanvasToNormal(stH, 1.5, 2, 2, maxAniso);
 
-  // Seawall concrete blocks
+  // 5. Industrial Non-Slip Concrete / Treadplate Ramp Surface
+  const [rC, rCtx] = makeCanvas(128, 128);
+  rCtx.fillStyle = '#4E5863';
+  rCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 8) {
+    rCtx.fillStyle = 'rgba(28, 34, 42, 0.34)';
+    rCtx.fillRect(14, y, 100, 3);
+    rCtx.fillStyle = 'rgba(205, 214, 224, 0.14)';
+    rCtx.fillRect(14, y + 3, 100, 1.5);
+  }
+  // Subtle weathered yellow industrial edge curb stripes
+  rCtx.fillStyle = '#C99B2C';
+  rCtx.fillRect(0, 0, 10, 128);
+  rCtx.fillRect(118, 0, 10, 128);
+  rCtx.fillStyle = 'rgba(30, 34, 40, 0.45)';
+  for (let y = -16; y < 144; y += 24) {
+    rCtx.fillRect(0, y, 10, 10);
+    rCtx.fillRect(118, y, 10, 10);
+  }
+  const rampTex = finalizeColor(rC, 1, 1, maxAniso);
+
+  // 6. Weathered Ashlar Masonry / Seawall Concrete Blocks
   const [wC, wCtx] = makeCanvas(256, 128);
-  wCtx.fillStyle = '#E6D5B8';
+  wCtx.fillStyle = '#D8D2C6';
   wCtx.fillRect(0, 0, 256, 128);
-  wCtx.fillStyle = '#2EC4B6';
-  wCtx.fillRect(0, 88, 256, 18);
-  wCtx.fillStyle = '#FFD13B';
-  wCtx.fillRect(0, 106, 256, 10);
-  wCtx.strokeStyle = '#1A1820';
-  wCtx.lineWidth = 4;
-  wCtx.strokeRect(2, 2, 124, 124);
-  wCtx.strokeRect(130, 2, 124, 124);
-  const wallTex = finalizeColor(wC, 6, 1, maxAniso);
-
-  // Steel diamond-plate bridge deck
-  const [bC, bCtx] = makeCanvas(128, 128);
-  bCtx.fillStyle = '#4B6584';
-  bCtx.fillRect(0, 0, 128, 128);
-  bCtx.strokeStyle = '#1A1820';
-  bCtx.lineWidth = 3;
-  bCtx.strokeRect(2, 2, 124, 124);
-  bCtx.fillStyle = '#778CA3';
-  for (let y = 16; y < 128; y += 32) {
-    for (let x = 16; x < 128; x += 32) {
-      bCtx.fillRect(x - 5, y - 2, 10, 4);
+  for (let row = 0; row < 4; row++) {
+    const y = row * 32;
+    const off = (row % 2) * 32;
+    for (let col = -1; col < 5; col++) {
+      const x = col * 64 + off;
+      const n = pseudoNoise(col + row * 5, row + 17);
+      const v = Math.round(202 + n * 24);
+      wCtx.fillStyle = `rgb(${v},${v - 4},${v - 10})`;
+      wCtx.fillRect(x + 1.5, y + 1.5, 61, 29);
+      wCtx.strokeStyle = 'rgba(54, 50, 44, 0.34)';
+      wCtx.lineWidth = 1.8;
+      wCtx.strokeRect(x + 1, y + 1, 62, 30);
     }
   }
-  const bridgeTex = finalizeColor(bC, 2, 1, maxAniso);
+  // Base weathering near ground line
+  const wBase = wCtx.createLinearGradient(0, 88, 0, 128);
+  wBase.addColorStop(0, 'rgba(48, 44, 38, 0)');
+  wBase.addColorStop(1, 'rgba(48, 44, 38, 0.24)');
+  wCtx.fillStyle = wBase;
+  wCtx.fillRect(0, 88, 256, 40);
+  const wallTex = finalizeColor(wC, 1, 1, maxAniso);
+
+  // 7. Industrial Brushed Steel Grating & Structural Deck
+  const [bC, bCtx] = makeCanvas(128, 128);
+  bCtx.fillStyle = '#4B5662';
+  bCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 8) {
+    bCtx.fillStyle = 'rgba(22, 28, 34, 0.36)';
+    bCtx.fillRect(0, y, 128, 2);
+  }
+  for (let x = 0; x < 128; x += 16) {
+    bCtx.fillStyle = 'rgba(200, 214, 228, 0.14)';
+    bCtx.fillRect(x, 0, 2, 128);
+  }
+  bCtx.strokeStyle = 'rgba(24, 30, 36, 0.45)';
+  bCtx.lineWidth = 2;
+  bCtx.strokeRect(1, 1, 126, 126);
+  const bridgeTex = finalizeColor(bC, 1, 1, maxAniso);
 
   // Soft contact shadow disc
   const [shC, shCtx] = makeCanvas(64, 64);
@@ -1195,6 +1348,11 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
     rampTex,
     wallTex,
     bridgeTex,
+    envConcreteNormalTex,
+    envCorrugatedNormalTex,
+    envStuccoNormalTex,
+    envSandFloorTex,
+    envIndustrialFloorTex,
     contactShadowTex,
     muzzleFlashTex,
     cartoonBurstTex,
@@ -1229,6 +1387,11 @@ export function createFpsTextures(maxAniso: number): FpsTextures {
       rampTex.dispose();
       wallTex.dispose();
       bridgeTex.dispose();
+      envConcreteNormalTex.dispose();
+      envCorrugatedNormalTex.dispose();
+      envStuccoNormalTex.dispose();
+      envSandFloorTex.dispose();
+      envIndustrialFloorTex.dispose();
       contactShadowTex.dispose();
       muzzleFlashTex.dispose();
       cartoonBurstTex.dispose();
