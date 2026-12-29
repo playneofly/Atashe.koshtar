@@ -22,6 +22,7 @@ import {
   subscribeRemainingSmsQuota,
 } from '../game/smsQuotaService';
 
+const PHONE_LINK_ENABLED = false;
 const PHONE_QUOTA_EXHAUSTED_MSG = 'ورود با شماره موبایل برای امروز تمام شده است.';
 
 function normalizeIranLocalDigits(raw: string): string {
@@ -54,6 +55,11 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
   const phoneQuotaExhausted = quotaLoaded && remainingSms <= 0;
 
   useEffect(() => {
+    if (!PHONE_LINK_ENABLED) {
+      return () => {
+        clearPhoneRecaptcha();
+      };
+    }
     let active = true;
     const unsubscribe = subscribeRemainingSmsQuota((remaining) => {
       if (!active) return;
@@ -85,6 +91,7 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
   };
 
   const handleStartPhoneLink = async () => {
+    if (!PHONE_LINK_ENABLED) return;
     if (phoneQuotaExhausted) {
       onError(PHONE_QUOTA_EXHAUSTED_MSG);
       return;
@@ -291,6 +298,14 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
                       </button>
                     )}
                   </div>
+                ) : !PHONE_LINK_ENABLED ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="px-3.5 py-1.5 rounded-xl bg-slate-600 text-slate-300 opacity-80 text-xs font-black cursor-not-allowed"
+                  >
+                    به‌زودی...
+                  </button>
                 ) : (
                   <button
                     disabled={phoneQuotaExhausted && !showPhoneInput}
@@ -316,18 +331,24 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
             </div>
 
             {!hasPhone && (
-              <p
-                className={`text-[11px] font-black text-right ${
-                  phoneQuotaExhausted ? 'text-[#DC2626]' : 'text-slate-300'
-                }`}
-              >
-                {phoneQuotaExhausted
-                  ? PHONE_QUOTA_EXHAUSTED_MSG
-                  : `${toFaDigits(remainingSms)} پیامک رایگان باقی مانده برای امروز`}
-              </p>
+              !PHONE_LINK_ENABLED ? (
+                <p className="text-[11px] font-bold text-slate-400 text-right">
+                  اتصال شماره موبایل به‌زودی فعال می‌شود.
+                </p>
+              ) : (
+                <p
+                  className={`text-[11px] font-black text-right ${
+                    phoneQuotaExhausted ? 'text-[#DC2626]' : 'text-slate-300'
+                  }`}
+                >
+                  {phoneQuotaExhausted
+                    ? PHONE_QUOTA_EXHAUSTED_MSG
+                    : `${toFaDigits(remainingSms)} پیامک رایگان باقی مانده برای امروز`}
+                </p>
+              )
             )}
 
-            {showPhoneInput && !hasPhone && (
+            {PHONE_LINK_ENABLED && showPhoneInput && !hasPhone && (
               <div className="flex flex-col gap-2.5 pt-2 border-t border-white/10">
                 {!confirmationResult ? (
                   <>
