@@ -18,6 +18,7 @@ let dbPromise: Promise<Firestore> | null = null;
 let googleProviderInstance: GoogleAuthProvider | null = null;
 let persistencePromise: Promise<void> | null = null;
 let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
+let activeRecaptchaContainerId: string | null = null;
 
 async function getFirebaseApp() {
   if (!appPromise) {
@@ -132,20 +133,32 @@ export function clearPhoneRecaptcha(): void {
     }
     activeRecaptchaVerifier = null;
   }
+  if (activeRecaptchaContainerId && typeof document !== 'undefined') {
+    const container = document.getElementById(activeRecaptchaContainerId);
+    if (container) {
+      container.innerHTML = '';
+    }
+  }
+  activeRecaptchaContainerId = null;
 }
 
-function createFreshRecaptchaVerifier(
+async function createFreshRecaptchaVerifier(
   auth: Auth,
   authMod: typeof import('firebase/auth'),
   containerId: string,
-): RecaptchaVerifier {
+): Promise<RecaptchaVerifier> {
   clearPhoneRecaptcha();
   const container = typeof document !== 'undefined' ? document.getElementById(containerId) : null;
-  if (container) {
-    container.innerHTML = '';
+  if (!container) {
+    const err = new Error(`reCAPTCHA container #${containerId} not found`) as Error & { code?: string };
+    err.code = 'auth/missing-client-identifier';
+    throw err;
   }
+  container.innerHTML = '';
   const verifier = new authMod.RecaptchaVerifier(auth, containerId, { size: 'invisible' });
   activeRecaptchaVerifier = verifier;
+  activeRecaptchaContainerId = containerId;
+  await verifier.render();
   return verifier;
 }
 
@@ -252,10 +265,11 @@ export async function sendPhoneSignInCode(
   containerId: string,
 ): Promise<ConfirmationResult> {
   const [auth, authMod] = await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
-  const appVerifier = createFreshRecaptchaVerifier(auth, authMod, containerId);
   try {
+    const appVerifier = await createFreshRecaptchaVerifier(auth, authMod, containerId);
     return await authMod.signInWithPhoneNumber(auth, phoneNumber, appVerifier);
   } catch (err) {
+    console.error('[PhoneAuth] sendPhoneSignInCode failed:', err);
     clearPhoneRecaptcha();
     throw err;
   }
@@ -296,10 +310,11 @@ export async function linkPhoneAccount(phoneNumber: string, containerId: string)
   if (!auth.currentUser) {
     throw new Error('کاربر وارد نشده است');
   }
-  const appVerifier = createFreshRecaptchaVerifier(auth, authMod, containerId);
   try {
+    const appVerifier = await createFreshRecaptchaVerifier(auth, authMod, containerId);
     return await authMod.linkWithPhoneNumber(auth.currentUser, phoneNumber, appVerifier);
   } catch (err) {
+    console.error('[PhoneAuth] linkPhoneAccount failed:', err);
     clearPhoneRecaptcha();
     throw err;
   }
