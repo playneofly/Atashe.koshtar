@@ -1,5 +1,12 @@
 import { getFirebaseDb } from './firebase';
 import { doc, getDoc, onSnapshot, runTransaction } from 'firebase/firestore';
+import {
+  CfApiError,
+  cfConsumeSmsQuota,
+  cfGetSmsQuota,
+  cfRefundSmsQuota,
+  isCfApiHost,
+} from './cfApi';
 
 export const SMS_DAILY_LIMIT = 10;
 
@@ -23,6 +30,16 @@ function getFirestoreErrorCode(err: unknown): string {
 }
 
 export async function getRemainingSmsQuota(): Promise<number> {
+  if (isCfApiHost()) {
+    try {
+      const res = await cfGetSmsQuota();
+      return typeof res.remaining === 'number' && Number.isFinite(res.remaining)
+        ? Math.max(0, Math.floor(res.remaining))
+        : SMS_DAILY_LIMIT;
+    } catch {
+      return SMS_DAILY_LIMIT;
+    }
+  }
   try {
     const db = await getFirebaseDb();
     const snap = await getDoc(getQuotaRef(db));
@@ -40,6 +57,30 @@ export async function getRemainingSmsQuota(): Promise<number> {
 export function subscribeRemainingSmsQuota(
   onChange: (remaining: number) => void,
 ): () => void {
+  if (isCfApiHost()) {
+    let disposed = false;
+    const poll = () => {
+      void cfGetSmsQuota()
+        .then((res) => {
+          if (disposed) return;
+          if (typeof res.remaining === 'number' && Number.isFinite(res.remaining)) {
+            onChange(Math.max(0, Math.floor(res.remaining)));
+          }
+        })
+        .catch(() => {
+          // Ignore transient polling errors; caller keeps last known value
+        });
+    };
+    poll();
+    const timer = typeof window !== 'undefined' ? window.setInterval(poll, 60_000) : null;
+    return () => {
+      disposed = true;
+      if (timer !== null && typeof window !== 'undefined') {
+        window.clearInterval(timer);
+      }
+    };
+  }
+
   let disposed = false;
   let unsub: (() => void) | null = null;
 
@@ -82,7 +123,7 @@ export function subscribeRemainingSmsQuota(
 
 export interface ConsumeSmsQuotaResult {
   allowed: boolean;
-  /** Remaining slots when known (null if Firestore could not be reached/permitted). */
+  /** Remaining slots when known (null if backend could not be reached/permitted). */
   remaining: number | null;
   error?: 'quota_exhausted' | 'permission_denied' | 'network_error' | 'unavailable';
   messageFa?: string;
@@ -90,12 +131,66 @@ export interface ConsumeSmsQuotaResult {
 
 /**
  * Atomically checks and reserves one SMS slot from the central daily quota
- * in Firestore (system_quotas/sms_YYYY-MM-DD). Fails closed if the quota
- * document cannot be read/updated so the 10-SMS/day cap cannot be bypassed,
- * while returning distinct error reasons so callers never falsely display
- * "quota exhausted" on permission or network failures.
+ * (Cloudflare D1 /api/quota/sms/consume on CF hosts, or Firestore fallback).
  */
 export async function consumeSmsQuotaDetailed(): Promise<ConsumeSmsQuotaResult> {
+  if (isCfApiHost()) {
+    try {
+      const res = await cfConsumeSmsQuota();
+      if (!res.allowed) {
+        return {
+          allowed: false,
+          remaining: typeof res.remaining === 'number' ? Math.max(0, Math.floor(res.remaining)) : 0,
+          error: res.error === 'quota_exhausted' ? 'quota_exhausted' : 'unavailable',
+          messageFa: res.messageFa,
+        };
+      }
+      return {
+        allowed: true,
+        remaining: typeof res.remaining === 'number' ? Math.max(0, Math.floor(res.remaining)) : 0,
+      };
+    } catch (err) {
+      if (err instanceof CfApiError) {
+        if (err.code === 'quota_exhausted') {
+          return {
+            allowed: false,
+            remaining: 0,
+            error: 'quota_exhausted',
+            messageFa: err.messageFa,
+          };
+        }
+        if (err.status === 429 || err.code === 'rate_limited') {
+          return {
+            allowed: false,
+            remaining: null,
+            error: 'unavailable',
+            messageFa: err.messageFa || 'تعداد درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.',
+          };
+        }
+        if (err.code === 'network_error' || err.code === 'timeout') {
+          return {
+            allowed: false,
+            remaining: null,
+            error: 'network_error',
+            messageFa: err.messageFa,
+          };
+        }
+        return {
+          allowed: false,
+          remaining: null,
+          error: 'unavailable',
+          messageFa: err.messageFa,
+        };
+      }
+      return {
+        allowed: false,
+        remaining: null,
+        error: 'unavailable',
+        messageFa: 'خطا در بررسی سهمیه پیامک روزانه. لطفاً دوباره تلاش کنید.',
+      };
+    }
+  }
+
   try {
     const db = await getFirebaseDb();
     const today = getTodaySmsQuotaKey();
@@ -153,10 +248,16 @@ export async function consumeSmsQuota(): Promise<boolean> {
 }
 
 /**
- * Refunds one reserved SMS slot if Firebase rejects the send request
- * (e.g. invalid number, reCAPTCHA failure, or network error).
+ * Refunds one reserved SMS slot if sending fails.
  */
 export async function refundSmsQuota(): Promise<void> {
+  if (isCfApiHost()) {
+    await cfRefundSmsQuota().catch(() => {
+      // Best-effort refund only
+    });
+    return;
+  }
+
   try {
     const db = await getFirebaseDb();
     const today = getTodaySmsQuotaKey();
