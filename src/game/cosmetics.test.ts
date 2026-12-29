@@ -8,15 +8,18 @@ import {
   EMBER_DRAGON_DRAW_POOL,
   EMBER_DRAGON_DRAW_PRICES,
   ensureDailyMissionsCurrent,
+  equipCharacterForTeam,
   equipCosmeticSkin,
   formatCountdownFa,
   GALAXY_DRAW_POOL,
   GALAXY_DRAW_PRICES,
   getActiveDailyMissions,
+  getCharacterSkinsForTeam,
   getDailyMissionsForDay,
   getDefaultCosmeticState,
   getEmberDragonDrawSpinPrice,
   getEmberDragonSlotOddsPct,
+  getEquippedCharacterIdForTeam,
   getEquippedSkinForTarget,
   getGalaxyDrawSpinPrice,
   getGalaxySlotOddsPct,
@@ -30,6 +33,7 @@ import {
   performGalaxyDrawSpin,
   recordMissionProgress,
   sanitizeCosmeticState,
+  setLobbyCharacterTeam,
   SKIN_MAP,
 } from './cosmetics';
 
@@ -251,5 +255,53 @@ test('Daily missions rotate automatically at 00:00 Asia/Tehran with distinct con
   const sanitizedAfter = sanitizeCosmeticState(sameDayReload, afterMidnight);
   assert.equal(sanitizedAfter.missionDayKey, day2Key);
   assert.equal(sanitizedAfter.missions[day2Missions[0].id].progress, 0);
+});
+
+test('Attacker and Defender character skins equip independently, respect teams, and sync lobby showcase', () => {
+  const blueList = getCharacterSkinsForTeam('blue').map((c) => c.id);
+  const redList = getCharacterSkinsForTeam('red').map((c) => c.id);
+  assert.ok(blueList.includes('char_ronin'));
+  assert.ok(!blueList.includes('char_cosmic'));
+  assert.ok(redList.includes('char_cosmic'));
+  assert.ok(!redList.includes('char_ronin'));
+  assert.ok(blueList.includes('char_classic') && redList.includes('char_classic'));
+
+  let state = getDefaultCosmeticState();
+  assert.equal(state.equippedCharacterIdBlue, 'char_classic');
+  assert.equal(state.equippedCharacterIdRed, 'char_classic');
+  assert.equal(state.lobbyCharacterTeam, 'blue');
+
+  state = {
+    ...state,
+    ownedCharacterIds: ['char_classic', 'char_ronin', 'char_cosmic', 'char_shadow'],
+  };
+
+  // Equip defender and attacker independently
+  state = equipCharacterForTeam(state, 'char_ronin', 'blue');
+  state = equipCharacterForTeam(state, 'char_cosmic', 'red');
+  assert.equal(getEquippedCharacterIdForTeam(state, 'blue'), 'char_ronin');
+  assert.equal(getEquippedCharacterIdForTeam(state, 'red'), 'char_cosmic');
+  assert.equal(state.equippedCharacterId, 'char_ronin');
+
+  // Cannot equip cross-team exclusives
+  const unchangedBlue = equipCharacterForTeam(state, 'char_cosmic', 'blue');
+  assert.equal(getEquippedCharacterIdForTeam(unchangedBlue, 'blue'), 'char_ronin');
+  const unchangedRed = equipCharacterForTeam(state, 'char_ronin', 'red');
+  assert.equal(getEquippedCharacterIdForTeam(unchangedRed, 'red'), 'char_cosmic');
+
+  // Switch lobby showcase to Attacker (red) and verify mirrored equippedCharacterId
+  state = setLobbyCharacterTeam(state, 'red');
+  assert.equal(state.lobbyCharacterTeam, 'red');
+  assert.equal(state.equippedCharacterId, 'char_cosmic');
+  assert.equal(getEquippedCharacterIdForTeam(state, 'blue'), 'char_ronin');
+
+  // Legacy migration from older saves that only stored equippedCharacterId
+  const migratedRed = sanitizeCosmeticState({
+    ownedCharacterIds: ['char_classic', 'char_cosmic'],
+    equippedCharacterId: 'char_cosmic',
+  });
+  assert.equal(migratedRed.equippedCharacterIdRed, 'char_cosmic');
+  assert.equal(migratedRed.equippedCharacterIdBlue, 'char_classic');
+  assert.equal(migratedRed.lobbyCharacterTeam, 'red');
 });
 

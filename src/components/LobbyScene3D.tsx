@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { CheckCircle2, Crown, Radio, Wifi, X } from 'lucide-react';
-import { getCharacterDef } from '../game/cosmetics';
+import { getEffectiveCharacterSkinForTeam } from '../game/cosmetics';
 import { connectionLabelFa, pingColorClass } from '../game/lobbyLogic';
 import { BotRig, FpsModelFactory } from '../game/models';
 import { LobbyPlayer } from '../game/onlineTypes';
@@ -44,7 +44,7 @@ function getSlotWorldPos(team: 'blue' | 'red', idx: number): { x: number; z: num
   const [ox, oz] = offsets[idx % offsets.length];
   const x = side * ox;
   const z = oz;
-  const yaw = Math.atan2(-x * 0.25, 5.5 - z);
+  const yaw = Math.atan2(-x * 0.25, 5.5 - z) + Math.PI;
   return { x, z, yaw };
 }
 
@@ -321,7 +321,7 @@ export function LobbyScene3D({ players, hostUid, myUid, onKick }: LobbyScene3DPr
           disposeObjectResources(existing.rig.root, models.outlineMat);
           rigsRef.current.delete(p.uid);
         }
-        const charSkin = getCharacterDef(p.characterId);
+        const charSkin = getEffectiveCharacterSkinForTeam(p.characterId, team);
         const rig = models.createBotRig({
           bodyColor: team === 'blue' ? 0x2980b9 : 0xe55039,
           trimColor: team === 'blue' ? 0x4fc3f7 : 0xff7043,

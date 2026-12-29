@@ -31,9 +31,9 @@ import {
 import { BotDeathVariant } from './characterAnim';
 import {
   CosmeticSaveState,
-  getCharacterDef,
   getDefaultCosmeticState,
   getEffectiveCharacterSkinForTeam,
+  getEquippedCharacterIdForTeam,
   getEquippedSkinForTarget,
   getKnifeDef,
   getMythicTracerColor,
@@ -540,6 +540,7 @@ export class FpsEngine {
   private titleShowcaseGroup: THREE.Group | null = null;
   private titleHeroRig: BotRig | null = null;
   private titleHeroKey = '';
+  private titleHeroYaw = 0;
   private unsubGunFbx: (() => void) | null = null;
   private unsubCharGltf: (() => void) | null = null;
   private titleBgColor = new THREE.Color(0x070d19);
@@ -1344,10 +1345,12 @@ export class FpsEngine {
 
   private syncTitleHeroRig(): void {
     if (!this.titleShowcaseGroup) return;
-    const charId = this.cosmetics.equippedCharacterId || 'char_classic';
+    const showcaseTeam: TeamId = this.cosmetics.lobbyCharacterTeam === 'red' ? 'red' : 'blue';
+    const charId = getEquippedCharacterIdForTeam(this.cosmetics, showcaseTeam);
+    const charDef = getEffectiveCharacterSkinForTeam(charId, showcaseTeam);
     const weaponId = this.getTitleHeroWeaponId();
     const eqSkin = getEquippedSkinForTarget(weaponId, this.cosmetics);
-    const key = `${charId}|${weaponId}|${eqSkin?.id ?? 'default'}`;
+    const key = `${showcaseTeam}|${charDef.id}|${weaponId}|${eqSkin?.id ?? 'default'}`;
     if (this.titleHeroRig && this.titleHeroKey === key) return;
 
     if (this.titleHeroRig) {
@@ -1361,9 +1364,6 @@ export class FpsEngine {
     }
 
     try {
-      const charDef = getCharacterDef(charId);
-      // Showcase each character skin on its native team model (cosmic=red/Punk, ronin=blue/Swat)
-      const showcaseTeam: TeamId = charDef.team ?? 'blue';
       const rig = this.models.createBotRig({
         bodyColor: charDef.bodyColor,
         trimColor: charDef.trimColor,
@@ -1377,7 +1377,7 @@ export class FpsEngine {
       rig.setCarryingBomb(false);
       rig.setEquippedWeapon(weaponId, eqSkin?.id ?? null);
       rig.root.position.set(0, 0, 0);
-      rig.bodyPivot.rotation.y = 0.24;
+      rig.bodyPivot.rotation.y = Math.PI + this.titleHeroYaw;
       rig.root.scale.setScalar(1.06);
       this.titleShowcaseGroup.add(rig.root);
       this.titleHeroRig = rig;
@@ -1773,6 +1773,24 @@ export class FpsEngine {
     }
   }
 
+  public rotateTitleHero(deltaX: number): void {
+    if (!Number.isFinite(deltaX)) return;
+    this.titleHeroYaw += deltaX * 0.012;
+  }
+
+  public resetTitleHeroRotation(): void {
+    this.titleHeroYaw = 0;
+  }
+
+  private getActivePlayerTeamForCosmetics(): TeamId {
+    if (this.onlineActive) return this.onlineMyTeam;
+    return this.bomberTeam === 'blue' ? 'red' : 'blue';
+  }
+
+  private getActivePlayerCharacterId(): string {
+    return getEquippedCharacterIdForTeam(this.cosmetics, this.getActivePlayerTeamForCosmetics());
+  }
+
   public setProfile(next: ProfileStats): void {
     this.profile = { ...next, killsByWeapon: { ...next.killsByWeapon } };
     this.emitHud(true);
@@ -1807,7 +1825,11 @@ export class FpsEngine {
   private getOrCreateViewModel(itemId: string): WeaponRig {
     let rig = this.viewModelCache.get(itemId);
     if (!rig) {
-      const charSkin = getCharacterDef(this.cosmetics.equippedCharacterId);
+      const activeTeam = this.getActivePlayerTeamForCosmetics();
+      const charSkin = getEffectiveCharacterSkinForTeam(
+        getEquippedCharacterIdForTeam(this.cosmetics, activeTeam),
+        activeTeam,
+      );
       const eqSkin = getEquippedSkinForTarget(itemId, this.cosmetics);
       if (itemId.startsWith('knife_')) {
         rig = buildKnifeRig(getKnifeDef(itemId), this.textures, true, eqSkin, charSkin);
@@ -1968,6 +1990,13 @@ export class FpsEngine {
     if (roleSwap) {
       this.blueLossStreak = 0;
       this.redLossStreak = 0;
+      if (!this.onlineActive) {
+        this.viewModelCache.forEach((rig) => {
+          this.viewModelAnchor.remove(rig.root);
+          this.disposeObject3DResources(rig.root);
+        });
+        this.viewModelCache.clear();
+      }
     }
 
     this.bombPlanted = false;
@@ -2811,6 +2840,7 @@ export class FpsEngine {
   public goToTitle(): void {
     document.exitPointerLock?.();
     this.handleBlur();
+    this.titleHeroYaw = 0;
     this.resetMatchState();
     this.setMode('title');
   }
@@ -4161,7 +4191,7 @@ export class FpsEngine {
         uid: this.onlineMyUid,
         name: this.onlineMyName,
         team: this.onlineMyTeam,
-        characterId: this.cosmetics.equippedCharacterId,
+        characterId: getEquippedCharacterIdForTeam(this.cosmetics, this.onlineMyTeam),
         skinId: mySkin?.id ?? null,
         x: this.px, y: this.py, z: this.pz,
         vx: this.pvx, vy: this.pvy, vz: this.pvz,
@@ -4733,8 +4763,8 @@ export class FpsEngine {
 
       if (this.mode === 'title') {
         // Frame the player's 3D hero character cleanly in the center of the night-tactical lobby
-        const swayX = Math.sin(this.titleTime * 0.52) * 0.34;
-        const swayY = 1.48 + Math.sin(this.titleTime * 0.9) * 0.05;
+        const swayX = Math.sin(this.titleTime * 0.52) * 0.14;
+        const swayY = 1.48 + Math.sin(this.titleTime * 0.9) * 0.04;
         this.camera.position.set(swayX, swayY, 4.15);
         this.camera.lookAt(0, 1.08, 0);
         this.viewModelAnchor.visible = false;
@@ -4749,7 +4779,7 @@ export class FpsEngine {
           this.titleRingMat.opacity = 0.68 + Math.sin(this.titleTime * 2.2) * 0.18;
         }
         if (this.titleHeroRig) {
-          this.titleHeroRig.bodyPivot.rotation.y = 0.24 + Math.sin(this.titleTime * 0.65) * 0.16;
+          this.titleHeroRig.bodyPivot.rotation.y = Math.PI + this.titleHeroYaw;
           this.titleHeroRig.applyAnim({
             horizSpeed: 0,
             strafeRatio: 0,
@@ -7968,7 +7998,7 @@ export class FpsEngine {
       knifeId: knife.id,
       knifeNameFa: knife.shortFa,
       equippedSkinNameFa: eqSkin?.nameFa ?? null,
-      equippedCharacterId: this.cosmetics.equippedCharacterId,
+      equippedCharacterId: this.getActivePlayerCharacterId(),
       kills: this.kills,
       deaths: this.deaths,
       headshots: this.headshots,

@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Flame, Shield, Sparkles, Star, Swords, User, X } from 'lucide-react';
+import { Check, Eye, Flame, Shield, Sparkles, Star, Swords, User, X } from 'lucide-react';
 import { ARSENAL, ArsenalItem, WeaponCategory } from '../game/arsenal';
 import {
   CHARACTER_SKINS,
   CharacterSkinDef,
+  CharacterTeamId,
   CosmeticSaveState,
   CosmeticSkinDef,
+  getCharacterSkinsForTeam,
+  getEquippedCharacterIdForTeam,
   getEquippedSkinForTarget,
   getSkinsForTarget,
   KNIVES,
@@ -25,8 +28,9 @@ interface EquipmentModalProps {
   onSelectFavorite: (id: string) => void;
   onEquipKnife: (knifeId: string) => void;
   onBuyKnife: (knife: KnifeDef) => void;
-  onEquipCharacter: (charId: string) => void;
-  onBuyCharacter: (char: CharacterSkinDef) => void;
+  onEquipCharacter: (charId: string, team: CharacterTeamId) => void;
+  onBuyCharacter: (char: CharacterSkinDef, team: CharacterTeamId) => void;
+  onSetLobbyCharacterTeam: (team: CharacterTeamId) => void;
   onEquipSkin: (targetId: string, skinId: string | null) => void;
   onBuySkin: (skin: CosmeticSkinDef) => void;
   onOpenGalaxyDraw: () => void;
@@ -51,6 +55,7 @@ export function EquipmentModal({
   onBuyKnife,
   onEquipCharacter,
   onBuyCharacter,
+  onSetLobbyCharacterTeam,
   onEquipSkin,
   onBuySkin,
   onOpenGalaxyDraw,
@@ -62,8 +67,11 @@ export function EquipmentModal({
   const [selectedWeaponId, setSelectedWeaponId] = useState<string>(favoriteId || 'awp');
   const [selectedKnifeId, setSelectedKnifeId] = useState<string>(cosmetics.equippedKnifeId || 'knife_tactical');
   const [selectedGrenadeId, setSelectedGrenadeId] = useState<string>('he_grenade');
-  const [selectedCharId, setSelectedCharId] = useState<string>(cosmetics.equippedCharacterId || 'char_classic');
-  const [charPreviewTeam, setCharPreviewTeam] = useState<'blue' | 'red'>('blue');
+  const initialLobbyTeam: CharacterTeamId = cosmetics.lobbyCharacterTeam === 'red' ? 'red' : 'blue';
+  const [charTeamTab, setCharTeamTab] = useState<CharacterTeamId>(initialLobbyTeam);
+  const [selectedCharId, setSelectedCharId] = useState<string>(() =>
+    getEquippedCharacterIdForTeam(cosmetics, initialLobbyTeam),
+  );
   const [previewSkinId, setPreviewSkinId] = useState<string | null>(() => {
     const eq = getEquippedSkinForTarget(favoriteId || 'awp', cosmetics);
     return eq ? eq.id : null;
@@ -75,6 +83,18 @@ export function EquipmentModal({
   }, [weaponFilter]);
 
   const grenadeList = useMemo(() => ARSENAL.filter((i) => i.subType === 'grenade'), []);
+
+  const teamCharacters = useMemo(() => getCharacterSkinsForTeam(charTeamTab), [charTeamTab]);
+  const equippedCharIdForTab = getEquippedCharacterIdForTeam(cosmetics, charTeamTab);
+  const isLobbyShowcaseTeam = (cosmetics.lobbyCharacterTeam ?? 'blue') === charTeamTab;
+  const charTeamLabelFa = charTeamTab === 'red' ? 'مهاجم' : 'مدافع';
+
+  const getCharDisplayName = (c: CharacterSkinDef, team: CharacterTeamId): string => {
+    if (c.id === 'char_classic') {
+      return team === 'red' ? 'مهاجم کلاسیک (Punk)' : 'مدافع کلاسیک (SWAT)';
+    }
+    return c.nameFa;
+  };
 
   const selectedWeapon: ArsenalItem = useMemo(
     () => firearmList.find((w) => w.id === selectedWeaponId) ?? firearmList[0] ?? ARSENAL[0],
@@ -92,8 +112,8 @@ export function EquipmentModal({
   );
 
   const selectedChar: CharacterSkinDef = useMemo(
-    () => CHARACTER_SKINS.find((c) => c.id === selectedCharId) ?? CHARACTER_SKINS[0],
-    [selectedCharId],
+    () => teamCharacters.find((c) => c.id === selectedCharId) ?? teamCharacters[0] ?? CHARACTER_SKINS[1],
+    [teamCharacters, selectedCharId],
   );
 
   const activeTargetId =
@@ -398,6 +418,46 @@ export function EquipmentModal({
               </div>
             )}
 
+            {tab === 'characters' && (
+              <div className="shrink-0 grid grid-cols-2 gap-1.5 pb-0.5">
+                {(['blue', 'red'] as const).map((t) => {
+                  const activeTab = charTeamTab === t;
+                  const inLobby = (cosmetics.lobbyCharacterTeam ?? 'blue') === t;
+                  const isRed = t === 'red';
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      data-char-team={t}
+                      onClick={() => {
+                        setCharTeamTab(t);
+                        setSelectedCharId(getEquippedCharacterIdForTeam(cosmetics, t));
+                        setPreviewSkinId(null);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl border-2 text-[11px] sm:text-xs font-black flex items-center justify-between gap-1 cursor-pointer transition ${
+                        activeTab
+                          ? isRed
+                            ? 'bg-[#D63031] text-white border-[#1A1820] shadow-[2px_2px_0_#1A1820]'
+                            : 'bg-[#0984E3] text-white border-[#1A1820] shadow-[2px_2px_0_#1A1820]'
+                          : 'bg-white text-[#2D3436] border-[#1A1820]/35 hover:border-[#1A1820]'
+                      }`}
+                    >
+                      <span className="truncate">{isRed ? 'مهاجم (PUNK)' : 'مدافع (SWAT)'}</span>
+                      {inLobby && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-black leading-none shrink-0 ${
+                            activeTab ? 'bg-[#FFD54F] text-[#1A1820]' : 'bg-[#2ED573] text-white'
+                          }`}
+                        >
+                          لابی
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="flex-1 min-h-0 modal-scroll overflow-y-auto grid grid-cols-2 md:grid-cols-3 gap-1.5 content-start pl-0.5">
               {tab === 'weapons' &&
                 firearmList.map((item) => {
@@ -518,11 +578,12 @@ export function EquipmentModal({
                 })}
 
               {tab === 'characters' &&
-                CHARACTER_SKINS.map((c) => {
+                teamCharacters.map((c) => {
                   const active = selectedChar.id === c.id;
                   const owned = cosmetics.ownedCharacterIds.includes(c.id);
-                  const equipped = cosmetics.equippedCharacterId === c.id;
+                  const equipped = equippedCharIdForTab === c.id;
                   const tier = TIER_META[c.tier];
+                  const displayName = getCharDisplayName(c, charTeamTab);
                   return (
                     <button
                       key={c.id}
@@ -539,25 +600,14 @@ export function EquipmentModal({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1">
-                          <span
-                            className="px-1.5 py-0.5 rounded text-[9px] font-black text-white"
-                            style={{ backgroundColor: tier.badgeBg }}
-                          >
-                            {tier.labelFa}
-                          </span>
-                          {c.team && (
-                            <span
-                              className={`px-1 py-0.5 rounded text-[8.5px] font-black text-white ${
-                                c.team === 'red' ? 'bg-[#D63031]' : 'bg-[#0984E3]'
-                              }`}
-                            >
-                              {c.team === 'red' ? 'مهاجم' : 'مدافع'}
-                            </span>
-                          )}
-                        </div>
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[9px] font-black text-white"
+                          style={{ backgroundColor: tier.badgeBg }}
+                        >
+                          {tier.labelFa}
+                        </span>
                         {equipped ? (
-                          <span className="px-1.5 py-0.5 rounded bg-[#2ED573] text-white text-[9px] font-black">تجهیز</span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#2ED573] text-white text-[9px] font-black">فعال</span>
                         ) : owned ? (
                           <span className="text-[9px] font-black text-[#1E8449]">دارید</span>
                         ) : c.drawOnly ? (
@@ -568,7 +618,7 @@ export function EquipmentModal({
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] font-black text-[#1A1820] truncate">{c.nameFa}</div>
+                      <div className="text-[11px] font-black text-[#1A1820] truncate">{displayName}</div>
                       <div className="text-[9px] font-bold text-[#57606F] line-clamp-1">{c.descFa}</div>
                     </button>
                   );
@@ -726,93 +776,102 @@ export function EquipmentModal({
               <>
                 <div className="shrink-0 flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-xs sm:text-sm font-black text-[#1A1820] truncate">{selectedChar.nameFa}</div>
+                    <div className="text-xs sm:text-sm font-black text-[#1A1820] truncate">
+                      {getCharDisplayName(selectedChar, charTeamTab)}
+                    </div>
                     <div className="text-[10px] font-bold text-[#57606F] truncate">{selectedChar.descFa}</div>
                   </div>
-                  {selectedChar.team ? (
-                    <span
-                      className={`shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-black text-white ${
-                        selectedChar.team === 'red' ? 'bg-[#D63031]' : 'bg-[#0984E3]'
-                      }`}
-                    >
-                      {selectedChar.team === 'red' ? 'تیم مهاجم' : 'تیم مدافع'}
-                    </span>
-                  ) : (
-                    <div className="shrink-0 flex items-center gap-1 rounded-lg bg-[#ECEFF1] p-0.5 border border-[#1A1820]/20">
-                      <button
-                        type="button"
-                        onClick={() => setCharPreviewTeam('blue')}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer transition-colors ${
-                          charPreviewTeam === 'blue' ? 'bg-[#0984E3] text-white' : 'text-[#2D3436]'
-                        }`}
-                      >
-                        مدافع
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCharPreviewTeam('red')}
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer transition-colors ${
-                          charPreviewTeam === 'red' ? 'bg-[#D63031] text-white' : 'text-[#2D3436]'
-                        }`}
-                      >
-                        مهاجم
-                      </button>
-                    </div>
-                  )}
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-black text-white ${
+                      charTeamTab === 'red' ? 'bg-[#D63031]' : 'bg-[#0984E3]'
+                    }`}
+                  >
+                    {charTeamTab === 'red' ? 'تیم مهاجم' : 'تیم مدافع'}
+                  </span>
                 </div>
 
                 <WeaponPreview3D
                   character={selectedChar}
-                  previewTeam={selectedChar.team ?? charPreviewTeam}
+                  previewTeam={charTeamTab}
                   className="flex-1 min-h-[110px] w-full"
                 />
 
-                <div className="shrink-0 pt-0.5">
+                <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
                   {cosmetics.ownedCharacterIds.includes(selectedChar.id) ? (
                     <button
                       type="button"
                       data-testid="equip-char-btn"
-                      onClick={() => onEquipCharacter(selectedChar.id)}
-                      className={`comic-btn w-full min-h-[38px] py-1.5 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer ${
-                        cosmetics.equippedCharacterId === selectedChar.id
+                      onClick={() => onEquipCharacter(selectedChar.id, charTeamTab)}
+                      className={`comic-btn flex-1 min-h-[38px] px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer ${
+                        equippedCharIdForTab === selectedChar.id
                           ? 'bg-[#2ED573] text-white comic-outline-sm'
                           : 'bg-[#4FC3F7] text-[#1A1820]'
                       }`}
                     >
-                      <Check className="w-4 h-4" />
-                      <span>
-                        {cosmetics.equippedCharacterId === selectedChar.id ? 'کاراکتر فعال شما' : 'تجهیز این کاراکتر'}
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {equippedCharIdForTab === selectedChar.id
+                          ? `فعال برای ${charTeamLabelFa}`
+                          : `تجهیز برای ${charTeamLabelFa}`}
                       </span>
                     </button>
                   ) : selectedChar.drawOnly ? (
-                    <button
-                      type="button"
-                      onClick={onOpenGalaxyDraw}
-                      className="comic-btn w-full min-h-[38px] py-1.5 rounded-xl bg-[#6C3483] text-white text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Sparkles className="w-4 h-4 text-[#FFD54F]" />
-                      <span>دریافت از قرعه‌کشی کهکشانی</span>
-                    </button>
+                    selectedChar.id === 'char_ronin' && onOpenEmberDragonDraw ? (
+                      <button
+                        type="button"
+                        onClick={onOpenEmberDragonDraw}
+                        className="comic-btn flex-1 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#BF360C] text-[#FFE082] text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Flame className="w-4 h-4 text-[#FFD54F] shrink-0" />
+                        <span className="truncate">دریافت از قرعه‌کشی اژدهای آتشین</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={onOpenGalaxyDraw}
+                        className="comic-btn flex-1 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#6C3483] text-white text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Sparkles className="w-4 h-4 text-[#FFD54F] shrink-0" />
+                        <span className="truncate">دریافت از قرعه‌کشی کهکشانی</span>
+                      </button>
+                    )
                   ) : (
                     <button
                       type="button"
                       data-testid="buy-char-btn"
                       disabled={coins < selectedChar.unlockCoins}
-                      onClick={() => onBuyCharacter(selectedChar)}
-                      className={`comic-btn w-full min-h-[38px] py-1.5 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 ${
+                      onClick={() => onBuyCharacter(selectedChar, charTeamTab)}
+                      className={`comic-btn flex-1 min-h-[38px] px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 ${
                         coins >= selectedChar.unlockCoins
                           ? 'bg-[#FFD54F] text-[#1A1820] cursor-pointer'
                           : 'bg-[#ECEFF1] text-[#7F8C8D] cursor-not-allowed'
                       }`}
                     >
                       <PookehIcon className="w-4 h-4 shrink-0" />
-                      <span>
+                      <span className="truncate">
                         {coins >= selectedChar.unlockCoins
-                          ? `خرید کاراکتر (${formatCoinsFa(selectedChar.unlockCoins)})`
+                          ? `خرید و تجهیز (${formatCoinsFa(selectedChar.unlockCoins)})`
                           : `پوکه کافی نیست (${formatCoinsFa(selectedChar.unlockCoins)})`}
                       </span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    data-testid="lobby-char-team-btn"
+                    onClick={() => onSetLobbyCharacterTeam(charTeamTab)}
+                    className={`comic-btn min-h-[38px] px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-black flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+                      isLobbyShowcaseTeam
+                        ? 'bg-[#FFD54F] text-[#1A1820]'
+                        : 'bg-white text-[#1A1820] hover:bg-[#FFF8E1]'
+                    }`}
+                    title={`نمایش ${charTeamLabelFa} در صفحه اصلی لابی`}
+                  >
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                    <span className="whitespace-nowrap">
+                      {isLobbyShowcaseTeam ? 'نمایش در لابی ✓' : `نمایش ${charTeamLabelFa} در لابی`}
+                    </span>
+                  </button>
                 </div>
               </>
             )}

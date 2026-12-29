@@ -23,6 +23,9 @@ export interface CloudUserDoc {
     favoriteLoadoutId: string;
     equippedKnifeId: string;
     equippedCharacterId: string;
+    equippedCharacterIdBlue?: string;
+    equippedCharacterIdRed?: string;
+    lobbyCharacterTeam?: 'blue' | 'red';
   };
   stats: Omit<ProfileStats, 'coins'>;
   dailyMissions: Record<string, DailyMissionProgress>;
@@ -90,6 +93,9 @@ export function buildCloudPayload(params: {
       favoriteLoadoutId: params.favoriteLoadoutId || 'ak47',
       equippedKnifeId: cleanCosmetics.equippedKnifeId,
       equippedCharacterId: cleanCosmetics.equippedCharacterId,
+      equippedCharacterIdBlue: cleanCosmetics.equippedCharacterIdBlue,
+      equippedCharacterIdRed: cleanCosmetics.equippedCharacterIdRed,
+      lobbyCharacterTeam: cleanCosmetics.lobbyCharacterTeam,
     },
     stats: {
       matchesPlayed: Math.max(0, Math.floor(Number(restStats.matchesPlayed) || 0)),
@@ -168,6 +174,9 @@ export function parseCloudPayload(
     favoriteLoadoutId?: string;
     equippedKnifeId?: string;
     equippedCharacterId?: string;
+    equippedCharacterIdBlue?: string;
+    equippedCharacterIdRed?: string;
+    lobbyCharacterTeam?: 'blue' | 'red';
   };
   const rawMissions =
     raw.dailyMissions && typeof raw.dailyMissions === 'object'
@@ -185,6 +194,9 @@ export function parseCloudPayload(
     luckyDraw2WonIds: rawSkins.luckyDraw2WonIds,
     equippedKnifeId: rawLoadout.equippedKnifeId,
     equippedCharacterId: rawLoadout.equippedCharacterId,
+    equippedCharacterIdBlue: rawLoadout.equippedCharacterIdBlue,
+    equippedCharacterIdRed: rawLoadout.equippedCharacterIdRed,
+    lobbyCharacterTeam: rawLoadout.lobbyCharacterTeam,
     missionDayKey: rawMissionDayKey,
     missions: rawMissions,
   });

@@ -563,7 +563,7 @@ export function WeaponPreview3D({
 
     const entry = shared.getOrBuildEntry(item, knife, character, skin, previewTeam);
     stateRef.current.entry = entry;
-    stateRef.current.yaw = character ? 0.38 : 1.08;
+    stateRef.current.yaw = character ? Math.PI + 0.22 : 1.08;
     stateRef.current.pitch = character ? 0.04 : 0.08;
     renderNow(0, 0);
 
@@ -626,7 +626,7 @@ export function WeaponPreview3D({
     const apply = () => {
       const entry = shared.getOrBuildEntry(item, knife, character, skin, previewTeam);
       stateRef.current.entry = entry;
-      stateRef.current.yaw = character ? 0.32 : 1.08;
+      stateRef.current.yaw = character ? Math.PI + 0.22 : 1.08;
       stateRef.current.pitch = character ? 0.04 : 0.08;
       stateRef.current.renderNow(0, 0);
     };

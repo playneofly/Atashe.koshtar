@@ -99,12 +99,17 @@ export interface DailyMissionProgress {
   claimed: boolean;
 }
 
+export type CharacterTeamId = 'blue' | 'red';
+
 export interface CosmeticSaveState {
   ownedKnifeIds: string[];
   ownedSkinIds: string[];
   ownedCharacterIds: string[];
   equippedKnifeId: string;
   equippedCharacterId: string;
+  equippedCharacterIdBlue: string;
+  equippedCharacterIdRed: string;
+  lobbyCharacterTeam: CharacterTeamId;
   equippedSkins: Record<string, string>; // targetId (weaponId / knifeId / grenadeId) -> skinId
   luckyDrawWonIds: string[]; // skinIds already won from Galaxy Draw (max 10, no duplicates)
   luckyDraw2WonIds: string[]; // skinIds already won from Ember Dragon Draw (max 10, no duplicates)
@@ -1089,6 +1094,9 @@ export function getDefaultCosmeticState(nowMs: number = Date.now()): CosmeticSav
     ownedCharacterIds: ['char_classic'],
     equippedKnifeId: 'knife_tactical',
     equippedCharacterId: 'char_classic',
+    equippedCharacterIdBlue: 'char_classic',
+    equippedCharacterIdRed: 'char_classic',
+    lobbyCharacterTeam: 'blue',
     equippedSkins: {},
     luckyDrawWonIds: [],
     luckyDraw2WonIds: [],
@@ -1123,10 +1131,45 @@ export function sanitizeCosmeticState(
     typeof p.equippedKnifeId === 'string' && ownedKnifeIds.includes(p.equippedKnifeId)
       ? p.equippedKnifeId
       : 'knife_tactical';
-  const equippedCharacterId =
+  const legacyEquippedCharId =
     typeof p.equippedCharacterId === 'string' && ownedCharacterIds.includes(p.equippedCharacterId)
       ? p.equippedCharacterId
       : 'char_classic';
+  const legacyDef = CHARACTER_MAP[legacyEquippedCharId];
+
+  const candidateBlue =
+    typeof p.equippedCharacterIdBlue === 'string'
+      ? p.equippedCharacterIdBlue
+      : !legacyDef?.team || legacyDef.team === 'blue'
+        ? legacyEquippedCharId
+        : 'char_classic';
+  const equippedCharacterIdBlue =
+    ownedCharacterIds.includes(candidateBlue) && isCharacterAllowedForTeam(candidateBlue, 'blue')
+      ? candidateBlue
+      : 'char_classic';
+
+  const candidateRed =
+    typeof p.equippedCharacterIdRed === 'string'
+      ? p.equippedCharacterIdRed
+      : !legacyDef?.team || legacyDef.team === 'red'
+        ? legacyEquippedCharId
+        : 'char_classic';
+  const equippedCharacterIdRed =
+    ownedCharacterIds.includes(candidateRed) && isCharacterAllowedForTeam(candidateRed, 'red')
+      ? candidateRed
+      : 'char_classic';
+
+  const lobbyCharacterTeam: CharacterTeamId =
+    p.lobbyCharacterTeam === 'red'
+      ? 'red'
+      : p.lobbyCharacterTeam === 'blue'
+        ? 'blue'
+        : legacyDef?.team === 'red'
+          ? 'red'
+          : 'blue';
+
+  const equippedCharacterId =
+    lobbyCharacterTeam === 'red' ? equippedCharacterIdRed : equippedCharacterIdBlue;
   const equippedSkins: Record<string, string> = {};
   if (p.equippedSkins && typeof p.equippedSkins === 'object') {
     for (const [k, v] of Object.entries(p.equippedSkins)) {
@@ -1167,6 +1210,9 @@ export function sanitizeCosmeticState(
     ownedCharacterIds,
     equippedKnifeId,
     equippedCharacterId,
+    equippedCharacterIdBlue,
+    equippedCharacterIdRed,
+    lobbyCharacterTeam,
     equippedSkins,
     luckyDrawWonIds,
     luckyDraw2WonIds,
@@ -1200,6 +1246,63 @@ export function getKnifeDef(knifeId: string): KnifeDef {
 
 export function getCharacterDef(charId: string): CharacterSkinDef {
   return CHARACTER_MAP[charId] ?? CHARACTER_MAP.char_classic;
+}
+
+export function isCharacterAllowedForTeam(charId: string, team: CharacterTeamId): boolean {
+  const def = CHARACTER_MAP[charId];
+  if (!def) return false;
+  return !def.team || def.team === team;
+}
+
+export function getCharacterSkinsForTeam(team: CharacterTeamId): CharacterSkinDef[] {
+  return CHARACTER_SKINS.filter((c) => !c.team || c.team === team);
+}
+
+export function getEquippedCharacterIdForTeam(
+  state: Pick<CosmeticSaveState, 'equippedCharacterId' | 'equippedCharacterIdBlue' | 'equippedCharacterIdRed'>,
+  team: CharacterTeamId,
+): string {
+  const candidate =
+    team === 'blue'
+      ? state.equippedCharacterIdBlue || state.equippedCharacterId
+      : state.equippedCharacterIdRed || state.equippedCharacterId;
+  if (candidate && CHARACTER_MAP[candidate] && isCharacterAllowedForTeam(candidate, team)) {
+    return candidate;
+  }
+  return 'char_classic';
+}
+
+export function equipCharacterForTeam(
+  state: CosmeticSaveState,
+  charId: string,
+  team: CharacterTeamId,
+): CosmeticSaveState {
+  if (!state.ownedCharacterIds.includes(charId) || !isCharacterAllowedForTeam(charId, team)) {
+    return state;
+  }
+  const nextBlue = team === 'blue' ? charId : getEquippedCharacterIdForTeam(state, 'blue');
+  const nextRed = team === 'red' ? charId : getEquippedCharacterIdForTeam(state, 'red');
+  const lobbyTeam: CharacterTeamId = state.lobbyCharacterTeam === 'red' ? 'red' : 'blue';
+  return {
+    ...state,
+    equippedCharacterIdBlue: nextBlue,
+    equippedCharacterIdRed: nextRed,
+    equippedCharacterId: lobbyTeam === 'red' ? nextRed : nextBlue,
+    lobbyCharacterTeam: lobbyTeam,
+  };
+}
+
+export function setLobbyCharacterTeam(
+  state: CosmeticSaveState,
+  team: CharacterTeamId,
+): CosmeticSaveState {
+  const lobbyTeam: CharacterTeamId = team === 'red' ? 'red' : 'blue';
+  const equippedCharacterId = getEquippedCharacterIdForTeam(state, lobbyTeam);
+  return {
+    ...state,
+    lobbyCharacterTeam: lobbyTeam,
+    equippedCharacterId,
+  };
 }
 
 /**

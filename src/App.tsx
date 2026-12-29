@@ -38,12 +38,15 @@ import {
   withTimeout,
 } from './game/authHelpers';
 import {
+  CHARACTER_MAP,
   CharacterSkinDef,
+  CharacterTeamId,
   claimMissionReward,
   CosmeticSaveState,
   CosmeticSkinDef,
   DailyMissionDef,
   ensureDailyMissionsCurrent,
+  equipCharacterForTeam,
   equipCosmeticSkin,
   getActiveDailyMissions,
   getDefaultCosmeticState,
@@ -52,6 +55,7 @@ import {
   MissionMetric,
   recordMissionProgress,
   saveCosmeticState,
+  setLobbyCharacterTeam,
 } from './game/cosmetics';
 import { GAME_CONFIG } from './game/config';
 import {
@@ -355,6 +359,7 @@ export default function App() {
   const [tabHeld, setTabHeld] = useState(false);
   const [onlineSoonToast, setOnlineSoonToast] = useState(false);
   const onlineSoonTimerRef = useRef<number | null>(null);
+  const lobbyHeroDragRef = useRef<{ pointerId: number; lastX: number } | null>(null);
 
   // Online P2P Multiplayer state (lazy-loaded on demand)
   const [onlineModalOpen, setOnlineModalOpen] = useState(false);
@@ -1018,6 +1023,9 @@ export default function App() {
         },
         equippedKnifeId: 'knife_katana',
         equippedCharacterId: 'char_ronin',
+        equippedCharacterIdBlue: 'char_ronin',
+        equippedCharacterIdRed: 'char_classic',
+        lobbyCharacterTeam: 'blue',
         luckyDraw2WonIds: [],
       };
       const capProfile: ProfileStats = { ...profileRef.current, coins: 50000 };
@@ -1831,23 +1839,23 @@ export default function App() {
     );
   };
 
-  const handleEquipCharacter = (charId: string) => {
-    if (!cosmetics.ownedCharacterIds.includes(charId)) return;
-    applyCosmeticsUpdate({ ...cosmetics, equippedCharacterId: charId });
+  const handleEquipCharacter = (charId: string, team: CharacterTeamId) => {
+    applyCosmeticsUpdate(equipCharacterForTeam(cosmetics, charId, team));
   };
 
-  const handleBuyCharacter = (char: CharacterSkinDef) => {
+  const handleBuyCharacter = (char: CharacterSkinDef, team: CharacterTeamId) => {
     if (cosmetics.ownedCharacterIds.includes(char.id)) return;
     const nextProfile = spendProfileCoins(char.unlockCoins);
     if (!nextProfile) return;
-    applyCosmeticsUpdate(
-      {
-        ...cosmetics,
-        ownedCharacterIds: [...cosmetics.ownedCharacterIds, char.id],
-        equippedCharacterId: char.id,
-      },
-      nextProfile,
-    );
+    const withOwned: CosmeticSaveState = {
+      ...cosmetics,
+      ownedCharacterIds: [...cosmetics.ownedCharacterIds, char.id],
+    };
+    applyCosmeticsUpdate(equipCharacterForTeam(withOwned, char.id, team), nextProfile);
+  };
+
+  const handleSetLobbyCharacterTeam = (team: CharacterTeamId) => {
+    applyCosmeticsUpdate(setLobbyCharacterTeam(cosmetics, team));
   };
 
   const handleEquipSkin = (targetId: string, skinId: string | null) => {
@@ -1885,7 +1893,10 @@ export default function App() {
 
   const handleEquipWonSkin = (skin: CosmeticSkinDef) => {
     if (skin.targetType === 'character') {
-      applyCosmeticsUpdate({ ...cosmetics, equippedCharacterId: skin.targetId });
+      const charTeam: CharacterTeamId =
+        CHARACTER_MAP[skin.targetId]?.team ?? cosmetics.lobbyCharacterTeam ?? 'blue';
+      const equipped = equipCharacterForTeam(cosmetics, skin.targetId, charTeam);
+      applyCosmeticsUpdate(setLobbyCharacterTeam(equipped, charTeam));
     } else if (skin.targetType === 'knife') {
       const nextWithKnife: CosmeticSaveState = { ...cosmetics, equippedKnifeId: skin.targetId };
       applyCosmeticsUpdate(equipCosmeticSkin(nextWithKnife, skin.targetId, skin.id));
@@ -2305,8 +2316,35 @@ export default function App() {
               </button>
             </div>
 
-            {/* Center: Completely unobstructed window for the live 3D Character holding the equipped weapon */}
-            <div className="flex-1 min-w-0 pointer-events-none" aria-hidden="true" />
+            {/* Center: Interactive 360-degree drag area for rotating the live 3D Lobby Character */}
+            <div
+              data-testid="lobby-hero-rotate-area"
+              className="flex-1 min-w-0 self-stretch pointer-events-auto cursor-grab active:cursor-grabbing select-none"
+              style={{ touchAction: 'none' }}
+              aria-label="چرخش کاراکتر لابی"
+              onPointerDown={(e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                lobbyHeroDragRef.current = { pointerId: e.pointerId, lastX: e.clientX };
+              }}
+              onPointerMove={(e) => {
+                const drag = lobbyHeroDragRef.current;
+                if (!drag || drag.pointerId !== e.pointerId) return;
+                const dx = e.clientX - drag.lastX;
+                drag.lastX = e.clientX;
+                engineRef.current?.rotateTitleHero(dx);
+              }}
+              onPointerUp={(e) => {
+                if (lobbyHeroDragRef.current?.pointerId === e.pointerId) {
+                  lobbyHeroDragRef.current = null;
+                }
+              }}
+              onPointerCancel={(e) => {
+                if (lobbyHeroDragRef.current?.pointerId === e.pointerId) {
+                  lobbyHeroDragRef.current = null;
+                }
+              }}
+            />
 
             {/* Left side (RTL end): Single swipeable card for Galaxy Draw, Ember Dragon, and Atashi Vizheh */}
             <MenuPromoCarousel
@@ -2498,6 +2536,7 @@ export default function App() {
             onBuyKnife={handleBuyKnife}
             onEquipCharacter={handleEquipCharacter}
             onBuyCharacter={handleBuyCharacter}
+            onSetLobbyCharacterTeam={handleSetLobbyCharacterTeam}
             onEquipSkin={handleEquipSkin}
             onBuySkin={handleBuySkin}
             onOpenGalaxyDraw={() => {

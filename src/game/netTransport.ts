@@ -13,7 +13,7 @@ import {
   Unsubscribe,
   update,
 } from 'firebase/database';
-import { CosmeticSaveState, getEquippedSkinForTarget } from './cosmetics';
+import { CosmeticSaveState, getEquippedCharacterIdForTeam, getEquippedSkinForTarget } from './cosmetics';
 import type { AppAuthUser } from './authHelpers';
 import { rtdb } from './firebaseRtdb';
 type User = AppAuthUser;
@@ -243,8 +243,9 @@ export class OnlineNetManager {
     this.cosmetics = cosmetics;
     if (!this.code || !this.user) return;
     const eqSkin = getEquippedSkinForTarget(equippedWeaponId, cosmetics);
+    const myTeam = this.lobby?.players[this.user.uid]?.team ?? 'blue';
     void update(ref(rtdb, `lobbies/${this.code}/players/${this.user.uid}`), {
-      characterId: cosmetics.equippedCharacterId,
+      characterId: getEquippedCharacterIdForTeam(cosmetics, myTeam),
       equippedKnifeId: cosmetics.equippedKnifeId,
       equippedWeaponId,
       equippedSkinId: eqSkin?.id ?? null,
@@ -280,7 +281,7 @@ export class OnlineNetManager {
       loaded: false,
       joinedAt: now,
       lastSeen: now,
-      characterId: cosmetics.equippedCharacterId,
+      characterId: getEquippedCharacterIdForTeam(cosmetics, 'blue'),
       equippedWeaponId: 'awp',
       equippedSkinId: eqSkin?.id ?? null,
       equippedKnifeId: cosmetics.equippedKnifeId,
@@ -366,7 +367,7 @@ export class OnlineNetManager {
       loaded: false,
       joinedAt: existingPlayers[user.uid]?.joinedAt ?? now,
       lastSeen: now,
-      characterId: cosmetics.equippedCharacterId,
+      characterId: getEquippedCharacterIdForTeam(cosmetics, assignedTeam),
       equippedWeaponId: 'awp',
       equippedSkinId: eqSkin?.id ?? null,
       equippedKnifeId: cosmetics.equippedKnifeId,
@@ -1080,10 +1081,14 @@ export class OnlineNetManager {
       this.callbacks.onNotice('این تیم پر است (حداکثر ۵ نفر).', 'warn');
       return false;
     }
-    await update(ref(rtdb, `lobbies/${this.code}/players/${this.user.uid}`), {
+    const updates: Record<string, unknown> = {
       team,
       ready: false,
-    });
+    };
+    if (this.cosmetics) {
+      updates.characterId = getEquippedCharacterIdForTeam(this.cosmetics, team);
+    }
+    await update(ref(rtdb, `lobbies/${this.code}/players/${this.user.uid}`), updates);
     return true;
   }
 
