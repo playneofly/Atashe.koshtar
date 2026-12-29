@@ -43,6 +43,17 @@ type FormTab = 'signin' | 'signup' | 'reset' | 'phone';
 const PHONE_QUOTA_EXHAUSTED_MSG = 'ورود با شماره موبایل برای امروز تمام شده است.';
 const PHONE_RECAPTCHA_ID = 'login-recaptcha-container';
 
+function normalizeIranLocalDigits(raw: string): string {
+  let digits = normalizeDigitsToAscii(raw).replace(/\D/g, '');
+  if (digits.startsWith('0098')) {
+    digits = digits.slice(4);
+  } else if (digits.startsWith('98') && digits.length > 10) {
+    digits = digits.slice(2);
+  }
+  digits = digits.replace(/^0+/, '');
+  return digits.slice(0, 10);
+}
+
 interface LoginScreenProps {
   mode: 'checking' | 'login';
   busyAction: 'google' | 'email' | 'reset' | null;
@@ -316,9 +327,13 @@ export function LoginScreen({
       return;
     }
 
-    const normalized = normalizePhoneNumberE164(phoneInput);
+    const localDigits = normalizeIranLocalDigits(phoneInput);
+    const normalized =
+      localDigits.length === 10 && localDigits.startsWith('9')
+        ? normalizePhoneNumberE164(`+98${localDigits}`)
+        : null;
     if (!normalized) {
-      setLocalErrorFa('شماره موبایل نامعتبر است. مثال: +989123456789 یا 09123456789');
+      setLocalErrorFa('لطفاً شماره موبایل ۱۰ رقمی خود را بدون صفر اول وارد کنید (مثال: 9123456789).');
       return;
     }
 
@@ -327,14 +342,16 @@ export function LoginScreen({
     let quotaConsumed = false;
     try {
       const quotaRes = await consumeSmsQuotaDetailed();
-      setRemainingSms(Math.max(0, quotaRes.remaining));
-      setQuotaLoaded(true);
+      if (typeof quotaRes.remaining === 'number') {
+        setRemainingSms(Math.max(0, quotaRes.remaining));
+        setQuotaLoaded(true);
+      }
 
       if (!quotaRes.allowed) {
         setLocalErrorFa(
-          quotaRes.remaining <= 0
+          quotaRes.error === 'quota_exhausted'
             ? PHONE_QUOTA_EXHAUSTED_MSG
-            : quotaRes.error || 'خطا در بررسی سهمیه پیامک روزانه.',
+            : quotaRes.messageFa || 'خطا در بررسی سهمیه پیامک روزانه.',
         );
         return;
       }
@@ -561,23 +578,26 @@ export function LoginScreen({
                     <form onSubmit={(e) => void handlePhoneSendCode(e)} className="flex flex-col gap-2" noValidate>
                       <label className="flex flex-col gap-1">
                         <span className="text-[11px] font-black text-[#2D3436] pr-1">
-                          شماره موبایل (مثال: +989123456789)
+                          شماره موبایل (۱۰ رقم بدون صفر اول)
                         </span>
-                        <div className="relative flex items-center">
-                          <Phone className="w-4 h-4 text-[#636E72] absolute right-3 pointer-events-none" />
+                        <div dir="ltr" className="flex items-center gap-1.5">
+                          <span className="border-2 border-[#1A1820] bg-[#ECEFF4] px-3 py-2 rounded-xl font-black text-sm text-[#1A1820] shrink-0">
+                            +98
+                          </span>
                           <input
                             type="tel"
-                            inputMode="tel"
+                            inputMode="numeric"
                             dir="ltr"
                             data-testid="input-auth-phone"
                             name="phone"
-                            autoComplete="tel"
+                            autoComplete="tel-national"
+                            maxLength={10}
                             value={phoneInput}
                             disabled={isBusy || phoneQuotaExhausted}
-                            onChange={(e) => setPhoneInput(e.target.value)}
-                            placeholder="+989123456789"
+                            onChange={(e) => setPhoneInput(normalizeIranLocalDigits(e.target.value))}
+                            placeholder="9123456789"
                             style={{ touchAction: 'manipulation', userSelect: 'text' }}
-                            className="w-full pr-9 pl-3 py-2 rounded-xl border-2 border-[#1A1820] bg-white disabled:bg-[#ECEFF4] disabled:text-[#636E72] text-sm font-bold text-[#1A1820] placeholder:text-[#95A5A6] focus:outline-none focus:ring-2 focus:ring-[#4FC3F7] text-left"
+                            className="w-full px-3 py-2 rounded-xl border-2 border-[#1A1820] bg-white disabled:bg-[#ECEFF4] disabled:text-[#636E72] text-sm font-bold text-[#1A1820] placeholder:text-[#95A5A6] focus:outline-none focus:ring-2 focus:ring-[#4FC3F7] text-left"
                           />
                         </div>
                       </label>
@@ -845,7 +865,7 @@ export function LoginScreen({
                         className="comic-btn w-full py-2 px-4 rounded-2xl bg-[#ECEFF4] hover:bg-[#E2E8F0] disabled:opacity-65 text-[#2D3436] text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <UserX className="w-4 h-4 shrink-0" />
-                        <span>بازی به صورت مهمان (آفلاین)</span>
+                        <span>ورود مهمان</span>
                       </button>
                     </>
                   )}
@@ -854,7 +874,7 @@ export function LoginScreen({
             </div>
 
             <p className="text-[10px] sm:text-[11px] font-bold text-[#FFFDF2]/90 bg-[#1A1820]/65 px-3 py-1 rounded-xl text-center">
-              ذخیره محلی و همگام‌سازی خودکار سکه‌ها، اسکین‌ها و آمار
+              ذخیره محلی و همگام‌سازی خودکار پوکه‌ها، اسکین‌ها و آمار
             </p>
           </div>
         )}
