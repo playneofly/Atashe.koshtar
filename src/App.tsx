@@ -17,7 +17,7 @@ import { ensureCloudflareProxyReady } from './game/cfProxy';
 import { mapRtdbErrorFa, parseLobbyCodeFromUrl } from './game/lobbyLogic';
 import type { FpsEngine } from './game/engine';
 import type { OnlineNetManager } from './game/netTransport';
-import { LobbyChatMessage, LobbyData, LobbySettings, NetDebugStats } from './game/onlineTypes';
+import { LobbyChatMessage, LobbyData, LobbySettings } from './game/onlineTypes';
 import {
   enterFullscreenAndLandscape,
   isFullscreenActive,
@@ -124,9 +124,6 @@ const ScoreboardTable = lazy(() =>
 );
 const SettingsModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.SettingsModal })),
-);
-const NetDebugOverlay = lazy(() =>
-  import('./components/NetDebugOverlay').then((m) => ({ default: m.NetDebugOverlay })),
 );
 const OnlineLobbyView = lazy(() =>
   import('./components/OnlineLobbyView').then((m) => ({ default: m.OnlineLobbyView })),
@@ -381,8 +378,8 @@ export default function App() {
   const [lobby, setLobby] = useState<LobbyData | null>(null);
   const [lobbyChat, setLobbyChat] = useState<LobbyChatMessage[]>([]);
   const [onlineNotice, setOnlineNotice] = useState<{ text: string; kind: 'info' | 'warn' | 'error' } | null>(null);
-  const [netDebugStats, setNetDebugStats] = useState<NetDebugStats | null>(null);
   const netRef = useRef<OnlineNetManager | null>(null);
+  const startingMatchRef = useRef(false);
   const netInitPromiseRef = useRef<Promise<OnlineNetManager> | null>(null);
   const onlineNoticeTimerRef = useRef<number | null>(null);
   const onlineMatchStartedCodeRef = useRef<string | null>(null);
@@ -842,7 +839,6 @@ export default function App() {
           engine.setShopOpen(shopOpenRef.current);
           createdEngine = engine;
           engineRef.current = engine;
-          (el as HTMLElement & { __fpsEngine?: FpsEngine }).__fpsEngine = engine;
           mapRef.current = engine.getArenaMap();
           setEngineError(null);
 
@@ -852,7 +848,14 @@ export default function App() {
           if (pendingStartMapRef.current) {
             const queuedMap = pendingStartMapRef.current;
             pendingStartMapRef.current = null;
-            engine.startMatch(queuedMap);
+            void engine
+              .preloadCharactersForMatch(2500)
+              .catch(() => {})
+              .finally(() => {
+                if (engineRef.current === engine && !cancelled) {
+                  engine.startMatch(queuedMap);
+                }
+              });
           }
         } catch (err) {
           console.error('FpsEngine init failed:', err);
@@ -1529,6 +1532,7 @@ export default function App() {
     if (lobby.status === 'loading' && onlineLoadedSentCodeRef.current !== lobby.code) {
       onlineLoadedSentCodeRef.current = lobby.code;
       engineRef.current?.preloadMapForOnline(lobby.settings.mapId);
+      void engineRef.current?.preloadCharactersForMatch(2500);
       window.setTimeout(() => {
         void netRef.current?.markLoaded();
       }, 450);
@@ -1561,7 +1565,6 @@ export default function App() {
   //  - Host broadcasts compact delta snapshots at 20 Hz via WebRTC (RTDB relay fallback strictly capped at 10 Hz)
   useEffect(() => {
     if (!lobby || lobby.status !== 'playing' || !authUser) {
-      setNetDebugStats(null);
       return;
     }
     let lastTickMs = performance.now();
@@ -1579,17 +1582,8 @@ export default function App() {
       }
     }, 50);
 
-    const statsTick = window.setInterval(() => {
-      const eng = engineRef.current;
-      const net = netRef.current;
-      if (!eng || !net) return;
-      setNetDebugStats(net.getDebugStats(eng.getOnlineFps()));
-    }, 500);
-
     return () => {
       window.clearInterval(netTick);
-      window.clearInterval(statsTick);
-      setNetDebugStats(null);
     };
   }, [lobby?.code, lobby?.status, authUser]);
 
@@ -1935,8 +1929,24 @@ export default function App() {
   const handleConfirmStartMatch = () => {
     setMapModalOpen(false);
     void enterFullscreenAndLandscape();
-    if (engineRef.current) {
-      engineRef.current.startMatch(settings.mapId);
+    const engine = engineRef.current;
+    if (engine) {
+      if (startingMatchRef.current) return;
+      startingMatchRef.current = true;
+      const chosenMap = settings.mapId;
+      showTransientCloudNotice('در حال آماده‌سازی مدل‌ها و نقشه سه‌بعدی...', 2600);
+      void engine
+        .preloadCharactersForMatch(2500)
+        .catch(() => {})
+        .finally(() => {
+          startingMatchRef.current = false;
+          if (engineRef.current === engine) {
+            setCloudNoticeFa((prev) =>
+              prev === 'در حال آماده‌سازی مدل‌ها و نقشه سه‌بعدی...' ? null : prev,
+            );
+            engine.startMatch(chosenMap);
+          }
+        });
     } else if (engineError) {
       showTransientCloudNotice('خطا در گرافیک سه‌بعدی؛ روی تلاش مجدد بزنید.', 2800);
     } else {
@@ -2374,7 +2384,6 @@ export default function App() {
             nearBombPlant={Boolean(hud.nearBombPlantSite && hud.playerHasBomb && hud.alive)}
             activeSlot={hud.activeSlot}
             touchLayout={settings.touchLayout}
-            showTouchDebug={settings.showTouchDebug}
             onMove={(x, y) => engineRef.current?.setTouchMove(x, y)}
             onLookDelta={(dx, dy) => engineRef.current?.applyTouchLookDelta(dx, dy)}
             onFire={(held) => engineRef.current?.setTouchFire(held)}
@@ -2407,9 +2416,6 @@ export default function App() {
             />
           )}
 
-          {lobby && lobby.status === 'playing' && (
-            <NetDebugOverlay stats={netDebugStats} />
-          )}
         </Suspense>
       )}
 

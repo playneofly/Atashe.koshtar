@@ -65,21 +65,9 @@ export function EmberDragonModal({
   const pendingWinRef = useRef<{ skin: CosmeticSkinDef; slotIndex: number } | null>(null);
 
   useEffect(() => {
-    if (import.meta.env.DEV && typeof window !== 'undefined' && window.location.search.includes('capture=1')) {
-      (window as unknown as Record<string, unknown>).__captureEmberReveal = () => {
-        setSelectedSkinId('m4a1s_ember_dragon');
-        setHighlightSlot(0);
-        setRevealedSkin(SKIN_MAP.m4a1s_ember_dragon);
-        setShowDragonFly(true);
-        if (flyTimerRef.current !== null) window.clearTimeout(flyTimerRef.current);
-      };
-    }
     return () => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       if (flyTimerRef.current !== null) window.clearTimeout(flyTimerRef.current);
-      if (import.meta.env.DEV && typeof window !== 'undefined') {
-        delete (window as unknown as Record<string, unknown>).__captureEmberReveal;
-      }
     };
   }, []);
 

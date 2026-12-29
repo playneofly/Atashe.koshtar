@@ -25,7 +25,6 @@ export function getDefaultSettings(): GameSettings {
     aimAssist: true,
     quality: detectDefaultQuality(),
     showTouchControls: 'auto',
-    showTouchDebug: false,
     muted: false,
     mapId: 'harbor',
     difficulty: 'medium',
@@ -72,7 +71,6 @@ export function loadSettings(): GameSettings {
         p.showTouchControls === 'on' || p.showTouchControls === 'off' || p.showTouchControls === 'auto'
           ? p.showTouchControls
           : defaults.showTouchControls,
-      showTouchDebug: typeof p.showTouchDebug === 'boolean' ? p.showTouchDebug : defaults.showTouchDebug,
       muted: typeof p.muted === 'boolean' ? p.muted : defaults.muted,
       mapId,
       difficulty,

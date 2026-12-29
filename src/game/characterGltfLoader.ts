@@ -16,6 +16,29 @@ const TARGET_MODEL_SCALE: Record<CharacterModelKind, number> = {
   punk: 0.96, // Punk has tall mohawk hair; head bone lines up identically with Swat
 };
 
+/** Exact GLTF node names expected on both Swat.gltf and Punk.gltf (before GLTFLoader strips dots). */
+export const REQUIRED_CHARACTER_BONES = {
+  head: 'Head',
+  neck: 'Neck',
+  chest: 'Chest',
+  torso: 'Torso',
+  hips: 'Hips',
+  shoulderL: 'Shoulder.L',
+  shoulderR: 'Shoulder.R',
+  upperArmL: 'UpperArm.L',
+  upperArmR: 'UpperArm.R',
+  lowerArmL: 'LowerArm.L',
+  lowerArmR: 'LowerArm.R',
+  wristR: 'Wrist.R',
+  wristL: 'Wrist.L',
+  upperLegL: 'UpperLeg.L',
+  upperLegR: 'UpperLeg.R',
+  lowerLegL: 'LowerLeg.L',
+  lowerLegR: 'LowerLeg.R',
+  footL: 'Foot.L',
+  footR: 'Foot.R',
+} as const;
+
 export interface CachedCharacterGltf {
   kind: CharacterModelKind;
   gltf: GLTF;
@@ -63,7 +86,12 @@ export interface ClonedCharacterInstance {
 const loader = new GLTFLoader();
 const cache = new Map<CharacterModelKind, CachedCharacterGltf>();
 const inflight = new Map<CharacterModelKind, Promise<CachedCharacterGltf | null>>();
+const failedLoads = new Set<CharacterModelKind>();
 const listeners = new Set<(kind: CharacterModelKind) => void>();
+
+export function isCharacterGltfLoadFailed(kind: CharacterModelKind): boolean {
+  return failedLoads.has(kind);
+}
 
 export function onAnyCharacterGltfLoaded(cb: (kind: CharacterModelKind) => void): () => void {
   listeners.add(cb);
@@ -139,6 +167,7 @@ export function loadCharacterGltf(kind: CharacterModelKind): Promise<CachedChara
           resolve(entry);
         } catch (err) {
           console.error(`Character GLTF init failed (${kind}):`, err);
+          failedLoads.add(kind);
           inflight.delete(kind);
           resolve(null);
         }
@@ -146,6 +175,7 @@ export function loadCharacterGltf(kind: CharacterModelKind): Promise<CachedChara
       undefined,
       (err) => {
         console.error(`Character GLTF load failed (${kind}):`, err);
+        failedLoads.add(kind);
         inflight.delete(kind);
         resolve(null);
       },
@@ -161,8 +191,51 @@ export function prefetchCharacters(): void {
   void loadCharacterGltf('punk');
 }
 
-function findBone(root: THREE.Object3D, name: string): THREE.Object3D | null {
-  return root.getObjectByName(name) ?? null;
+/**
+ * Awaits both Swat and Punk character GLTFs up to `timeoutMs` so a match starts
+ * with real attacker/defender rigs ready without ever hanging if offline.
+ */
+export async function preloadBothCharacters(timeoutMs = 2500): Promise<void> {
+  const both = Promise.all([loadCharacterGltf('swat'), loadCharacterGltf('punk')]).then(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const cap = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(100, timeoutMs));
+  });
+  await Promise.race([both, cap]);
+  if (timer) clearTimeout(timer);
+}
+
+/**
+ * Resolves a GLTF bone by raw name or THREE.PropertyBinding.sanitizeNodeName
+ * because THREE.GLTFLoader strips dots from node names (e.g. Wrist.R -> WristR).
+ */
+export function findCharacterBone(root: THREE.Object3D, name: string): THREE.Object3D | null {
+  const sanitized = THREE.PropertyBinding.sanitizeNodeName(name);
+  return root.getObjectByName(sanitized) ?? root.getObjectByName(name) ?? null;
+}
+
+export function collectCharacterBoneRefs(root: THREE.Object3D): CharacterBoneRefs {
+  return {
+    head: findCharacterBone(root, REQUIRED_CHARACTER_BONES.head),
+    neck: findCharacterBone(root, REQUIRED_CHARACTER_BONES.neck),
+    chest: findCharacterBone(root, REQUIRED_CHARACTER_BONES.chest),
+    torso: findCharacterBone(root, REQUIRED_CHARACTER_BONES.torso),
+    hips: findCharacterBone(root, REQUIRED_CHARACTER_BONES.hips),
+    shoulderL: findCharacterBone(root, REQUIRED_CHARACTER_BONES.shoulderL),
+    shoulderR: findCharacterBone(root, REQUIRED_CHARACTER_BONES.shoulderR),
+    upperArmL: findCharacterBone(root, REQUIRED_CHARACTER_BONES.upperArmL),
+    upperArmR: findCharacterBone(root, REQUIRED_CHARACTER_BONES.upperArmR),
+    lowerArmL: findCharacterBone(root, REQUIRED_CHARACTER_BONES.lowerArmL),
+    lowerArmR: findCharacterBone(root, REQUIRED_CHARACTER_BONES.lowerArmR),
+    wristR: findCharacterBone(root, REQUIRED_CHARACTER_BONES.wristR),
+    wristL: findCharacterBone(root, REQUIRED_CHARACTER_BONES.wristL),
+    upperLegL: findCharacterBone(root, REQUIRED_CHARACTER_BONES.upperLegL),
+    upperLegR: findCharacterBone(root, REQUIRED_CHARACTER_BONES.upperLegR),
+    lowerLegL: findCharacterBone(root, REQUIRED_CHARACTER_BONES.lowerLegL),
+    lowerLegR: findCharacterBone(root, REQUIRED_CHARACTER_BONES.lowerLegR),
+    footL: findCharacterBone(root, REQUIRED_CHARACTER_BONES.footL),
+    footR: findCharacterBone(root, REQUIRED_CHARACTER_BONES.footR),
+  };
 }
 
 const _wristWorldQ = new THREE.Quaternion();
@@ -234,32 +307,13 @@ export function instantiateCharacterGltf(cached: CachedCharacterGltf): ClonedCha
     }
   });
 
-  const bones: CharacterBoneRefs = {
-    head: findBone(modelRoot, 'Head'),
-    neck: findBone(modelRoot, 'Neck'),
-    chest: findBone(modelRoot, 'Chest'),
-    torso: findBone(modelRoot, 'Torso'),
-    hips: findBone(modelRoot, 'Hips'),
-    shoulderL: findBone(modelRoot, 'Shoulder.L'),
-    shoulderR: findBone(modelRoot, 'Shoulder.R'),
-    upperArmL: findBone(modelRoot, 'UpperArm.L'),
-    upperArmR: findBone(modelRoot, 'UpperArm.R'),
-    lowerArmL: findBone(modelRoot, 'LowerArm.L'),
-    lowerArmR: findBone(modelRoot, 'LowerArm.R'),
-    wristR: findBone(modelRoot, 'Wrist.R'),
-    wristL: findBone(modelRoot, 'Wrist.L'),
-    upperLegL: findBone(modelRoot, 'UpperLeg.L'),
-    upperLegR: findBone(modelRoot, 'UpperLeg.R'),
-    lowerLegL: findBone(modelRoot, 'LowerLeg.L'),
-    lowerLegR: findBone(modelRoot, 'LowerLeg.R'),
-    footL: findBone(modelRoot, 'Foot.L'),
-    footR: findBone(modelRoot, 'Foot.R'),
-  };
+  const bones = collectCharacterBoneRefs(modelRoot);
 
   // Animation setup
   const mixer = new THREE.AnimationMixer(modelRoot);
   const actions = new Map<string, THREE.AnimationAction>();
   const clipNames = [
+    'Idle_Gun_Pointing',
     'Idle_Gun',
     'Idle',
     'Run',
@@ -287,38 +341,46 @@ export function instantiateCharacterGltf(cached: CachedCharacterGltf): ClonedCha
     actions.set(name, action);
   }
 
-  // Start in Idle_Gun so weapon anchor calibration matches actual grip pose!
-  let currentLocoName = actions.has('Idle_Gun') ? 'Idle_Gun' : actions.has('Idle') ? 'Idle' : '';
+  // Prefer Idle_Gun_Pointing so the right arm is raised straight forward at chest height
+  const idleClipName = actions.has('Idle_Gun_Pointing')
+    ? 'Idle_Gun_Pointing'
+    : actions.has('Idle_Gun')
+      ? 'Idle_Gun'
+      : actions.has('Idle')
+        ? 'Idle'
+        : '';
+  let currentLocoName = idleClipName;
   const initialAction = currentLocoName ? actions.get(currentLocoName) ?? null : null;
   if (initialAction) {
-    initialAction.reset().play();
+    initialAction.reset();
+    initialAction.enabled = true;
+    initialAction.setEffectiveWeight(1);
+    initialAction.play();
     mixer.update(0.001);
   }
   wrapper.updateMatrixWorld(true);
 
-  // Calibrate weapon anchor on Wrist.R so weapon barrel points straight along game -Z in Idle_Gun
+  // Calibrate weapon anchor on WristR so barrel points straight along game -Z in Idle_Gun_Pointing
   const weaponAnchor = new THREE.Group();
   weaponAnchor.name = 'gltf_weapon_anchor';
   if (bones.wristR) {
     bones.wristR.getWorldQuaternion(_wristWorldQ);
     bones.wristR.getWorldPosition(_wristWorldPos);
+    const invScale = 1 / Math.max(0.01, cached.scale);
     // Desired world orientation for our weapon rig (barrel along -Z, up along +Y)
     _desiredWorldQ.identity();
     // Solve localAlignQ = inv(wristWorldQ) * desiredWorldQ
     _localAlignQ.copy(_wristWorldQ).invert().multiply(_desiredWorldQ);
     weaponAnchor.quaternion.copy(_localAlignQ);
-    // Place weapon grip slightly toward palm/fingers center
-    const palmOffsetWorld = new THREE.Vector3(0, 0.02, -0.06);
-    palmOffsetWorld.applyQuaternion(_wristWorldQ.clone().invert());
+    // Seat the weapon pistol grip right inside the closed right palm (world offset converted to WristR local)
+    const palmOffsetWorld = new THREE.Vector3(0, -0.025, -0.045);
+    palmOffsetWorld.applyQuaternion(_localAlignQ).multiplyScalar(invScale);
     weaponAnchor.position.copy(palmOffsetWorld);
-    // Slight forward roll adjustment for natural rifle carry
-    weaponAnchor.rotateOnAxis(new THREE.Vector3(0, 0, 1), 0);
-    // Scale compensation (inverse of modelRoot scale so weapon size stays identical to 1.0x world units)
-    const invScale = 1 / Math.max(0.01, cached.scale);
+    // Scale compensation so weapon size stays identical to 1.0x world units
     weaponAnchor.scale.setScalar(invScale);
     bones.wristR.add(weaponAnchor);
   } else {
-    weaponAnchor.position.set(0.22, 1.15, -0.25);
+    weaponAnchor.position.set(0.16, 1.32, -0.49);
     weaponAnchor.quaternion.setFromEuler(_eulerPiY);
     wrapper.add(weaponAnchor);
   }
@@ -327,10 +389,11 @@ export function instantiateCharacterGltf(cached: CachedCharacterGltf): ClonedCha
   let lastDead = false;
   let lastHitActive = false;
   let flashOn = false;
-  let deathAction: THREE.AnimationAction | null = actions.get('Death') ?? null;
-  let hitAction: THREE.AnimationAction | null = actions.get('HitRecieve') ?? null;
-  let shootAction: THREE.AnimationAction | null = actions.get('Gun_Shoot') ?? null;
+  const deathAction: THREE.AnimationAction | null = actions.get('Death') ?? null;
+  const hitAction: THREE.AnimationAction | null = actions.get('HitRecieve') ?? null;
+  const shootAction: THREE.AnimationAction | null = actions.get('Gun_Shoot') ?? null;
   let lastShooting = false;
+  let shootLatchTimer = 0;
 
   const crossFadeTo = (nextName: string, fadeSec = 0.14) => {
     if (!nextName || nextName === currentLocoName) return;
@@ -358,16 +421,18 @@ export function instantiateCharacterGltf(cached: CachedCharacterGltf): ClonedCha
 
     if (input.dead) {
       if (!lastDead && deathAction) {
-        // Fade out any active loco/hit/shoot actions cleanly
+        // Stop any active loco/hit/shoot actions cleanly so Death owns the rig
         actions.forEach((act, key) => {
           if (key !== 'Death') act.stop();
         });
         deathAction.reset();
+        deathAction.enabled = true;
         deathAction.setEffectiveWeight(1);
         deathAction.play();
         currentLocoName = 'Death';
       }
       lastDead = true;
+      shootLatchTimer = 0;
       if (deathAction) {
         const dur = deathAction.getClip().duration;
         deathAction.time = Math.min(dur - 0.001, Math.max(0, input.deathProgress * dur));
@@ -383,14 +448,20 @@ export function instantiateCharacterGltf(cached: CachedCharacterGltf): ClonedCha
       deathAction?.stop();
       lastHitActive = false;
       lastShooting = false;
+      shootLatchTimer = 0;
       currentLocoName = '';
-      crossFadeTo(actions.has('Idle_Gun') ? 'Idle_Gun' : 'Idle', 0.05);
+      crossFadeTo(idleClipName || 'Idle', 0.05);
     }
 
-    // Choose directional locomotion clip
+    // Latch shooting briefly so Gun_Shoot / Run_Shoot stay visible beyond the 60ms muzzle flash
+    if (input.shooting) {
+      shootLatchTimer = 0.26;
+    } else if (shootLatchTimer > 0) {
+      shootLatchTimer = Math.max(0, shootLatchTimer - dt);
+    }
     const isMoving = input.horizSpeed > 0.35;
-    const isShooting = Boolean(input.shooting);
-    let desired = 'Idle_Gun';
+    const isShooting = Boolean(input.shooting) || shootLatchTimer > 0;
+    let desired = idleClipName || 'Idle_Gun';
 
     if (isMoving) {
       const absFwd = Math.abs(input.forwardRatio);
@@ -407,11 +478,11 @@ export function instantiateCharacterGltf(cached: CachedCharacterGltf): ClonedCha
     } else if (isShooting && actions.has('Gun_Shoot')) {
       desired = 'Gun_Shoot';
     } else {
-      desired = 'Idle_Gun';
+      desired = idleClipName || 'Idle_Gun';
     }
 
     if (!actions.has(desired)) {
-      desired = actions.has('Idle_Gun') ? 'Idle_Gun' : 'Idle';
+      desired = idleClipName || 'Idle';
     }
 
     crossFadeTo(desired, isMoving ? 0.13 : 0.16);
@@ -428,6 +499,7 @@ export function instantiateCharacterGltf(cached: CachedCharacterGltf): ClonedCha
     const hitNow = input.hitReact > 0.2;
     if (hitNow && !lastHitActive && hitAction) {
       hitAction.reset();
+      hitAction.enabled = true;
       hitAction.setEffectiveWeight(0.85);
       hitAction.play();
     }
@@ -436,10 +508,11 @@ export function instantiateCharacterGltf(cached: CachedCharacterGltf): ClonedCha
     // Subtle Gun_Shoot kick when moving & shooting simultaneously
     if (isShooting && isMoving && !lastShooting && shootAction && currentLocoName !== 'Run_Shoot') {
       shootAction.reset();
+      shootAction.enabled = true;
       shootAction.setEffectiveWeight(0.6);
       shootAction.play();
     }
-    lastShooting = isShooting;
+    lastShooting = Boolean(input.shooting);
 
     // Slight crouch drop keeping feet near ground
     modelRoot.position.y = cached.footOffsetY - (input.crouching ? 0.22 : 0);

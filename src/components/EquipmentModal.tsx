@@ -63,6 +63,7 @@ export function EquipmentModal({
   const [selectedKnifeId, setSelectedKnifeId] = useState<string>(cosmetics.equippedKnifeId || 'knife_tactical');
   const [selectedGrenadeId, setSelectedGrenadeId] = useState<string>('he_grenade');
   const [selectedCharId, setSelectedCharId] = useState<string>(cosmetics.equippedCharacterId || 'char_classic');
+  const [charPreviewTeam, setCharPreviewTeam] = useState<'blue' | 'red'>('blue');
   const [previewSkinId, setPreviewSkinId] = useState<string | null>(() => {
     const eq = getEquippedSkinForTarget(favoriteId || 'awp', cosmetics);
     return eq ? eq.id : null;
@@ -728,7 +729,7 @@ export function EquipmentModal({
                     <div className="text-xs sm:text-sm font-black text-[#1A1820] truncate">{selectedChar.nameFa}</div>
                     <div className="text-[10px] font-bold text-[#57606F] truncate">{selectedChar.descFa}</div>
                   </div>
-                  {selectedChar.team && (
+                  {selectedChar.team ? (
                     <span
                       className={`shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-black text-white ${
                         selectedChar.team === 'red' ? 'bg-[#D63031]' : 'bg-[#0984E3]'
@@ -736,10 +737,35 @@ export function EquipmentModal({
                     >
                       {selectedChar.team === 'red' ? 'تیم مهاجم' : 'تیم مدافع'}
                     </span>
+                  ) : (
+                    <div className="shrink-0 flex items-center gap-1 rounded-lg bg-[#ECEFF1] p-0.5 border border-[#1A1820]/20">
+                      <button
+                        type="button"
+                        onClick={() => setCharPreviewTeam('blue')}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer transition-colors ${
+                          charPreviewTeam === 'blue' ? 'bg-[#0984E3] text-white' : 'text-[#2D3436]'
+                        }`}
+                      >
+                        مدافع
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCharPreviewTeam('red')}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer transition-colors ${
+                          charPreviewTeam === 'red' ? 'bg-[#D63031] text-white' : 'text-[#2D3436]'
+                        }`}
+                      >
+                        مهاجم
+                      </button>
+                    </div>
                   )}
                 </div>
 
-                <WeaponPreview3D character={selectedChar} className="flex-1 min-h-[110px] w-full" />
+                <WeaponPreview3D
+                  character={selectedChar}
+                  previewTeam={selectedChar.team ?? charPreviewTeam}
+                  className="flex-1 min-h-[110px] w-full"
+                />
 
                 <div className="shrink-0 pt-0.5">
                   {cosmetics.ownedCharacterIds.includes(selectedChar.id) ? (

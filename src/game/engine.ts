@@ -41,7 +41,7 @@ import {
   SKIN_MAP,
   SkinTier,
 } from './cosmetics';
-import { onAnyCharacterGltfLoaded, prefetchCharacters } from './characterGltfLoader';
+import { onAnyCharacterGltfLoaded, prefetchCharacters, preloadBothCharacters } from './characterGltfLoader';
 import { buildKarvansaraVisuals, KarvansaraBuildResult } from './karvansaraVisuals';
 import { buildNightPortVisuals, NightPortBuildResult } from './nightPortVisuals';
 import { buildArenaMap, getMapCalloutFa } from './map';
@@ -1148,10 +1148,35 @@ export class FpsEngine {
         });
         nextRig.root.position.set(b.x, b.y, b.z);
         nextRig.bodyPivot.rotation.y = b.yaw;
-        nextRig.root.visible = this.mode !== 'title' && b.alive;
+        nextRig.root.visible = this.mode !== 'title' && (b.alive || b.koTimer > 0);
         nextRig.hpBarBg.visible = prevRig.hpBarBg.visible;
+        nextRig.hpBarFill.scale.x = prevRig.hpBarFill.scale.x;
         nextRig.setCarryingBomb(b.id === this.bombCarrierId);
         nextRig.setEquippedWeapon(b.weaponId, null);
+        const distToCam = Math.hypot(
+          b.x - this.camera.position.x,
+          b.y - this.camera.position.y,
+          b.z - this.camera.position.z,
+        );
+        nextRig.setLod(distToCam > 22);
+        nextRig.applyAnim({
+          horizSpeed: Math.hypot(b.vx, b.vz),
+          strafeRatio: 0,
+          forwardRatio: Math.hypot(b.vx, b.vz) > 0.3 ? 1 : 0,
+          walkDist: b.walkDist,
+          time: this.titleTime,
+          crouching: b.crouching,
+          airborne: b.airborne,
+          aiming: true,
+          aimPitch: b.aimPitch,
+          reloadProgress: 0,
+          hitReact: b.hitReact,
+          dead: !b.alive,
+          deathProgress: b.alive ? 0 : Math.min(1, 1 - b.koTimer / BOT_KO_DURATION),
+          deathVariant: b.deathVariant,
+          dt: 0.016,
+          shooting: b.muzzleTimer > 0,
+        });
         this.scene.add(nextRig.root);
         this.scene.remove(prevRig.root);
         prevRig.disposeGltf?.();
@@ -1175,6 +1200,24 @@ export class FpsEngine {
         nextRig.root.visible = this.mode !== 'title' && rp.alive;
         nextRig.hpBarBg.visible = false;
         nextRig.setEquippedWeapon(rp.weaponId, rp.skinId);
+        nextRig.applyAnim({
+          horizSpeed: 0,
+          strafeRatio: 0,
+          forwardRatio: 0,
+          walkDist: 0,
+          time: this.titleTime,
+          crouching: false,
+          airborne: false,
+          aiming: true,
+          aimPitch: 0,
+          reloadProgress: 0,
+          hitReact: 0,
+          dead: !rp.alive,
+          deathProgress: rp.alive ? 0 : 1,
+          deathVariant: 0,
+          dt: 0.016,
+          shooting: false,
+        });
         this.scene.add(nextRig.root);
         this.scene.remove(prevRig.root);
         prevRig.disposeGltf?.();
@@ -2121,6 +2164,8 @@ export class FpsEngine {
           time: this.titleTime, crouching: false, airborne: false,
           aiming: false, aimPitch: 0, reloadProgress: 0, hitReact: 0,
           dead: !b.alive, deathProgress: b.alive ? 0 : 1, deathVariant: b.deathVariant,
+          dt: 0.016,
+          shooting: false,
         });
       }
 
@@ -2727,9 +2772,14 @@ export class FpsEngine {
     }
   }
 
+  public async preloadCharactersForMatch(timeoutMs = 2500): Promise<void> {
+    await preloadBothCharacters(timeoutMs);
+  }
+
   public startMatch(overrideMap?: MapId): void {
     if (this.authLocked) return;
     this.audio.unlock();
+    prefetchCharacters();
     if (overrideMap && overrideMap !== this.map.id) {
       this.settings.mapId = overrideMap;
       this.rebuildWorldForMap(buildArenaMap(overrideMap));
@@ -4643,22 +4693,6 @@ export class FpsEngine {
     }
   }
 
-  private debugCameraFrozen = false;
-
-  public debugSetInspectCamera(x: number, y: number, z: number, lx: number, ly: number, lz: number): void {
-    this.debugCameraFrozen = true;
-    this.viewModelAnchor.visible = false;
-    this.camera.position.set(x, y, z);
-    this.camera.lookAt(lx, ly, lz);
-    this.camera.fov = 72;
-    this.camera.updateProjectionMatrix();
-    this.renderer.render(this.scene, this.camera);
-  }
-
-  public debugReleaseInspectCamera(): void {
-    this.debugCameraFrozen = false;
-  }
-
   private tick = (): void => {
     if (this.disposed) return;
     if (this.contextLost) {
@@ -4695,14 +4729,6 @@ export class FpsEngine {
           c.mesh.position.y = c.baseY + Math.sin(this.titleTime * 0.4 + c.phase) * 0.4;
           if (c.mesh.position.x > 85) c.mesh.position.x = -85;
         }
-      }
-
-      if (this.debugCameraFrozen) {
-        this.karvansaraVisuals?.update(dt);
-        this.nightPortVisuals?.update(dt);
-        this.renderer.render(this.scene, this.camera);
-        this.scheduleNextFrame();
-        return;
       }
 
       if (this.mode === 'title') {
@@ -5173,6 +5199,8 @@ export class FpsEngine {
             dead: false,
             deathProgress: 0,
             deathVariant: b.deathVariant,
+            dt,
+            shooting: false,
           });
           b.rig.root.position.set(b.x, b.y, b.z);
           b.rig.bodyPivot.rotation.y = b.yaw;
@@ -5579,20 +5607,19 @@ export class FpsEngine {
     if (this.recoilPitchRecover > 0) this.recoilPitchRecover = Math.max(0, this.recoilPitchRecover - dt * 0.24);
     this.recoilAccum = Math.max(0, this.recoilAccum - dt * 2.6);
 
-    const __capFreeze = Boolean((this as unknown as { __captureFreeze?: boolean }).__captureFreeze);
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
-    if (!__capFreeze) this.muzzleTimer = Math.max(0, this.muzzleTimer - dt);
+    this.muzzleTimer = Math.max(0, this.muzzleTimer - dt);
     this.dualLeftMuzzleTimer = Math.max(0, this.dualLeftMuzzleTimer - dt);
     this.pumpTimer = Math.max(0, this.pumpTimer - dt);
     this.hammerAnim = Math.max(0, this.hammerAnim - dt * 11);
     this.triggerAnim = Math.max(0, this.triggerAnim - dt * 14);
     this.switchAnim = Math.max(0, this.switchAnim - dt * 4.8);
-    if (!__capFreeze) this.inspectTimer = Math.max(0, this.inspectTimer - dt);
-    if (!__capFreeze) this.dragonJawTimer = Math.max(0, this.dragonJawTimer - dt);
+    this.inspectTimer = Math.max(0, this.inspectTimer - dt);
+    this.dragonJawTimer = Math.max(0, this.dragonJawTimer - dt);
     this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
 
     if (this.reloading && !isKnife) {
-      if (!__capFreeze) this.reloadTimer -= dt;
+      this.reloadTimer -= dt;
       const prog = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
       if (!this.reloadMagInPlayed && prog >= 0.52) {
         this.reloadMagInPlayed = true;
@@ -6469,6 +6496,8 @@ export class FpsEngine {
             time: this.titleTime, crouching: false, airborne: false,
             aiming: false, aimPitch: 0, reloadProgress: 0, hitReact: 0,
             dead: true, deathProgress: t, deathVariant: b.deathVariant,
+            dt,
+            shooting: false,
           });
           if (b.koTimer <= 0) {
             b.rig.root.visible = false;
@@ -7974,60 +8003,5 @@ export class FpsEngine {
       spectatedDefusing: specEntry ? this.plantedSiteId !== null && Math.hypot(specX - plantedSite.x, specZ - plantedSite.z) < 2.5 : false,
       fpsModeQuality: this.settings.quality,
     });
-  }
-
-  public __captureState(opts: {
-    slot: 1 | 2 | 3;
-    weaponId?: string;
-    anim?: 'idle' | 'fire' | 'reload' | 'inspect';
-    progress?: number;
-  }): void {
-    this.mode = 'playing';
-    this.alive = true;
-    this.spectating = false;
-    this.roundPhase = 'live';
-    this.roundBannerText = null;
-    this.roundBannerTimer = 0;
-    if (opts.slot === 1 && opts.weaponId) {
-      this.primaryId = opts.weaponId;
-      this.ensureStock(opts.weaponId);
-    }
-    if (opts.slot === 2 && opts.weaponId) {
-      this.pistolId = opts.weaponId;
-      this.ensureStock(opts.weaponId);
-    }
-    this.activeSlot = opts.slot;
-    this.scopeZoomLevel = 0;
-    this.adsBlend = 0;
-    this.switchAnim = 0;
-    this.walkBob = 0;
-    this.meleeAnimTimer = 0;
-    this.reloading = false;
-    this.reloadTimer = 0;
-    this.inspectTimer = 0;
-    this.muzzleTimer = 0;
-    this.dragonJawTimer = 0;
-    this.recoilKick = 0;
-    this.applyActiveViewModelVisibility();
-    const p = Math.max(0, Math.min(0.99, opts.progress ?? 0.5));
-    if (opts.anim === 'fire') {
-      this.muzzleTimer = 0.08;
-      this.dragonJawTimer = 0.11;
-      this.recoilKick = 0.72;
-      this.roundKillStreak = 2;
-    } else if (opts.anim === 'reload' && opts.weaponId) {
-      const spec = getItem(opts.weaponId);
-      this.reloading = true;
-      this.reloadDuration = spec.reloadTime;
-      this.reloadTimer = spec.reloadTime * (1 - p);
-    } else if (opts.anim === 'inspect') {
-      this.inspectDuration = 4.0;
-      this.inspectTimer = 4.0 * (1 - p);
-    }
-    // Temporarily freeze loop ticking via capture flag by setting huge titleTime delta guard
-    (this as unknown as { __captureFreeze?: boolean }).__captureFreeze = opts.anim === 'reload' || opts.anim === 'inspect' || opts.anim === 'fire';
-    this.updateViewModel(0.016);
-    this.renderer.render(this.scene, this.camera);
-    this.emitHud(true);
   }
 }

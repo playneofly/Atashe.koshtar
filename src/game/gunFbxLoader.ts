@@ -40,6 +40,18 @@ export interface WeaponFbxSpec {
   sightHeightRatio?: number;
   /** Extra dual-wield offset (X) for dual berettas */
   dualWield?: boolean;
+  /** Per-weapon calibrated first-person right-hand wrist/grip anchor (local weapon space) */
+  rightHandAnchor: [number, number, number];
+  /** Per-weapon calibrated first-person left-hand wrist/foregrip anchor (local weapon space) */
+  leftHandAnchor: [number, number, number];
+  /** Optional per-weapon right forearm start coordinate */
+  rightArmStart?: [number, number, number];
+  /** Optional per-weapon left forearm start coordinate */
+  leftArmStart?: [number, number, number];
+  /** Optional per-weapon ADS Z distance from camera */
+  adsZ?: number;
+  /** Optional fine muzzle offset [x, y, z] added after auto-detected muzzle point */
+  muzzleOffset?: [number, number, number];
   /** Optional pack attachment(s) (Silencer, Scope, Grip) */
   attachments?: GunAttachmentSpec[];
   /** Human-readable mapping reason for documentation/table */
@@ -52,7 +64,7 @@ export interface WeaponFbxSpec {
  * Knives, grenades, gear, Zeus x27, M249, and Negev stay on their procedural models.
  */
 export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
-  // ---- Pistols (10/10) ----
+  // ---- Pistols (10/10) — anchors calibrated from each FBX's real 12-bin Z/Y grip profile ----
   glock18: {
     weaponId: 'glock18',
     file: 'Pistol_5.fbx',
@@ -61,6 +73,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.01,
     barrelHeightRatio: 0.72,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.008, -0.052, -0.005],
+    leftHandAnchor: [-0.015, -0.056, -0.026],
+    adsZ: -0.22,
     label: 'Pistol_5.fbx',
   },
   usps: {
@@ -71,6 +86,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.01,
     barrelHeightRatio: 0.74,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.008, -0.056, 0.008],
+    leftHandAnchor: [-0.015, -0.06, -0.014],
+    adsZ: -0.23,
     attachments: [{ file: 'Silencer_1.fbx', mount: 'muzzle', scaleMult: 0.72, offset: [0, -0.008, 0.01] }],
     label: 'Pistol_4.fbx + Silencer_1.fbx',
   },
@@ -82,6 +100,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.01,
     barrelHeightRatio: 0.73,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.008, -0.046, 0.007],
+    leftHandAnchor: [-0.015, -0.05, -0.015],
+    adsZ: -0.22,
     label: 'Pistol_1.fbx',
   },
   p250: {
@@ -92,6 +113,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.01,
     barrelHeightRatio: 0.73,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.008, -0.046, 0.008],
+    leftHandAnchor: [-0.015, -0.05, -0.014],
+    adsZ: -0.22,
     label: 'Pistol_2.fbx',
   },
   dual_berettas: {
@@ -102,6 +126,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.01,
     barrelHeightRatio: 0.73,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.123, -0.052, 0.006],
+    leftHandAnchor: [-0.123, -0.052, 0.006],
+    adsZ: -0.24,
     dualWield: true,
     label: 'Pistol_3.fbx (x2)',
   },
@@ -113,6 +140,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.01,
     barrelHeightRatio: 0.74,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.008, -0.056, 0.008],
+    leftHandAnchor: [-0.015, -0.06, -0.014],
+    adsZ: -0.22,
     label: 'Pistol_4.fbx',
   },
   tec9: {
@@ -123,6 +153,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.015,
     barrelHeightRatio: 0.68,
     sightHeightRatio: 0.95,
+    rightHandAnchor: [0.009, -0.044, -0.025],
+    leftHandAnchor: [-0.016, -0.062, -0.118],
+    adsZ: -0.21,
     label: 'SubmachineGun_4.fbx',
   },
   cz75: {
@@ -133,6 +166,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.01,
     barrelHeightRatio: 0.73,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.008, -0.048, 0.008],
+    leftHandAnchor: [-0.014, -0.056, -0.055],
+    adsZ: -0.22,
     attachments: [{ file: 'Grip.fbx', mount: 'under', scaleMult: 0.85, offset: [0, 0.008, -0.05] }],
     label: 'Pistol_2.fbx + Grip.fbx',
   },
@@ -144,6 +180,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.012,
     barrelHeightRatio: 0.73,
     sightHeightRatio: 0.97,
+    rightHandAnchor: [0.008, -0.044, 0.006],
+    leftHandAnchor: [-0.015, -0.048, -0.018],
+    adsZ: -0.24,
     label: 'Pistol_6.fbx',
   },
   r8_revolver: {
@@ -154,6 +193,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.01,
     barrelHeightRatio: 0.74,
     sightHeightRatio: 0.97,
+    rightHandAnchor: [0.008, -0.042, -0.004],
+    leftHandAnchor: [-0.015, -0.046, -0.026],
+    adsZ: -0.24,
     label: 'Revolver_3.fbx',
   },
 
@@ -166,6 +208,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.02,
     barrelHeightRatio: 0.74,
     sightHeightRatio: 0.97,
+    rightHandAnchor: [0.01, -0.046, -0.02],
+    leftHandAnchor: [-0.015, -0.056, -0.125],
+    adsZ: -0.2,
     label: 'SubmachineGun_1.fbx',
   },
   mp9: {
@@ -176,6 +221,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.04,
     barrelHeightRatio: 0.68,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.01, -0.046, -0.018],
+    leftHandAnchor: [-0.016, -0.052, -0.175],
+    adsZ: -0.18,
     label: 'AssaultRifle2_4.fbx',
   },
   mp7: {
@@ -186,6 +234,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.04,
     barrelHeightRatio: 0.72,
     sightHeightRatio: 0.97,
+    rightHandAnchor: [0.01, -0.052, -0.028],
+    leftHandAnchor: [-0.016, -0.06, -0.155],
+    adsZ: -0.17,
     label: 'SubmachineGun_3.fbx',
   },
   mp5sd: {
@@ -196,6 +247,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.05,
     barrelHeightRatio: 0.72,
     sightHeightRatio: 0.97,
+    rightHandAnchor: [0.01, -0.048, -0.032],
+    leftHandAnchor: [-0.016, 0.008, -0.24],
+    adsZ: -0.17,
     attachments: [{ file: 'Silencer_2.fbx', mount: 'muzzle', scaleMult: 0.85, offset: [0, -0.004, 0.02] }],
     label: 'SubmachineGun_5.fbx + Silencer_2.fbx',
   },
@@ -207,6 +261,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.05,
     barrelHeightRatio: 0.72,
     sightHeightRatio: 0.97,
+    rightHandAnchor: [0.01, -0.048, -0.028],
+    leftHandAnchor: [-0.016, -0.052, -0.168],
+    adsZ: -0.17,
     label: 'SubmachineGun_2.fbx',
   },
   p90: {
@@ -217,6 +274,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.03,
     barrelHeightRatio: 0.71,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.01, -0.048, 0.012],
+    leftHandAnchor: [-0.016, -0.012, -0.165],
+    adsZ: -0.18,
     label: 'Bullpup_3.fbx',
   },
   pp_bizon: {
@@ -224,9 +284,12 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     file: 'AssaultRifle_1.fbx',
     targetLengthM: 0.56,
     yOffset: -0.008,
-    zOffset: -0.04,
+    zOffset: 0.12,
     barrelHeightRatio: 0.68,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.01, -0.048, -0.02],
+    leftHandAnchor: [-0.016, 0.016, -0.195],
+    adsZ: -0.18,
     label: 'AssaultRifle_1.fbx',
   },
 
@@ -239,6 +302,10 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.06,
     barrelHeightRatio: 0.76,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.011, -0.036, -0.048],
+    leftHandAnchor: [-0.016, -0.018, -0.34],
+    leftArmStart: [-0.23, -0.21, 0.08],
+    adsZ: -0.16,
     label: 'Shotgun_3.fbx',
   },
   xm1014: {
@@ -249,6 +316,10 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.06,
     barrelHeightRatio: 0.76,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.011, -0.036, -0.044],
+    leftHandAnchor: [-0.016, -0.018, -0.32],
+    leftArmStart: [-0.23, -0.21, 0.08],
+    adsZ: -0.16,
     label: 'Shotgun_1.fbx',
   },
   mag7: {
@@ -259,6 +330,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.05,
     barrelHeightRatio: 0.76,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.011, -0.038, -0.025],
+    leftHandAnchor: [-0.016, -0.012, -0.28],
+    adsZ: -0.17,
     label: 'Shotgun_ShortStock.fbx',
   },
   sawed_off: {
@@ -269,6 +343,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.04,
     barrelHeightRatio: 0.74,
     sightHeightRatio: 0.95,
+    rightHandAnchor: [0.013, -0.04, -0.018],
+    leftHandAnchor: [-0.018, -0.008, -0.24],
+    adsZ: -0.18,
     label: 'Shotgun_SawedOff.fbx',
   },
 
@@ -281,6 +358,10 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.05,
     barrelHeightRatio: 0.68,
     sightHeightRatio: 0.94,
+    rightHandAnchor: [0.011, -0.046, -0.028],
+    leftHandAnchor: [-0.016, 0.014, -0.32],
+    leftArmStart: [-0.22, -0.21, 0.1],
+    adsZ: -0.16,
     label: 'AssaultRifle_5.fbx',
   },
   famas: {
@@ -291,6 +372,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.04,
     barrelHeightRatio: 0.68,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.013, -0.052, -0.02],
+    leftHandAnchor: [-0.017, 0.018, -0.235],
+    adsZ: -0.17,
     label: 'Bullpup_2.fbx',
   },
   ak47: {
@@ -301,6 +385,10 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.05,
     barrelHeightRatio: 0.68,
     sightHeightRatio: 0.94,
+    rightHandAnchor: [0.011, -0.046, -0.032],
+    leftHandAnchor: [-0.016, 0.014, -0.33],
+    leftArmStart: [-0.22, -0.21, 0.1],
+    adsZ: -0.16,
     label: 'AssaultRifle_2.fbx',
   },
   m4a4: {
@@ -311,6 +399,10 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.05,
     barrelHeightRatio: 0.68,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.012, -0.048, -0.026],
+    leftHandAnchor: [-0.016, 0.02, -0.315],
+    leftArmStart: [-0.22, -0.21, 0.1],
+    adsZ: -0.16,
     label: 'AssaultRifle2_1.fbx',
   },
   m4a1s: {
@@ -321,6 +413,10 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.05,
     barrelHeightRatio: 0.68,
     sightHeightRatio: 0.96,
+    rightHandAnchor: [0.011, -0.048, -0.024],
+    leftHandAnchor: [-0.016, 0.02, -0.3],
+    leftArmStart: [-0.22, -0.21, 0.1],
+    adsZ: -0.16,
     attachments: [{ file: 'Silencer_long.fbx', mount: 'muzzle', scaleMult: 0.78, offset: [0, 0.002, 0.015] }],
     label: 'AssaultRifle2_2.fbx + Silencer_long.fbx',
   },
@@ -329,9 +425,12 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     file: 'AssaultRifle2_3.fbx',
     targetLengthM: 0.8,
     yOffset: -0.008,
-    zOffset: -0.05,
+    zOffset: 0.12,
     barrelHeightRatio: 0.68,
     sightHeightRatio: 0.98,
+    rightHandAnchor: [0.014, -0.052, -0.02],
+    leftHandAnchor: [-0.018, 0.024, -0.275],
+    adsZ: -0.17,
     attachments: [{ file: 'Scope_1.fbx', mount: 'top', scaleMult: 0.68, offset: [0, -0.008, 0.05] }],
     label: 'AssaultRifle2_3.fbx + Scope_1.fbx',
   },
@@ -340,9 +439,12 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     file: 'Bullpup_1.fbx',
     targetLengthM: 0.79,
     yOffset: -0.008,
-    zOffset: -0.04,
+    zOffset: -0.08,
     barrelHeightRatio: 0.68,
     sightHeightRatio: 0.98,
+    rightHandAnchor: [0.011, -0.044, -0.012],
+    leftHandAnchor: [-0.015, 0.006, -0.23],
+    adsZ: -0.17,
     attachments: [{ file: 'Scope_2.fbx', mount: 'top', scaleMult: 0.65, offset: [0, -0.008, 0.02] }],
     label: 'Bullpup_1.fbx + Scope_2.fbx',
   },
@@ -356,6 +458,10 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.05,
     barrelHeightRatio: 0.56,
     sightHeightRatio: 0.94,
+    rightHandAnchor: [0.014, -0.038, 0.01],
+    leftHandAnchor: [-0.019, -0.002, -0.34],
+    leftArmStart: [-0.23, -0.21, 0.09],
+    adsZ: -0.18,
     label: 'SniperRifle_2.fbx',
   },
   awp: {
@@ -366,6 +472,10 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.05,
     barrelHeightRatio: 0.56,
     sightHeightRatio: 0.94,
+    rightHandAnchor: [0.015, -0.04, 0.018],
+    leftHandAnchor: [-0.019, -0.006, -0.35],
+    leftArmStart: [-0.24, -0.21, 0.09],
+    adsZ: -0.18,
     label: 'SniperRifle_1.fbx',
   },
   g3sg1: {
@@ -376,6 +486,10 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     zOffset: -0.05,
     barrelHeightRatio: 0.56,
     sightHeightRatio: 0.94,
+    rightHandAnchor: [0.015, -0.04, 0.012],
+    leftHandAnchor: [-0.019, -0.004, -0.34],
+    leftArmStart: [-0.23, -0.21, 0.09],
+    adsZ: -0.18,
     label: 'SniperRifle_6.fbx',
   },
   scar20: {
@@ -383,9 +497,14 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     file: 'SniperRifle_5.fbx',
     targetLengthM: 1.02,
     yOffset: 0.012,
-    zOffset: -0.05,
+    zOffset: -0.12,
     barrelHeightRatio: 0.62,
     sightHeightRatio: 0.94,
+    rightHandAnchor: [0.016, -0.042, 0.005],
+    leftHandAnchor: [-0.022, 0.014, -0.31],
+    rightArmStart: [0.19, -0.23, 0.22],
+    leftArmStart: [-0.24, -0.21, 0.09],
+    adsZ: -0.19,
     label: 'SniperRifle_5.fbx',
   },
 };
@@ -728,19 +847,20 @@ export function loadGunFbx(weaponId: string): Promise<CachedGunFbxData | null> {
     const magZ = baseBox.min.z + baseSize.z * (isPistol ? 0.8 : 0.58);
     const magY = baseBox.min.y + baseSize.y * 0.25;
 
+    const [mxOff, myOff, mzOff] = spec.muzzleOffset ?? [0, 0, 0];
     const data: CachedGunFbxData = {
       weaponId,
       spec,
       parts,
       bounds: combinedBox,
       size: totalSize,
-      muzzlePos: [spec.dualWield ? 0.115 : 0, barrelY, muzzleZ],
+      muzzlePos: [(spec.dualWield ? 0.115 : 0) + mxOff, barrelY + myOff, muzzleZ + mzOff],
       ejectPos: [isPistol ? 0.03 : 0.042, barrelY + 0.02, ejectZ],
       sightHeightY,
       scopeCenter: [0, scopeY, scopeZ],
       magAnchor: [0, magY, magZ],
-      rightHandAnchor: isPistol ? [0.008, -0.055, 0.006] : [0.011, -0.06, -0.022],
-      leftHandAnchor: isPistol ? [-0.016, -0.058, -0.018] : [-0.016, -0.04, Math.max(combinedBox.min.z + 0.16, -0.34)],
+      rightHandAnchor: [...spec.rightHandAnchor],
+      leftHandAnchor: [...spec.leftHandAnchor],
     };
 
     normalizedWeaponCache.set(weaponId, data);

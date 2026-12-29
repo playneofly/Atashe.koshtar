@@ -12,7 +12,6 @@ interface TouchControlsProps {
   nearBombPlant?: boolean;
   activeSlot?: ActiveSlot;
   touchLayout: TouchLayoutSettings;
-  showTouchDebug?: boolean;
   onMove: (x: number, y: number) => void;
   onLookDelta: (dx: number, dy: number) => void;
   onFire: (held: boolean) => void;
@@ -47,7 +46,6 @@ export function TouchControls({
   nearBombPlant = false,
   activeSlot = 2,
   touchLayout,
-  showTouchDebug = false,
   onMove,
   onLookDelta,
   onFire,
@@ -68,7 +66,6 @@ export function TouchControls({
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const [stickActive, setStickActive] = useState(false);
   const [fireActive, setFireActive] = useState(false);
-  const [debugPoints, setDebugPoints] = useState<ActivePointer[]>([]);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 844,
     h: typeof window !== 'undefined' ? window.innerHeight : 390,
@@ -101,18 +98,8 @@ export function TouchControls({
     onDefuse,
   };
 
-  const showTouchDebugRef = useRef(showTouchDebug);
-  showTouchDebugRef.current = showTouchDebug;
   const freezeTimeRef = useRef(freezeTime);
   freezeTimeRef.current = freezeTime;
-
-  const syncDebugState = useCallback(() => {
-    if (showTouchDebugRef.current) {
-      setDebugPoints(Array.from(pointersRef.current.values()).map((p) => ({ ...p })));
-    } else {
-      setDebugPoints((prev) => (prev.length > 0 ? [] : prev));
-    }
-  }, []);
 
   const updateJoystickFromPointer = useCallback((clientX: number, clientY: number) => {
     const el = stickRef.current;
@@ -158,7 +145,6 @@ export function TouchControls({
     setStickActive(false);
     setFireActive(false);
     setKnob({ x: 0, y: 0 });
-    setDebugPoints([]);
     callbacksRef.current.onMove(0, 0);
     callbacksRef.current.onFire(false);
     callbacksRef.current.onCrouch(false);
@@ -206,13 +192,11 @@ export function TouchControls({
           callbacksRef.current.onLookDelta(dx, dy);
         }
       }
-      if (showTouchDebugRef.current) syncDebugState();
     };
     const onGlobalEnd = (e: PointerEvent) => {
       if (!pointersRef.current.has(e.pointerId)) return;
       pointersRef.current.delete(e.pointerId);
       evaluatePointerStates();
-      syncDebugState();
     };
 
     window.addEventListener('resize', syncViewport);
@@ -238,7 +222,7 @@ export function TouchControls({
       window.removeEventListener('pointerup', onGlobalEnd);
       window.removeEventListener('pointercancel', onGlobalEnd);
     };
-  }, [resetAllTouches, syncDebugState, evaluatePointerStates, updateJoystickFromPointer]);
+  }, [resetAllTouches, evaluatePointerStates, updateJoystickFromPointer]);
 
   // Prevent iOS/Android browser scroll/zoom/gesture hijacking on active touch zones without breaking buy click
   useEffect(() => {
@@ -330,7 +314,6 @@ export function TouchControls({
       lastY: e.clientY,
       targetName,
     });
-    syncDebugState();
   };
 
   // Scale & offsets
@@ -545,27 +528,6 @@ export function TouchControls({
           <span className="text-[10px] font-black leading-none mt-0.5 comic-outline-sm pointer-events-none">شلیک</span>
         </button>
       </div>
-
-      {/* Temporary Touch Debug Overlay */}
-      {showTouchDebug && debugPoints.length > 0 && (
-        <div className="absolute inset-0 pointer-events-none z-50">
-          {debugPoints.map((pt) => (
-            <div
-              key={pt.id}
-              className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center pointer-events-none"
-              style={{ left: pt.lastX, top: pt.lastY }}
-            >
-              <div className="w-10 h-10 rounded-full border-2 border-[#FFD54F] bg-[#9B59B6]/60 flex items-center justify-center text-[10px] font-black text-white animate-ping" />
-              <div className="absolute w-6 h-6 rounded-full bg-[#FF3838] flex items-center justify-center text-[10px] font-black text-white shadow">
-                {pt.id}
-              </div>
-              <div className="mt-1 px-1.5 py-0.5 rounded bg-[#1A1820]/85 text-[9px] font-black text-[#FFD54F] whitespace-nowrap">
-                {pt.role} ({Math.round(pt.lastX)}, {Math.round(pt.lastY)})
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

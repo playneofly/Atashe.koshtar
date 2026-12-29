@@ -18,6 +18,7 @@ interface WeaponPreview3DProps {
   item?: ArsenalItem;
   knife?: KnifeDef;
   character?: CharacterSkinDef;
+  previewTeam?: 'blue' | 'red';
   skin?: CosmeticSkinDef | null;
   className?: string;
   transparentBg?: boolean;
@@ -225,9 +226,11 @@ class SharedPreviewRenderer {
     knife?: KnifeDef,
     character?: CharacterSkinDef,
     skin?: CosmeticSkinDef | null,
+    previewTeam?: 'blue' | 'red',
   ): CachedPreviewEntry | null {
+    const resolvedCharTeam: 'blue' | 'red' = character?.team ?? previewTeam ?? 'blue';
     const key = character
-      ? `char|${character.id}|`
+      ? `char|${character.id}|${resolvedCharTeam}`
       : knife
         ? `knife|${knife.id}|${skin?.id ?? ''}`
         : item
@@ -249,7 +252,7 @@ class SharedPreviewRenderer {
     const isCharacter = Boolean(character);
 
     if (character) {
-      const charTeam = character.team ?? 'blue';
+      const charTeam = resolvedCharTeam;
       botRig = this.models.createBotRig({
         bodyColor: character.bodyColor,
         trimColor: character.trimColor,
@@ -482,6 +485,7 @@ export function WeaponPreview3D({
   item,
   knife,
   character,
+  previewTeam,
   skin = null,
   className = 'w-full h-40 sm:h-48',
   transparentBg = false,
@@ -557,7 +561,7 @@ export function WeaponPreview3D({
       renderNow(0, (performance.now() - startTime) / 1000);
     });
 
-    const entry = shared.getOrBuildEntry(item, knife, character, skin);
+    const entry = shared.getOrBuildEntry(item, knife, character, skin, previewTeam);
     stateRef.current.entry = entry;
     stateRef.current.yaw = character ? 0.38 : 1.08;
     stateRef.current.pitch = character ? 0.04 : 0.08;
@@ -615,11 +619,12 @@ export function WeaponPreview3D({
     if (item && hasWeaponFbxMapping(item.id)) {
       void loadGunFbx(item.id);
     }
+    const resolvedTeam: 'blue' | 'red' = character?.team ?? previewTeam ?? 'blue';
     if (character) {
-      void loadCharacterGltf(character.team === 'red' ? 'punk' : 'swat');
+      void loadCharacterGltf(resolvedTeam === 'red' ? 'punk' : 'swat');
     }
     const apply = () => {
-      const entry = shared.getOrBuildEntry(item, knife, character, skin);
+      const entry = shared.getOrBuildEntry(item, knife, character, skin, previewTeam);
       stateRef.current.entry = entry;
       stateRef.current.yaw = character ? 0.32 : 1.08;
       stateRef.current.pitch = character ? 0.04 : 0.08;
@@ -636,7 +641,7 @@ export function WeaponPreview3D({
       : null;
     const unsubChar = character
       ? onAnyCharacterGltfLoaded((kind) => {
-          const wantKind = character.team === 'red' ? 'punk' : 'swat';
+          const wantKind = resolvedTeam === 'red' ? 'punk' : 'swat';
           if (kind === wantKind) {
             shared.evictCharacters();
             apply();
@@ -647,7 +652,7 @@ export function WeaponPreview3D({
       unsubGun?.();
       unsubChar?.();
     };
-  }, [item, knife, character, skin]);
+  }, [item, knife, character, previewTeam, skin]);
 
   const label = character?.nameFa ?? knife?.nameFa ?? item?.nameFa ?? 'پیش‌نمایش';
 

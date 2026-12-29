@@ -638,14 +638,14 @@ export function buildWeaponRig(
   if (includeHands) {
     if (usedFbx && fbxData) {
       if (fbxData.spec.dualWield) {
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, [0.123, -0.064, -0.008], [0.22, -0.22, 0.21], 'pistol_right', [0, 0, 0], 0.95);
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, [-0.123, -0.064, -0.008], [-0.22, -0.22, 0.21], 'pistol_left', [0, 0, 0], 0.95);
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, fbxData.spec.rightArmStart ?? [0.22, -0.22, 0.21], 'pistol_right', [0, 0, 0], 0.95);
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, fbxData.spec.leftArmStart ?? [-0.22, -0.22, 0.21], 'pistol_left', [0, 0, 0], 0.95);
       } else if (item.subType === 'pistol') {
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, [0.15, -0.215, 0.21], 'pistol_right', [0, 0, 0], 0.95);
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, [-0.15, -0.225, 0.19], 'pistol_left', [0, 0, 0], 0.95);
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, fbxData.spec.rightArmStart ?? [0.15, -0.215, 0.21], 'pistol_right', [0, 0, 0], 0.95);
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, fbxData.spec.leftArmStart ?? [-0.15, -0.225, 0.19], 'pistol_left', [0, 0, 0], 0.95);
       } else {
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, [0.17, -0.225, 0.22], 'rifle_right', [0, 0, 0], 0.96);
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, [-0.21, -0.21, 0.12], 'rifle_left', [0, 0, 0], 0.96);
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, fbxData.spec.rightArmStart ?? [0.17, -0.225, 0.22], 'rifle_right', [0, 0, 0], 0.96);
+        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, fbxData.spec.leftArmStart ?? [-0.21, -0.21, 0.12], 'rifle_left', [0, 0, 0], 0.96);
       }
     } else if (heroResult) {
       const ha = heroResult.handAnchors;
@@ -673,15 +673,17 @@ export function buildWeaponRig(
   const adsLocalPos = new THREE.Vector3(
     0.0,
     -sightHeightY,
-    usedFbx
-      ? item.subType === 'pistol'
-        ? -0.22
-        : item.subType === 'sniper'
-          ? -0.18
-          : -0.16
-      : item.subType === 'pistol'
-        ? -0.21
-        : -0.15,
+    usedFbx && fbxData?.spec.adsZ !== undefined
+      ? fbxData.spec.adsZ
+      : usedFbx
+        ? item.subType === 'pistol'
+          ? -0.22
+          : item.subType === 'sniper'
+            ? -0.18
+            : -0.16
+        : item.subType === 'pistol'
+          ? -0.21
+          : -0.15,
   );
 
   return {

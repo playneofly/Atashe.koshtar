@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { ARSENAL_MAP } from './arsenal';
 import { BotAnimInput, computeBotAnimPose } from './characterAnim';
-import { getCachedCharacterGltf, instantiateCharacterGltf, loadCharacterGltf } from './characterGltfLoader';
+import {
+  getCachedCharacterGltf,
+  instantiateCharacterGltf,
+  isCharacterGltfLoadFailed,
+  loadCharacterGltf,
+} from './characterGltfLoader';
 import { applyCharacterSkinEffects } from './characterSkinEffects';
 import { CHARACTER_MAP, CharacterSkinDef, KNIFE_MAP, SKIN_MAP } from './cosmetics';
 import { FpsTextures } from './textures';
@@ -469,6 +474,8 @@ export class FpsModelFactory {
 
     const root = new THREE.Group();
     const bodyPivot = new THREE.Group();
+    // Never flash the old blocky fallback while Swat/Punk GLTF is loading; only reveal if load actually fails
+    bodyPivot.visible = isCharacterGltfLoadFailed(gltfKind);
     root.add(bodyPivot);
     const flashMeshes: THREE.Mesh[] = [];
     const highDetailNodes: THREE.Object3D[] = [];
