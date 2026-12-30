@@ -9,6 +9,7 @@ import {
   canPerceiveEnemy,
   computeBurstPlan,
   computeCoverPeek,
+  computeObstacleAvoidanceSteer,
   createBotStuckState,
   createTeammateDeathIntel,
   decideBombAction,
@@ -19,11 +20,14 @@ import {
   findGridPathFallback,
   findWaypointPath,
   isInVisionCone,
+  isPointBlockedBySolids,
   isSegmentClear,
   nearestWaypointId,
+  normalizeAngle,
   pickAngleHoldSpot,
   pickCoverSpot,
   pickFlankWaypoint,
+  pickRecoveryWaypoint,
   pickRetreatSpot,
   planBotBuy,
   planDefenderSiteSplit,
@@ -31,6 +35,7 @@ import {
   resolveBotDifficulty,
   sampleAimErrorRad,
   sampleReactionDelaySec,
+  slideVelocityAlongWalls,
   smoothWaypointPath,
   STUCK_REPATH_THRESHOLD_SEC,
   updateBotStuckState,
@@ -38,7 +43,7 @@ import {
 } from './botAi';
 import { buildArenaMap } from './map';
 import { hasLineOfSight } from './rules';
-import { BotDifficulty, MapId } from './types';
+import { BotDifficulty, MapId, SolidBox } from './types';
 
 test('A* waypoint pathfinding connects all waypoint pairs across all 5 maps', () => {
   const mapIds: MapId[] = ['harbor', 'desert', 'industrial', 'karvansara', 'nightport'];
@@ -71,6 +76,100 @@ test('engine.ts call signatures for smoothWaypointPath, isSegmentClear, and find
 
   const gridPath = findGridPathFallback(0, 12, 0, -12, 0, harbor.solids, harbor.halfSize, 2.0, 0.58);
   assert.ok(gridPath.length >= 1, 'grid A* returns fallback route around arena obstacles');
+});
+
+test('ramps, stairs, ground, and walkable elevated bridge/deck tops do not block bots', () => {
+  const solids: SolidBox[] = [
+    { id: 'ground', kind: 'ground', minX: -20, maxX: 20, minY: -1, maxY: 0, minZ: -20, maxZ: 20, blocksBullets: true, walkableTop: true },
+    { id: 'ramp', kind: 'ramp', minX: -3, maxX: 3, minY: 0, maxY: 2.4, minZ: -10, maxZ: -4, blocksBullets: false, walkableTop: true },
+    { id: 'stairs', kind: 'stairs', minX: -3, maxX: 3, minY: 0, maxY: 2.4, minZ: 4, maxZ: 10, blocksBullets: false, walkableTop: true },
+    { id: 'deck', kind: 'bridge', minX: -6, maxX: 6, minY: 0, maxY: 2.4, minZ: -4, maxZ: 4, blocksBullets: true, walkableTop: true },
+    { id: 'curb', kind: 'cover', minX: 8, maxX: 12, minY: 0, maxY: 0.4, minZ: -2, maxZ: 2, blocksBullets: true, walkableTop: true },
+  ];
+
+  assert.equal(isPointBlockedBySolids(0, 0, -7, 0.45, solids).blocked, false, 'ramp must not block');
+  assert.equal(isPointBlockedBySolids(0, 0, 7, 0.45, solids).blocked, false, 'stairs must not block');
+  assert.equal(isPointBlockedBySolids(0, 2.4, 0, 0.45, solids).blocked, false, 'walking on deck top must not block');
+  assert.equal(isPointBlockedBySolids(0, 2.0, 0, 0.45, solids).blocked, false, 'stepping onto deck lip must not block');
+  assert.equal(isPointBlockedBySolids(10, 0, 0, 0.45, solids).blocked, false, 'low curb <= 0.45m must not block');
+  assert.equal(isSegmentClear(0, -10, 0, -4, 0, 0.56, solids), true, 'segment across ramp stays clear');
+});
+
+test('dual-feeler avoidance clears narrow doorway and detects thin wall without oscillation', () => {
+  const doorwaySolids: SolidBox[] = [
+    { id: 'left_wall', kind: 'wall', minX: -6, maxX: -0.95, minY: 0, maxY: 4, minZ: -2, maxZ: -1.6, blocksBullets: true, walkableTop: false },
+    { id: 'right_wall', kind: 'wall', minX: 0.95, maxX: 6, minY: 0, maxY: 4, minZ: -2, maxZ: -1.6, blocksBullets: true, walkableTop: false },
+  ];
+  const pass = computeObstacleAvoidanceSteer(0, 0, 0, 0, -1, doorwaySolids, 0.59);
+  assert.equal(pass.obstacleDetected, false, '1.9m doorway lets bot steer straight through');
+  assert.ok(pass.steerZ < -0.95);
+
+  const thinWall: SolidBox[] = [
+    { id: 'thin', kind: 'wall', minX: -3, maxX: 3, minY: 0, maxY: 4, minZ: -0.9, maxZ: -0.7, blocksBullets: true, walkableTop: false },
+  ];
+  const steer = computeObstacleAvoidanceSteer(0, 0, 0, 0, -1, thinWall, 0.59);
+  assert.equal(steer.obstacleDetected, true, 'near feeler catches thin wall directly ahead');
+  assert.ok(Number.isFinite(steer.steerX) && Number.isFinite(steer.steerZ));
+});
+
+test('60 FPS normal strafing/ramp movement does not trigger false stuck re-path', () => {
+  const st = createBotStuckState(0, 0);
+  let x = 0;
+  let triggered = false;
+  // 2.0 m/s over 90 frames at 60 FPS (dt = 0.016, ~0.032m/frame < old 0.05 floor)
+  for (let i = 0; i < 90; i++) {
+    x += 2.0 * 0.016;
+    const res = updateBotStuckState(st, x, 0, 5.0, 0.016, 0.5);
+    if (res.shouldRepath) triggered = true;
+  }
+  assert.equal(triggered, false, 'steady 2.0 m/s movement at 60 FPS must not falsely trigger stuck');
+});
+
+test('findGridPathFallback returns best partial path when goal is sealed off', () => {
+  const sealedBox: SolidBox[] = [
+    { id: 'n', kind: 'wall', minX: -6, maxX: 6, minY: 0, maxY: 4, minZ: -16, maxZ: -14, blocksBullets: true, walkableTop: false },
+    { id: 's', kind: 'wall', minX: -6, maxX: 6, minY: 0, maxY: 4, minZ: -6, maxZ: -4, blocksBullets: true, walkableTop: false },
+    { id: 'w', kind: 'wall', minX: -6, maxX: -4, minY: 0, maxY: 4, minZ: -16, maxZ: -4, blocksBullets: true, walkableTop: false },
+    { id: 'e', kind: 'wall', minX: 4, maxX: 6, minY: 0, maxY: 4, minZ: -16, maxZ: -4, blocksBullets: true, walkableTop: false },
+  ];
+  const pts = findGridPathFallback(0, 10, 0, -10, 0, sealedBox, 24, 2.0, 0.5);
+  assert.ok(pts.length >= 1, 'returns closest reachable partial escape path instead of empty array');
+  for (const pt of pts) {
+    assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.z));
+  }
+});
+
+test('non-finite NaN and Infinity inputs never hang or leak non-finite outputs', () => {
+  assert.equal(normalizeAngle(Infinity), 0);
+  assert.equal(normalizeAngle(-Infinity), 0);
+  assert.equal(normalizeAngle(NaN), 0);
+
+  const badSolids: SolidBox[] = [
+    { id: 'bad', kind: 'wall', minX: NaN, maxX: 2, minY: 0, maxY: 4, minZ: -2, maxZ: 2, blocksBullets: true, walkableTop: false },
+  ];
+  assert.equal(isPointBlockedBySolids(NaN, 0, 0, 0.45, badSolids).blocked, false);
+  assert.equal(isPointBlockedBySolids(0, 0, 0, 0.45, badSolids).blocked, false);
+
+  const steer = computeObstacleAvoidanceSteer(0, 0, 0, NaN, Infinity, badSolids, 0.5);
+  assert.ok(Number.isFinite(steer.steerX) && Number.isFinite(steer.steerZ));
+
+  const slid = slideVelocityAlongWalls(0, 0, 0, NaN, 5, badSolids, 0.5);
+  assert.ok(Number.isFinite(slid.vx) && Number.isFinite(slid.vz));
+
+  assert.equal(isSegmentClear(NaN, 0, 5, 0, 0, 0.5, badSolids), false);
+  assert.deepEqual(findGridPathFallback(NaN, 0, 5, 5, 0, badSolids, 20), []);
+
+  const rec = pickRecoveryWaypoint(
+    [{ id: 1, x: 5, y: 0, z: 5, neighbors: [] }],
+    NaN,
+    Infinity,
+    NaN,
+    0,
+  );
+  assert.equal(rec, 1);
+
+  const smoothed = smoothWaypointPath([], [1, 2, 3], NaN, badSolids, 0.5);
+  assert.deepEqual(smoothed, [1, 2, 3]);
 });
 
 test('nearestWaypointId locates closest node and team lane splits bots horizontally', () => {
