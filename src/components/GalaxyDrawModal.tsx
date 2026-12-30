@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Info, Sparkles, Star, X } from 'lucide-react';
 import { getItem } from '../game/arsenal';
+import { CfApiError, cfDrawSpin } from '../game/cfApi';
 import {
   CHARACTER_MAP,
   CosmeticSaveState,
@@ -12,6 +13,7 @@ import {
   getRemainingGalaxyPool,
   KNIFE_MAP,
   performGalaxyDrawSpin,
+  sanitizeCosmeticState,
   SKIN_MAP,
   SkinTier,
   TIER_META,
@@ -29,6 +31,7 @@ interface GalaxyDrawModalProps {
   coins: number;
   cosmetics: CosmeticSaveState;
   isSubscribed?: boolean;
+  isCfUser?: boolean;
   onSpinComplete: (nextState: CosmeticSaveState, nextCoins: number) => void;
   onEquipWonSkin: (skin: CosmeticSkinDef) => void;
   onSoundTick?: (step: number) => void;
@@ -40,6 +43,7 @@ export function GalaxyDrawModal({
   coins,
   cosmetics,
   isSubscribed = false,
+  isCfUser = false,
   onSpinComplete,
   onEquipWonSkin,
   onSoundTick,
@@ -54,6 +58,7 @@ export function GalaxyDrawModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [freeSpinUsedLocal, setFreeSpinUsedLocal] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const spinningRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -82,35 +87,85 @@ export function GalaxyDrawModal({
     return <WeaponPreview3D item={getItem(skin.targetId)} skin={skin} transparentBg className={cls} />;
   };
 
-  const handleSpin = () => {
-    if (spinning || allCollected || spinCost === null) return;
+  const handleSpin = async () => {
+    if (spinningRef.current || spinning || allCollected || spinCost === null) return;
     setErrorMsg(null);
     setRevealedSkin(null);
 
-    const res = performGalaxyDrawSpin(cosmetics, coins, Math.random(), hasFreeSpin);
-    if (!res.ok || !res.wonSlot || !res.wonSkin) {
-      setErrorMsg(res.reasonFa ?? 'پوکه کافی نیست!');
-      return;
+    let winnerSlot: number;
+    let wonSkin: CosmeticSkinDef | undefined;
+    let nextState: CosmeticSaveState;
+    let nextCoins: number;
+    let usedFreeSpin = false;
+
+    if (isCfUser) {
+      spinningRef.current = true;
+      setSpinning(true);
+      try {
+        const apiRes = await cfDrawSpin({ pool: 'galaxy', useFreeSpin: hasFreeSpin });
+        wonSkin = SKIN_MAP[apiRes.chosenSkinId];
+        if (!wonSkin) {
+          setErrorMsg('پاسخ گردونه نامعتبر بود. لطفاً دوباره تلاش کنید.');
+          setSpinning(false);
+          spinningRef.current = false;
+          return;
+        }
+        winnerSlot = apiRes.slotIndex;
+        nextState = sanitizeCosmeticState({
+          ...cosmetics,
+          ...(apiRes.cosmetics as Partial<CosmeticSaveState>),
+          missions: cosmetics.missions,
+          missionDayKey: cosmetics.missionDayKey,
+        });
+        nextCoins = Math.max(0, Math.floor(Number(apiRes.nextCoins) || 0));
+        usedFreeSpin = apiRes.usedFreeSpin === true;
+      } catch (err) {
+        if (err instanceof CfApiError) {
+          if (err.code === 'free_spin_used') {
+            recordFreeSpinClaimed();
+            setFreeSpinUsedLocal(true);
+          }
+          setErrorMsg(err.messageFa);
+        } else {
+          setErrorMsg('خطا در ارتباط با سرور گردونه.');
+        }
+        setSpinning(false);
+        spinningRef.current = false;
+        return;
+      }
+    } else {
+      const res = performGalaxyDrawSpin(cosmetics, coins, Math.random(), hasFreeSpin);
+      if (!res.ok || !res.wonSlot || !res.wonSkin) {
+        setErrorMsg(res.reasonFa ?? 'پوکه کافی نیست!');
+        return;
+      }
+      winnerSlot = res.wonSlot.slotIndex;
+      wonSkin = res.wonSkin;
+      nextState = res.nextState;
+      nextCoins = res.nextCoins;
+      usedFreeSpin = hasFreeSpin;
+      spinningRef.current = true;
+      setSpinning(true);
     }
-    if (hasFreeSpin) {
+
+    if (usedFreeSpin) {
       recordFreeSpinClaimed();
       setFreeSpinUsedLocal(true);
     }
 
-    setSpinning(true);
     const poolSlots = remaining.map((s) => s.slotIndex);
-    const winnerSlot = res.wonSlot.slotIndex;
     const totalSteps = poolSlots.length === 1 ? 1 : Math.min(18, poolSlots.length * 2 + 4);
 
     let step = 0;
     const runStep = () => {
       if (step >= totalSteps) {
         setHighlightSlot(winnerSlot);
-        setSelectedSkinId(res.wonSkin!.id);
-        onSpinComplete(res.nextState, res.nextCoins);
-        onSoundWin?.(res.wonSkin!.tier);
-        setRevealedSkin(res.wonSkin!);
+        setSelectedSkinId(wonSkin!.id);
+        onSpinComplete(nextState, nextCoins);
+        onSoundWin?.(wonSkin!.tier);
+        setRevealedSkin(wonSkin!);
         setSpinning(false);
+        spinningRef.current = false;
         return;
       }
 

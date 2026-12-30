@@ -26,6 +26,7 @@ import {
 } from './utils/fullscreen';
 import {
   AppAuthUser,
+  AuthProviderKind,
   clearActiveSession,
   getActiveSession,
   GUEST_UID,
@@ -54,6 +55,7 @@ import {
   loadCosmeticState,
   MissionMetric,
   recordMissionProgress,
+  sanitizeCosmeticState,
   saveCosmeticState,
   setLobbyCharacterTeam,
 } from './game/cosmetics';
@@ -72,12 +74,16 @@ import {
 } from './game/firebase';
 import {
   CfApiError,
+  cfClaimMatchReward,
+  cfClaimMission,
   cfLogin,
   cfLogout,
   cfMe,
   cfRegister,
+  cfShopBuy,
   hasCfSessionToken,
   isCfApiHost,
+  isCfUserUid,
   setCfSessionToken,
 } from './game/cfApi';
 import {
@@ -696,7 +702,7 @@ export default function App() {
             checkedMissions.changed,
             checkedMissions.changed ? Date.now() : reconciled.updatedAt,
             reconciled.profile.coins,
-            reconciled.adminAdjustedAt,
+            reconciled.adminAdjustedAt ?? undefined,
           );
           if (checkedMissions.changed || reconciled.shouldUpload) {
             void saveUserCloudData({
@@ -706,7 +712,7 @@ export default function App() {
               favoriteLoadoutId: reconciled.favoriteLoadoutId,
               updatedAt: lastLocalUpdatedAtRef.current,
               syncedCoins: reconciled.profile.coins,
-              knownAdminAdjustedAt: reconciled.adminAdjustedAt,
+              knownAdminAdjustedAt: reconciled.adminAdjustedAt ?? undefined,
             })
               .then((saved) => {
                 if (authUserRef.current?.uid === user.uid) {
@@ -727,7 +733,7 @@ export default function App() {
             updatedAt: reconciled.updatedAt,
             createdAt: !exists ? Date.now() : undefined,
             syncedCoins: reconciled.profile.coins,
-            knownAdminAdjustedAt: reconciled.adminAdjustedAt,
+            knownAdminAdjustedAt: reconciled.adminAdjustedAt ?? undefined,
           });
           if (authUserRef.current?.uid !== user.uid) return;
           const finalProfile =
@@ -835,18 +841,48 @@ export default function App() {
               setHud(snap);
             },
             (nextProfile, persistCloud) => {
+              const prevMatchesWon = profileRef.current.matchesWon;
+              const activeUser = authUserRef.current;
+              const isCf = isCfUserUid(activeUser?.uid);
               setProfile(nextProfile);
               profileRef.current = nextProfile;
               if (persistCloud) {
                 gameplayDirtyCloudRef.current = false;
                 void flushCloudSave({ profile: nextProfile, cosmetics: cosmeticsRef.current });
+                if (isCf && activeUser && nextProfile.matchesWon > prevMatchesWon) {
+                  void cfClaimMatchReward(true)
+                    .then((res) => {
+                      if (authUserRef.current?.uid !== activeUser.uid) return;
+                      const serverCoins = Math.max(0, Math.floor(Number(res.nextCoins) || 0));
+                      const synced = { ...profileRef.current, coins: serverCoins };
+                      setProfile(synced);
+                      profileRef.current = synced;
+                      syncedCoinsRef.current = serverCoins;
+                      saveProfile(synced);
+                      engineRef.current?.setProfile(synced);
+                      persistUidLocal(
+                        synced,
+                        cosmeticsRef.current,
+                        settingsRef.current.favoriteLoadoutId,
+                        false,
+                        res.updatedAt ?? Date.now(),
+                        serverCoins,
+                        knownAdminAdjustedAtRef.current,
+                      );
+                    })
+                    .catch((err) => {
+                      if (err instanceof CfApiError && err.code !== 'cooldown') {
+                        showTransientCloudNotice(err.messageFa);
+                      }
+                    });
+                }
               } else {
                 gameplayDirtyCloudRef.current = true;
                 persistUidLocal(
                   nextProfile,
                   cosmeticsRef.current,
                   settingsRef.current.favoriteLoadoutId,
-                  authUserRef.current?.provider !== 'guest',
+                  activeUser?.provider !== 'guest',
                 );
               }
             },
@@ -1941,6 +1977,38 @@ export default function App() {
     return nextProfile;
   };
 
+  const applyServerEconomySnapshot = (
+    nextCoins: number,
+    nextCosmetics?: CosmeticSaveState,
+    updatedAt?: number,
+  ) => {
+    const safeCoins = Math.max(0, Math.floor(Number(nextCoins) || 0));
+    const nextProfile = { ...profileRef.current, coins: safeCoins };
+    setProfile(nextProfile);
+    profileRef.current = nextProfile;
+    syncedCoinsRef.current = safeCoins;
+    saveProfile(nextProfile);
+    engineRef.current?.setProfile(nextProfile);
+
+    const resolvedCosmetics = nextCosmetics ?? cosmeticsRef.current;
+    if (nextCosmetics) {
+      setCosmetics(nextCosmetics);
+      cosmeticsRef.current = nextCosmetics;
+      saveCosmeticState(nextCosmetics);
+      engineRef.current?.setCosmetics(nextCosmetics);
+    }
+
+    persistUidLocal(
+      nextProfile,
+      resolvedCosmetics,
+      settingsRef.current.favoriteLoadoutId,
+      false,
+      updatedAt ?? Date.now(),
+      safeCoins,
+      knownAdminAdjustedAtRef.current,
+    );
+  };
+
   const handleEquipKnife = (knifeId: string) => {
     if (!cosmetics.ownedKnifeIds.includes(knifeId)) return;
     applyCosmeticsUpdate({ ...cosmetics, equippedKnifeId: knifeId });
@@ -1948,6 +2016,22 @@ export default function App() {
 
   const handleBuyKnife = (knife: KnifeDef) => {
     if (cosmetics.ownedKnifeIds.includes(knife.id)) return;
+    if (isCfUserUid(authUserRef.current?.uid)) {
+      void cfShopBuy({ kind: 'knife', itemId: knife.id })
+        .then((res) => {
+          const nextCos = sanitizeCosmeticState({
+            ...cosmeticsRef.current,
+            ...(res.cosmetics as Partial<CosmeticSaveState>),
+          });
+          applyServerEconomySnapshot(res.nextCoins, nextCos, res.updatedAt);
+        })
+        .catch((err) => {
+          showTransientCloudNotice(
+            err instanceof CfApiError ? err.messageFa : 'خطا در خرید چاقو از سرور.',
+          );
+        });
+      return;
+    }
     const nextProfile = spendProfileCoins(knife.unlockCoins);
     if (!nextProfile) return;
     applyCosmeticsUpdate(
@@ -1966,6 +2050,22 @@ export default function App() {
 
   const handleBuyCharacter = (char: CharacterSkinDef, team: CharacterTeamId) => {
     if (cosmetics.ownedCharacterIds.includes(char.id)) return;
+    if (isCfUserUid(authUserRef.current?.uid)) {
+      void cfShopBuy({ kind: 'character', itemId: char.id, team })
+        .then((res) => {
+          const nextCos = sanitizeCosmeticState({
+            ...cosmeticsRef.current,
+            ...(res.cosmetics as Partial<CosmeticSaveState>),
+          });
+          applyServerEconomySnapshot(res.nextCoins, nextCos, res.updatedAt);
+        })
+        .catch((err) => {
+          showTransientCloudNotice(
+            err instanceof CfApiError ? err.messageFa : 'خطا در خرید کاراکتر از سرور.',
+          );
+        });
+      return;
+    }
     const nextProfile = spendProfileCoins(char.unlockCoins);
     if (!nextProfile) return;
     const withOwned: CosmeticSaveState = {
@@ -1985,6 +2085,22 @@ export default function App() {
 
   const handleBuySkin = (skin: CosmeticSkinDef) => {
     if (!skin.shopPriceCoins || cosmetics.ownedSkinIds.includes(skin.id)) return;
+    if (isCfUserUid(authUserRef.current?.uid)) {
+      void cfShopBuy({ kind: 'skin', itemId: skin.id })
+        .then((res) => {
+          const nextCos = sanitizeCosmeticState({
+            ...cosmeticsRef.current,
+            ...(res.cosmetics as Partial<CosmeticSaveState>),
+          });
+          applyServerEconomySnapshot(res.nextCoins, nextCos, res.updatedAt);
+        })
+        .catch((err) => {
+          showTransientCloudNotice(
+            err instanceof CfApiError ? err.messageFa : 'خطا در خرید پوسته از سرور.',
+          );
+        });
+      return;
+    }
     const nextProfile = spendProfileCoins(skin.shopPriceCoins);
     if (!nextProfile) return;
     const unlocked: CosmeticSaveState = {
@@ -1995,6 +2111,10 @@ export default function App() {
   };
 
   const handleGalaxySpinComplete = (nextState: CosmeticSaveState, nextCoins: number) => {
+    if (isCfUserUid(authUserRef.current?.uid)) {
+      applyServerEconomySnapshot(nextCoins, nextState);
+      return;
+    }
     const nextProfile = { ...profile, coins: nextCoins };
     setProfile(nextProfile);
     profileRef.current = nextProfile;
@@ -2004,6 +2124,10 @@ export default function App() {
   };
 
   const handleEmberDragonSpinComplete = (nextState: CosmeticSaveState, nextCoins: number) => {
+    if (isCfUserUid(authUserRef.current?.uid)) {
+      applyServerEconomySnapshot(nextCoins, nextState);
+      return;
+    }
     const nextProfile = { ...profile, coins: nextCoins };
     setProfile(nextProfile);
     profileRef.current = nextProfile;
@@ -2027,6 +2151,23 @@ export default function App() {
   };
 
   const handleClaimMission = (mission: DailyMissionDef) => {
+    if (isCfUserUid(authUserRef.current?.uid)) {
+      void cfClaimMission(mission.id)
+        .then((res) => {
+          const nextCos = sanitizeCosmeticState({
+            ...cosmeticsRef.current,
+            ...(res.cosmetics as Partial<CosmeticSaveState>),
+          });
+          applyServerEconomySnapshot(res.nextCoins, nextCos, res.updatedAt);
+          engineRef.current?.playDrawWin('legendary');
+        })
+        .catch((err) => {
+          showTransientCloudNotice(
+            err instanceof CfApiError ? err.messageFa : 'خطا در دریافت جایزه مأموریت.',
+          );
+        });
+      return;
+    }
     const includeVipExtras = Boolean(isSubscribed && subPerks.extraMissions);
     const replacedMap = isSubscribed ? getReplacedMissionsToday(subPerks) : {};
     const multiplier = isSubscribed && subPerks.doubleRewards ? 2 : 1;
@@ -2212,7 +2353,7 @@ export default function App() {
                   title="حساب و امنیت"
                   style={{ touchAction: 'manipulation' }}
                   onClick={() => {
-                    if (authUser.provider === 'guest' || !firebaseUser) {
+                    if (authUser.provider === 'guest') {
                       showTransientCloudNotice('برای مدیریت حساب و امنیت، لطفاً با حساب کاربری وارد شوید.');
                       return;
                     }
@@ -2688,6 +2829,7 @@ export default function App() {
             coins={profile.coins}
             cosmetics={cosmetics}
             isSubscribed={isSubscribed}
+            isCfUser={isCfUserUid(authUser?.uid)}
             onSpinComplete={handleGalaxySpinComplete}
             onEquipWonSkin={handleEquipWonSkin}
             onSoundTick={(step) => engineRef.current?.playDrawTick(step)}
@@ -2701,6 +2843,7 @@ export default function App() {
             coins={profile.coins}
             cosmetics={cosmetics}
             isSubscribed={isSubscribed}
+            isCfUser={isCfUserUid(authUser?.uid)}
             onSpinComplete={handleEmberDragonSpinComplete}
             onEquipWonSkin={handleEquipWonSkin}
             onOpenInventory={() => {
@@ -2736,9 +2879,12 @@ export default function App() {
           />
         )}
 
-        {accountSecurityOpen && firebaseUser && (
+        {accountSecurityOpen && authUser && authUser.provider !== 'guest' && (
           <AccountSecurityModal
             user={firebaseUser}
+            authUser={authUser}
+            isVerified={accountVerified}
+            onLogout={handleConfirmLogout}
             onClose={() => setAccountSecurityOpen(false)}
             onNotice={(msg) => showTransientCloudNotice(msg)}
             onError={(msg) => showTransientCloudNotice(msg)}
@@ -2789,7 +2935,12 @@ export default function App() {
             daysLeft={subDaysLeft}
             profile={profile}
             audio={engineRef.current?.getAudio()}
+            isCfUser={isCfUserUid(authUser?.uid)}
             onCoinsChange={(nextCoins) => {
+              if (isCfUserUid(authUserRef.current?.uid)) {
+                applyServerEconomySnapshot(nextCoins);
+                return;
+              }
               const nextProfile = { ...profileRef.current, coins: nextCoins };
               setProfile(nextProfile);
               profileRef.current = nextProfile;

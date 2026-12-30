@@ -15,6 +15,329 @@ const PBKDF2_ITERATIONS = 100000;
 const SMS_DAILY_LIMIT = 10;
 const textEncoder = new TextEncoder();
 
+// ============================================================
+// Server-Authoritative Economy Catalog (mirrors src/game/cosmetics.ts)
+// ============================================================
+const DEFAULT_OWNED_KNIVES = ['knife_tactical'];
+const DEFAULT_OWNED_CHARS = ['char_classic'];
+
+const KNIFE_PRICES = Object.freeze({
+  knife_tactical: 0,
+  knife_karambit: 900,
+  knife_butterfly: 1200,
+  knife_bayonet: 1000,
+  knife_katana: 1500,
+});
+
+const CHARACTER_DEFS = Object.freeze({
+  char_ronin: { price: 0, drawOnly: true, team: 'blue' },
+  char_classic: { price: 0, drawOnly: false, team: 'red' },
+  char_commando: { price: 800, drawOnly: false, team: 'blue' },
+  char_shadow: { price: 1400, drawOnly: false, team: 'red' },
+  char_cosmic: { price: 0, drawOnly: true, team: 'blue' },
+});
+
+const SHOP_SKIN_DEFS = Object.freeze({
+  m4a4_crimson: { price: 900, targetId: 'm4a4', targetType: 'weapon' },
+  awp_cobalt: { price: 650, targetId: 'awp', targetType: 'weapon' },
+  knife_tactical_cobalt: { price: 450, targetId: 'knife_tactical', targetType: 'knife' },
+  knife_butterfly_emerald: { price: 950, targetId: 'knife_butterfly', targetType: 'knife' },
+  knife_bayonet_gold: { price: 1400, targetId: 'knife_bayonet', targetType: 'knife' },
+  smoke_emerald: { price: 350, targetId: 'smoke', targetType: 'grenade' },
+  flashbang_gold: { price: 550, targetId: 'flashbang', targetType: 'grenade' },
+  p90_neon: { price: 750, targetId: 'p90', targetType: 'weapon' },
+});
+
+const SKIN_TARGETS = Object.freeze({
+  awp_saturn: { targetType: 'weapon', targetId: 'awp' },
+  usps_starlight: { targetType: 'weapon', targetId: 'usps' },
+  knife_karambit_galaxy: { targetType: 'knife', targetId: 'knife_karambit' },
+  skin_char_cosmic: { targetType: 'character', targetId: 'char_cosmic' },
+  ak47_nebula: { targetType: 'weapon', targetId: 'ak47' },
+  m4a1s_meteor: { targetType: 'weapon', targetId: 'm4a1s' },
+  deagle_eclipse: { targetType: 'weapon', targetId: 'deagle' },
+  glock18_emerald: { targetType: 'weapon', targetId: 'glock18' },
+  mp7_aurora: { targetType: 'weapon', targetId: 'mp7' },
+  he_nova: { targetType: 'grenade', targetId: 'he_grenade' },
+  m4a1s_ember_dragon: { targetType: 'weapon', targetId: 'm4a1s' },
+  deagle_phoenix: { targetType: 'weapon', targetId: 'deagle' },
+  knife_katana_magma: { targetType: 'knife', targetId: 'knife_katana' },
+  ak47_lava: { targetType: 'weapon', targetId: 'ak47' },
+  skin_char_ronin: { targetType: 'character', targetId: 'char_ronin' },
+  smoke_fire: { targetType: 'grenade', targetId: 'smoke' },
+  mp7_ember: { targetType: 'weapon', targetId: 'mp7' },
+  glock18_ember: { targetType: 'weapon', targetId: 'glock18' },
+  charm_dragon: { targetType: 'weapon', targetId: 'ak47' },
+  spray_flame: { targetType: 'grenade', targetId: 'he_grenade' },
+  ...SHOP_SKIN_DEFS,
+});
+
+const GALAXY_DRAW_PRICES = [500, 800, 1200, 1600, 2200, 3000, 4000, 5500, 7500, 10000];
+const GALAXY_DRAW_POOL = [
+  { slotIndex: 0, skinId: 'awp_saturn', weight: 1 },
+  { slotIndex: 1, skinId: 'usps_starlight', weight: 3 },
+  { slotIndex: 2, skinId: 'knife_karambit_galaxy', weight: 4 },
+  { slotIndex: 3, skinId: 'skin_char_cosmic', weight: 8 },
+  { slotIndex: 4, skinId: 'ak47_nebula', weight: 10 },
+  { slotIndex: 5, skinId: 'm4a1s_meteor', weight: 12 },
+  { slotIndex: 6, skinId: 'deagle_eclipse', weight: 14 },
+  { slotIndex: 7, skinId: 'glock18_emerald', weight: 18 },
+  { slotIndex: 8, skinId: 'mp7_aurora', weight: 20 },
+  { slotIndex: 9, skinId: 'he_nova', weight: 20 },
+];
+
+const EMBER_DRAGON_DRAW_PRICES = [500, 800, 1200, 1600, 2200, 3000, 4000, 5500, 7500, 10000];
+const EMBER_DRAGON_DRAW_POOL = [
+  { slotIndex: 0, skinId: 'm4a1s_ember_dragon', weight: 1 },
+  { slotIndex: 1, skinId: 'deagle_phoenix', weight: 3 },
+  { slotIndex: 2, skinId: 'knife_katana_magma', weight: 3 },
+  { slotIndex: 3, skinId: 'ak47_lava', weight: 9 },
+  { slotIndex: 4, skinId: 'skin_char_ronin', weight: 9 },
+  { slotIndex: 5, skinId: 'smoke_fire', weight: 9 },
+  { slotIndex: 6, skinId: 'mp7_ember', weight: 16.5 },
+  { slotIndex: 7, skinId: 'glock18_ember', weight: 16.5 },
+  { slotIndex: 8, skinId: 'charm_dragon', weight: 16.5 },
+  { slotIndex: 9, skinId: 'spray_flame', weight: 16.5 },
+];
+
+const DAILY_MISSION_REWARDS = Object.freeze({
+  d0_kills: 300,
+  d0_headshots: 350,
+  d0_rounds: 300,
+  d0_melee_pistol: 400,
+  d0_bomb: 450,
+  d0_match: 600,
+  d1_kills: 350,
+  d1_headshots: 400,
+  d1_rounds: 350,
+  d1_melee_pistol: 450,
+  d1_bomb: 500,
+  d1_match: 600,
+  d2_kills: 280,
+  d2_headshots: 450,
+  d2_rounds: 400,
+  d2_melee_pistol: 300,
+  d2_bomb: 450,
+  d2_match: 750,
+  vip_kills_18: 850,
+  vip_headshots_6: 950,
+  vip_rounds_6: 900,
+  rep_kills_6: 360,
+  rep_headshots_2: 380,
+  rep_rounds_3: 340,
+});
+
+const SUBSCRIPTION_COST = 350000;
+const SUBSCRIPTION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+const MATCH_WIN_COINS = 2000;
+const MATCH_REWARD_COOLDOWN_MS = 90 * 1000;
+const MATCH_REWARD_DAILY_CAP = 25;
+
+function getTehranDayKey(nowMs = Date.now()) {
+  try {
+    const dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Tehran',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const parts = dtf.formatToParts(new Date(nowMs));
+    const num = (type) => String(parts.find((p) => p.type === type)?.value || '00');
+    return `${num('year').padStart(4, '0')}-${num('month').padStart(2, '0')}-${num('day').padStart(2, '0')}`;
+  } catch {
+    const shifted = new Date(nowMs + 3.5 * 3600 * 1000);
+    return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
+  }
+}
+
+function secureRandomFloat() {
+  const arr = new Uint32Array(1);
+  crypto.getRandomValues(arr);
+  return arr[0] / 4294967296;
+}
+
+function secureRandomInt(min, maxInclusive) {
+  const span = Math.max(1, maxInclusive - min + 1);
+  return min + Math.floor(secureRandomFloat() * span);
+}
+
+function normalizePromoCodeStr(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().toUpperCase().replace(/\s+/g, '');
+  return /^[A-Z0-9_-]{2,40}$/.test(cleaned) ? cleaned : '';
+}
+
+function uniqueStringList(arr, fallback) {
+  if (!Array.isArray(arr)) return [...fallback];
+  const out = [];
+  const seen = new Set();
+  for (const item of arr) {
+    if (typeof item === 'string' && item && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function sanitizeServerCosmetics(serverRaw, clientRaw) {
+  const srv = serverRaw && typeof serverRaw === 'object' ? serverRaw : {};
+  const cli = clientRaw && typeof clientRaw === 'object' ? clientRaw : {};
+
+  // Strictly preserve server-owned ownership & draw winner lists
+  const ownedKnifeIds = uniqueStringList(
+    ['knife_tactical', ...(Array.isArray(srv.ownedKnifeIds) ? srv.ownedKnifeIds : DEFAULT_OWNED_KNIVES)],
+    DEFAULT_OWNED_KNIVES,
+  );
+  const ownedCharacterIds = uniqueStringList(
+    ['char_classic', ...(Array.isArray(srv.ownedCharacterIds) ? srv.ownedCharacterIds : DEFAULT_OWNED_CHARS)],
+    DEFAULT_OWNED_CHARS,
+  );
+  const ownedSkinIds = uniqueStringList(srv.ownedSkinIds, []);
+  const luckyDrawWonIds = uniqueStringList(srv.luckyDrawWonIds, []);
+  const luckyDraw2WonIds = uniqueStringList(srv.luckyDraw2WonIds, []);
+
+  // Validate client-chosen equipped items against server-owned lists only
+  const knifeCandidate = typeof cli.equippedKnifeId === 'string' ? cli.equippedKnifeId : srv.equippedKnifeId;
+  const equippedKnifeId = ownedKnifeIds.includes(knifeCandidate) ? knifeCandidate : 'knife_tactical';
+
+  const charCandidate = typeof cli.equippedCharacterId === 'string' ? cli.equippedCharacterId : srv.equippedCharacterId;
+  const equippedCharacterId = ownedCharacterIds.includes(charCandidate) ? charCandidate : 'char_classic';
+
+  const blueCand = typeof cli.equippedCharacterIdBlue === 'string' ? cli.equippedCharacterIdBlue : srv.equippedCharacterIdBlue;
+  const equippedCharacterIdBlue = ownedCharacterIds.includes(blueCand) ? blueCand : equippedCharacterId;
+
+  const redCand = typeof cli.equippedCharacterIdRed === 'string' ? cli.equippedCharacterIdRed : srv.equippedCharacterIdRed;
+  const equippedCharacterIdRed = ownedCharacterIds.includes(redCand) ? redCand : equippedCharacterId;
+
+  const lobbyTeamCand = cli.lobbyCharacterTeam ?? srv.lobbyCharacterTeam;
+  const lobbyCharacterTeam = lobbyTeamCand === 'red' ? 'red' : 'blue';
+
+  const rawEqSkins = cli.equippedSkins && typeof cli.equippedSkins === 'object'
+    ? cli.equippedSkins
+    : (srv.equippedSkins && typeof srv.equippedSkins === 'object' ? srv.equippedSkins : {});
+  const equippedSkins = {};
+  for (const [targetId, skinId] of Object.entries(rawEqSkins)) {
+    if (
+      typeof targetId === 'string' &&
+      targetId.length <= 64 &&
+      typeof skinId === 'string' &&
+      ownedSkinIds.includes(skinId)
+    ) {
+      const def = SKIN_TARGETS[skinId];
+      if (!def || def.targetId === targetId) {
+        equippedSkins[targetId] = skinId;
+      }
+    }
+  }
+
+  // Keep mission progress from client (server validates claim eligibility separately)
+  const missionDayKey = typeof cli.missionDayKey === 'string' && cli.missionDayKey.length <= 20
+    ? cli.missionDayKey
+    : (typeof srv.missionDayKey === 'string' ? srv.missionDayKey : undefined);
+  const rawMissions = cli.missions && typeof cli.missions === 'object'
+    ? cli.missions
+    : (srv.missions && typeof srv.missions === 'object' ? srv.missions : {});
+  const missions = {};
+  for (const [mId, mProg] of Object.entries(rawMissions)) {
+    if (mId in DAILY_MISSION_REWARDS && mProg && typeof mProg === 'object') {
+      const prevSrvClaimed = Boolean(srv.missions && srv.missions[mId] && srv.missions[mId].claimed);
+      missions[mId] = {
+        progress: Math.max(0, Math.min(1000, Math.floor(Number(mProg.progress) || 0))),
+        claimed: prevSrvClaimed,
+      };
+    }
+  }
+
+  return {
+    ownedKnifeIds,
+    ownedSkinIds,
+    ownedCharacterIds,
+    equippedKnifeId,
+    equippedCharacterId,
+    equippedCharacterIdBlue,
+    equippedCharacterIdRed,
+    lobbyCharacterTeam,
+    equippedSkins,
+    luckyDrawWonIds,
+    luckyDraw2WonIds,
+    ...(missionDayKey ? { missionDayKey } : {}),
+    missions,
+  };
+}
+
+function parseJsonSafe(raw, fallback) {
+  try {
+    const parsed = JSON.parse(raw || '');
+    return parsed && typeof parsed === 'object' ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function readActiveSubscription(db, uid, nowMs = Date.now()) {
+  try {
+    const row = await db
+      .prepare('SELECT sub_expires_at FROM subscriptions WHERE uid = ?1')
+      .bind(uid)
+      .first();
+    const exp = row ? Number(row.sub_expires_at) || 0 : 0;
+    const isSubscribed = exp > nowMs;
+    const daysLeft = isSubscribed ? Math.ceil((exp - nowMs) / (24 * 60 * 60 * 1000)) : 0;
+    return { isSubscribed, subExpiresAtMs: isSubscribed ? exp : null, daysLeft };
+  } catch {
+    return { isSubscribed: false, subExpiresAtMs: null, daysLeft: 0 };
+  }
+}
+
+function rollWeightedDrawSlot(pool, wonSet) {
+  const remaining = pool.filter((s) => !wonSet.has(s.skinId));
+  if (remaining.length === 0) return null;
+  let total = 0;
+  for (const s of remaining) total += Math.max(0.0001, Number(s.weight) || 1);
+  let r = secureRandomFloat() * total;
+  for (const s of remaining) {
+    r -= Math.max(0.0001, Number(s.weight) || 1);
+    if (r <= 0) return s;
+  }
+  return remaining[remaining.length - 1];
+}
+
+async function ensureUserDataRow(db, uid, nowMs) {
+  const defaultCos = JSON.stringify({
+    ownedKnifeIds: DEFAULT_OWNED_KNIVES,
+    ownedSkinIds: [],
+    ownedCharacterIds: DEFAULT_OWNED_CHARS,
+    equippedKnifeId: 'knife_tactical',
+    equippedCharacterId: 'char_classic',
+    equippedCharacterIdBlue: 'char_classic',
+    equippedCharacterIdRed: 'char_classic',
+    lobbyCharacterTeam: 'blue',
+    equippedSkins: {},
+    luckyDrawWonIds: [],
+    luckyDraw2WonIds: [],
+    missions: {},
+  });
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO user_data (
+         uid, profile_json, cosmetics_json, favorite_loadout_id, coins, admin_adjusted_at, updated_at
+       ) VALUES (?1, '{}', ?2, 'ak47', 0, NULL, ?3)`,
+    )
+    .bind(uid, defaultCos, nowMs)
+    .run();
+}
+
+async function updateProfileCoinsJson(db, uid, coins, updatedAt) {
+  const row = await db.prepare('SELECT profile_json FROM user_data WHERE uid = ?1').bind(uid).first();
+  const profile = parseJsonSafe(row?.profile_json, {});
+  profile.coins = coins;
+  await db
+    .prepare('UPDATE user_data SET profile_json = ?1, updated_at = ?2 WHERE uid = ?3')
+    .bind(JSON.stringify(profile), updatedAt, uid)
+    .run();
+}
+
 function buildUpstreamHeaders(incoming, targetUrl) {
   const headers = new Headers();
   const skip = new Set([
@@ -403,7 +726,14 @@ async function handleApiRequest(request, env, url) {
     });
   }
 
-  const requiresSecret = path.startsWith('/api/auth/') || path.startsWith('/api/user/');
+  const requiresSecret =
+    path.startsWith('/api/auth/') ||
+    path.startsWith('/api/user/') ||
+    path === '/api/redeem' ||
+    path.startsWith('/api/subscription/') ||
+    path.startsWith('/api/shop/') ||
+    path.startsWith('/api/draw/') ||
+    path.startsWith('/api/rewards/');
   if (requiresSecret && !env.AUTH_SECRET) {
     return jsonResponse(request, url, 503, {
       ok: false,
@@ -655,21 +985,26 @@ async function handleApiRequest(request, env, url) {
         cosmetics = {};
       }
 
+      const sub = await readActiveSubscription(env.DB, session.user.uid);
+      const serverCoins = Math.max(0, Math.floor(Number(row.coins) || 0));
+      profile.coins = serverCoins;
+
       return jsonResponse(request, url, 200, {
         ok: true,
         exists: true,
         data: {
           profile,
-          cosmetics,
+          cosmetics: sanitizeServerCosmetics(cosmetics, cosmetics),
           favoriteLoadoutId: row.favorite_loadout_id || 'ak47',
-          coins: Number(row.coins) || 0,
+          coins: serverCoins,
           adminAdjustedAt: row.admin_adjusted_at ?? null,
           updatedAt: Number(row.updated_at) || 0,
+          subExpiresAtMs: sub.subExpiresAtMs,
         },
       });
     }
 
-    // PUT /api/user/data (never overwrites admin_adjusted_at)
+    // PUT /api/user/data — NEVER trusts client coins, owned skins/knives/chars, draw winners, or subscription!
     if (path === '/api/user/data' && method === 'PUT') {
       const session = await authenticateRequest(request, env);
       if (!session) {
@@ -696,46 +1031,57 @@ async function handleApiRequest(request, env, url) {
         });
       }
 
-      const profileJson = JSON.stringify(
-        body.profile && typeof body.profile === 'object' ? body.profile : {},
-      );
-      const cosmeticsJson = JSON.stringify(
-        body.cosmetics && typeof body.cosmetics === 'object' ? body.cosmetics : {},
-      );
-      const favoriteLoadoutId =
-        typeof body.favoriteLoadoutId === 'string' && body.favoriteLoadoutId.trim()
-          ? body.favoriteLoadoutId.trim().slice(0, 64)
-          : 'ak47';
-      const coins = Math.max(0, Math.floor(Number(body.coins) || 0));
-      const updatedAt =
-        typeof body.updatedAt === 'number' && Number.isFinite(body.updatedAt) && body.updatedAt > 0
-          ? Math.floor(body.updatedAt)
-          : Date.now();
+      const now = Date.now();
+      await ensureUserDataRow(env.DB, session.user.uid, now);
 
-      await env.DB.prepare(
-        `INSERT INTO user_data (
-           uid, profile_json, cosmetics_json, favorite_loadout_id, coins, admin_adjusted_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6)
-         ON CONFLICT(uid) DO UPDATE SET
-           profile_json = excluded.profile_json,
-           cosmetics_json = excluded.cosmetics_json,
-           favorite_loadout_id = excluded.favorite_loadout_id,
-           coins = excluded.coins,
-           updated_at = excluded.updated_at`,
-      )
-        .bind(session.user.uid, profileJson, cosmeticsJson, favoriteLoadoutId, coins, updatedAt)
-        .run();
-
-      const current = await env.DB.prepare(
-        'SELECT admin_adjusted_at, updated_at FROM user_data WHERE uid = ?1',
+      const existing = await env.DB.prepare(
+        'SELECT coins, cosmetics_json, admin_adjusted_at, updated_at FROM user_data WHERE uid = ?1',
       )
         .bind(session.user.uid)
         .first();
 
+      const serverCoins = existing ? Math.max(0, Math.floor(Number(existing.coins) || 0)) : 0;
+      const serverCosmetics = parseJsonSafe(existing?.cosmetics_json, {});
+      const cleanCosmetics = sanitizeServerCosmetics(serverCosmetics, body.cosmetics);
+
+      // Force authoritative server coins inside profile stats; drop any forged subscription fields
+      const rawProfile = body.profile && typeof body.profile === 'object' ? { ...body.profile } : {};
+      delete rawProfile.isSubscribed;
+      delete rawProfile.subExpiresAt;
+      delete rawProfile.subExpiresAtMs;
+      delete rawProfile.isVerified;
+      delete rawProfile.adminAdjustedAt;
+      rawProfile.coins = serverCoins;
+
+      const favoriteLoadoutId =
+        typeof body.favoriteLoadoutId === 'string' && body.favoriteLoadoutId.trim()
+          ? body.favoriteLoadoutId.trim().slice(0, 64)
+          : 'ak47';
+      const updatedAt = Math.max(now, Number(existing?.updated_at) || 0);
+
+      await env.DB.prepare(
+        `UPDATE user_data SET
+           profile_json = ?1,
+           cosmetics_json = ?2,
+           favorite_loadout_id = ?3,
+           updated_at = ?4
+         WHERE uid = ?5`,
+      )
+        .bind(
+          JSON.stringify(rawProfile),
+          JSON.stringify(cleanCosmetics),
+          favoriteLoadoutId,
+          updatedAt,
+          session.user.uid,
+        )
+        .run();
+
       return jsonResponse(request, url, 200, {
         ok: true,
-        updatedAt: current ? Number(current.updated_at) || updatedAt : updatedAt,
-        adminAdjustedAt: current ? current.admin_adjusted_at ?? null : null,
+        coins: serverCoins,
+        cosmetics: cleanCosmetics,
+        updatedAt,
+        adminAdjustedAt: existing ? existing.admin_adjusted_at ?? null : null,
       });
     }
 
@@ -1024,6 +1370,753 @@ async function handleApiRequest(request, env, url) {
         clearStateCookie,
         buildSetSessionCookie(token, SESSION_TTL_SEC, isHttps),
       ]);
+    }
+
+    // POST /api/redeem — atomic server-side promo code redemption for D1 users
+    if (path === '/api/redeem' && method === 'POST') {
+      const session = await authenticateRequest(request, env);
+      if (!session) {
+        return jsonResponse(request, url, 401, {
+          ok: false,
+          error: 'unauthorized',
+          messageFa: 'برای استفاده از کد هدیه باید وارد حساب کاربری شوید.',
+        });
+      }
+      if (session.user.isBanned) {
+        return jsonResponse(request, url, 403, {
+          ok: false,
+          error: 'user_banned',
+          messageFa: 'حساب شما مسدود شده است و امکان استفاده از کد هدیه وجود ندارد.',
+        });
+      }
+
+      const rl = await checkRateLimit(env.DB, `redeem:${session.user.uid}`, 12, 10 * 60 * 1000);
+      if (!rl.allowed) {
+        return jsonResponse(request, url, 429, {
+          ok: false,
+          error: 'rate_limited',
+          messageFa: 'تعداد تلاش‌های بررسی کد زیاد است. لطفاً چند دقیقه صبر کنید.',
+        });
+      }
+
+      const body = await readJsonBody(request);
+      const code = normalizePromoCodeStr(body?.code);
+      if (!code) {
+        return jsonResponse(request, url, 400, {
+          ok: false,
+          error: 'invalid_code',
+          messageFa: 'کد وارد شده نامعتبر یا اشتباه است!',
+        });
+      }
+
+      const now = Date.now();
+      const promo = await env.DB.prepare(
+        'SELECT code, amount, max_uses, used_count, expires_at, enabled FROM promo_codes WHERE code = ?1',
+      )
+        .bind(code)
+        .first();
+
+      if (!promo) {
+        return jsonResponse(request, url, 404, {
+          ok: false,
+          error: 'code_not_found',
+          messageFa: 'کد وارد شده نامعتبر یا اشتباه است!',
+        });
+      }
+      if (Number(promo.enabled) !== 1) {
+        return jsonResponse(request, url, 400, {
+          ok: false,
+          error: 'code_disabled',
+          messageFa: 'این کد هدیه در حال حاضر غیرفعال است.',
+        });
+      }
+      const expiresAt = promo.expires_at !== null && promo.expires_at !== undefined ? Number(promo.expires_at) : null;
+      if (expiresAt !== null && Number.isFinite(expiresAt) && now >= expiresAt) {
+        return jsonResponse(request, url, 400, {
+          ok: false,
+          error: 'code_expired',
+          messageFa: 'مهلت استفاده از این کد هدیه به پایان رسیده است.',
+        });
+      }
+      const maxUses = promo.max_uses !== null && promo.max_uses !== undefined ? Number(promo.max_uses) : null;
+      const usedCount = Math.max(0, Math.floor(Number(promo.used_count) || 0));
+      if (maxUses !== null && usedCount >= maxUses) {
+        return jsonResponse(request, url, 409, {
+          ok: false,
+          error: 'code_exhausted',
+          messageFa: 'ظرفیت استفاده از این کد هدیه تکمیل شده است.',
+        });
+      }
+      const amount = Math.max(0, Math.floor(Number(promo.amount) || 0));
+      if (amount <= 0 || amount > 10000000) {
+        return jsonResponse(request, url, 400, {
+          ok: false,
+          error: 'invalid_amount',
+          messageFa: 'مقدار پاداش این کد معتبر نیست.',
+        });
+      }
+
+      const already = await env.DB.prepare(
+        'SELECT 1 AS ok FROM promo_redemptions WHERE code = ?1 AND uid = ?2',
+      )
+        .bind(code, session.user.uid)
+        .first();
+      if (already) {
+        return jsonResponse(request, url, 409, {
+          ok: false,
+          error: 'already_redeemed',
+          messageFa: 'شما قبلاً از این کد هدیه استفاده کرده‌اید!',
+        });
+      }
+
+      // Reserve redemption slot atomically
+      const reserveRes = await env.DB.prepare(
+        `UPDATE promo_codes
+         SET used_count = used_count + 1, updated_at = ?1
+         WHERE code = ?2
+           AND enabled = 1
+           AND (expires_at IS NULL OR expires_at > ?1)
+           AND (max_uses IS NULL OR used_count < max_uses)`,
+      )
+        .bind(now, code)
+        .run();
+
+      if (Number(reserveRes?.meta?.changes || 0) === 0) {
+        return jsonResponse(request, url, 409, {
+          ok: false,
+          error: 'code_exhausted',
+          messageFa: 'ظرفیت استفاده از این کد هدیه تکمیل شده یا منقضی شده است.',
+        });
+      }
+
+      try {
+        await env.DB.prepare(
+          'INSERT INTO promo_redemptions (code, uid, amount, redeemed_at) VALUES (?1, ?2, ?3, ?4)',
+        )
+          .bind(code, session.user.uid, amount, now)
+          .run();
+      } catch {
+        // Concurrent duplicate redemption -> roll back counter cleanly
+        await env.DB.prepare(
+          'UPDATE promo_codes SET used_count = MAX(0, used_count - 1) WHERE code = ?1',
+        )
+          .bind(code)
+          .run();
+        return jsonResponse(request, url, 409, {
+          ok: false,
+          error: 'already_redeemed',
+          messageFa: 'شما قبلاً از این کد هدیه استفاده کرده‌اید!',
+        });
+      }
+
+      await ensureUserDataRow(env.DB, session.user.uid, now);
+      await env.DB.prepare(
+        'UPDATE user_data SET coins = coins + ?1, updated_at = ?2 WHERE uid = ?3',
+      )
+        .bind(amount, now, session.user.uid)
+        .run();
+
+      const updatedRow = await env.DB.prepare(
+        'SELECT coins FROM user_data WHERE uid = ?1',
+      )
+        .bind(session.user.uid)
+        .first();
+      const nextCoins = Math.max(0, Math.floor(Number(updatedRow?.coins) || 0));
+      await updateProfileCoinsJson(env.DB, session.user.uid, nextCoins, now);
+      await env.DB.prepare(
+        'INSERT INTO economy_events (event_id, uid, kind, delta, meta_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)',
+      )
+        .bind(`ev_${crypto.randomUUID()}`, session.user.uid, 'redeem', amount, JSON.stringify({ code }), now)
+        .run();
+
+      return jsonResponse(request, url, 200, {
+        ok: true,
+        reward: amount,
+        nextCoins,
+        updatedAt: now,
+        messageFa: 'کد هدیه با موفقیت اعمال شد!',
+      });
+    }
+
+    // GET /api/subscription/status
+    if (path === '/api/subscription/status' && method === 'GET') {
+      const session = await authenticateRequest(request, env);
+      if (!session) {
+        return jsonResponse(request, url, 401, {
+          ok: false,
+          error: 'unauthorized',
+          messageFa: 'نشست کاربری معتبر نیست.',
+        });
+      }
+      const sub = await readActiveSubscription(env.DB, session.user.uid);
+      return jsonResponse(request, url, 200, { ok: true, ...sub });
+    }
+
+    // POST /api/subscription/purchase — server-side atomic balance deduction & subscription grant
+    if (path === '/api/subscription/purchase' && method === 'POST') {
+      const session = await authenticateRequest(request, env);
+      if (!session) {
+        return jsonResponse(request, url, 401, {
+          ok: false,
+          error: 'unauthorized',
+          messageFa: 'برای خرید اشتراک ویژه باید وارد حساب کاربری شوید.',
+        });
+      }
+      if (session.user.isBanned) {
+        return jsonResponse(request, url, 403, {
+          ok: false,
+          error: 'user_banned',
+          messageFa: 'حساب شما مسدود شده است.',
+        });
+      }
+
+      const now = Date.now();
+      const existingSub = await readActiveSubscription(env.DB, session.user.uid, now);
+      if (existingSub.isSubscribed) {
+        return jsonResponse(request, url, 409, {
+          ok: false,
+          error: 'already_active',
+          messageFa: `اشتراک شما فعال است (${existingSub.daysLeft} روز مانده) و تا پایان دوره امکان خرید مجدد وجود ندارد.`,
+        });
+      }
+
+      await ensureUserDataRow(env.DB, session.user.uid, now);
+      const deduct = await env.DB.prepare(
+        'UPDATE user_data SET coins = coins - ?1, updated_at = ?2 WHERE uid = ?3 AND coins >= ?1',
+      )
+        .bind(SUBSCRIPTION_COST, now, session.user.uid)
+        .run();
+
+      if (Number(deduct?.meta?.changes || 0) === 0) {
+        return jsonResponse(request, url, 400, {
+          ok: false,
+          error: 'insufficient_coins',
+          messageFa: `موجودی پوکه شما کافی نیست! (نیاز به ${SUBSCRIPTION_COST.toLocaleString('en-US')} پوکه)`,
+        });
+      }
+
+      const newExpiresAtMs = now + SUBSCRIPTION_DURATION_MS;
+      await env.DB.prepare(
+        `INSERT INTO subscriptions (uid, sub_expires_at, subscribed_at, updated_at)
+         VALUES (?1, ?2, ?3, ?3)
+         ON CONFLICT(uid) DO UPDATE SET
+           sub_expires_at = excluded.sub_expires_at,
+           subscribed_at = excluded.subscribed_at,
+           updated_at = excluded.updated_at`,
+      )
+        .bind(session.user.uid, newExpiresAtMs, now)
+        .run();
+
+      const updatedRow = await env.DB.prepare('SELECT coins FROM user_data WHERE uid = ?1')
+        .bind(session.user.uid)
+        .first();
+      const nextCoins = Math.max(0, Math.floor(Number(updatedRow?.coins) || 0));
+      await updateProfileCoinsJson(env.DB, session.user.uid, nextCoins, now);
+      await env.DB.prepare(
+        'INSERT INTO economy_events (event_id, uid, kind, delta, meta_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)',
+      )
+        .bind(`ev_${crypto.randomUUID()}`, session.user.uid, 'sub_purchase', -SUBSCRIPTION_COST, JSON.stringify({ newExpiresAtMs }), now)
+        .run();
+
+      return jsonResponse(request, url, 200, {
+        ok: true,
+        nextCoins,
+        newExpiresAtMs,
+        messageFa: 'اشتراک ۳۰ روزه «آتشی ویژه» با موفقیت فعال شد!',
+      });
+    }
+
+    // POST /api/shop/buy — server-side validated purchase of knives, characters, or direct skins
+    if (path === '/api/shop/buy' && method === 'POST') {
+      const session = await authenticateRequest(request, env);
+      if (!session) {
+        return jsonResponse(request, url, 401, {
+          ok: false,
+          error: 'unauthorized',
+          messageFa: 'برای خرید آیتم باید وارد حساب کاربری شوید.',
+        });
+      }
+      if (session.user.isBanned) {
+        return jsonResponse(request, url, 403, {
+          ok: false,
+          error: 'user_banned',
+          messageFa: 'حساب شما مسدود شده است.',
+        });
+      }
+
+      const body = await readJsonBody(request);
+      const kind = typeof body?.kind === 'string' ? body.kind : '';
+      const itemId = typeof body?.itemId === 'string' ? body.itemId.trim() : '';
+      const team = body?.team === 'red' ? 'red' : 'blue';
+
+      let price = -1;
+      if (kind === 'knife' && itemId in KNIFE_PRICES) {
+        price = KNIFE_PRICES[itemId];
+      } else if (kind === 'character' && itemId in CHARACTER_DEFS && !CHARACTER_DEFS[itemId].drawOnly) {
+        price = CHARACTER_DEFS[itemId].price;
+      } else if (kind === 'skin' && itemId in SHOP_SKIN_DEFS) {
+        price = SHOP_SKIN_DEFS[itemId].price;
+      } else {
+        return jsonResponse(request, url, 400, {
+          ok: false,
+          error: 'invalid_item',
+          messageFa: 'آیتم انتخاب‌شده نامعتبر است یا قابل خرید مستقیم نیست.',
+        });
+      }
+
+      const now = Date.now();
+      await ensureUserDataRow(env.DB, session.user.uid, now);
+      const row = await env.DB.prepare('SELECT coins, cosmetics_json FROM user_data WHERE uid = ?1')
+        .bind(session.user.uid)
+        .first();
+      const cos = sanitizeServerCosmetics(parseJsonSafe(row?.cosmetics_json, {}), parseJsonSafe(row?.cosmetics_json, {}));
+
+      const alreadyOwned =
+        (kind === 'knife' && cos.ownedKnifeIds.includes(itemId)) ||
+        (kind === 'character' && cos.ownedCharacterIds.includes(itemId)) ||
+        (kind === 'skin' && cos.ownedSkinIds.includes(itemId));
+      if (alreadyOwned) {
+        return jsonResponse(request, url, 409, {
+          ok: false,
+          error: 'already_owned',
+          messageFa: 'این آیتم قبلاً خریداری شده است.',
+        });
+      }
+
+      if (price > 0) {
+        const deduct = await env.DB.prepare(
+          'UPDATE user_data SET coins = coins - ?1, updated_at = ?2 WHERE uid = ?3 AND coins >= ?1',
+        )
+          .bind(price, now, session.user.uid)
+          .run();
+        if (Number(deduct?.meta?.changes || 0) === 0) {
+          return jsonResponse(request, url, 400, {
+            ok: false,
+            error: 'insufficient_coins',
+            messageFa: 'موجودی پوکه شما کافی نیست.',
+          });
+        }
+      }
+
+      if (kind === 'knife') {
+        cos.ownedKnifeIds = uniqueStringList([...cos.ownedKnifeIds, itemId], DEFAULT_OWNED_KNIVES);
+        cos.equippedKnifeId = itemId;
+      } else if (kind === 'character') {
+        cos.ownedCharacterIds = uniqueStringList([...cos.ownedCharacterIds, itemId], DEFAULT_OWNED_CHARS);
+        const charTeam = CHARACTER_DEFS[itemId]?.team || team;
+        if (charTeam === 'red') cos.equippedCharacterIdRed = itemId;
+        else cos.equippedCharacterIdBlue = itemId;
+        cos.equippedCharacterId = itemId;
+      } else if (kind === 'skin') {
+        cos.ownedSkinIds = uniqueStringList([...cos.ownedSkinIds, itemId], []);
+        const skinDef = SHOP_SKIN_DEFS[itemId];
+        if (skinDef) {
+          cos.equippedSkins[skinDef.targetId] = itemId;
+        }
+      }
+
+      await env.DB.prepare(
+        'UPDATE user_data SET cosmetics_json = ?1, updated_at = ?2 WHERE uid = ?3',
+      )
+        .bind(JSON.stringify(cos), now, session.user.uid)
+        .run();
+      const after = await env.DB.prepare('SELECT coins FROM user_data WHERE uid = ?1')
+        .bind(session.user.uid)
+        .first();
+      const nextCoins = Math.max(0, Math.floor(Number(after?.coins) || 0));
+      await updateProfileCoinsJson(env.DB, session.user.uid, nextCoins, now);
+      await env.DB.prepare(
+        'INSERT INTO economy_events (event_id, uid, kind, delta, meta_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)',
+      )
+        .bind(`ev_${crypto.randomUUID()}`, session.user.uid, `shop_${kind}`, -price, JSON.stringify({ itemId }), now)
+        .run();
+
+      return jsonResponse(request, url, 200, {
+        ok: true,
+        nextCoins,
+        cosmetics: cos,
+        updatedAt: now,
+      });
+    }
+
+    // POST /api/draw/spin — server-authoritative CSPRNG lucky draw
+    if (path === '/api/draw/spin' && method === 'POST') {
+      const session = await authenticateRequest(request, env);
+      if (!session) {
+        return jsonResponse(request, url, 401, {
+          ok: false,
+          error: 'unauthorized',
+          messageFa: 'برای شرکت در گردونه باید وارد حساب کاربری شوید.',
+        });
+      }
+      if (session.user.isBanned) {
+        return jsonResponse(request, url, 403, {
+          ok: false,
+          error: 'user_banned',
+          messageFa: 'حساب شما مسدود شده است.',
+        });
+      }
+
+      const body = await readJsonBody(request);
+      const poolName = body?.pool === 'ember_dragon' ? 'ember_dragon' : body?.pool === 'galaxy' ? 'galaxy' : '';
+      if (!poolName) {
+        return jsonResponse(request, url, 400, {
+          ok: false,
+          error: 'invalid_pool',
+          messageFa: 'گردونه انتخاب‌شده نامعتبر است.',
+        });
+      }
+
+      const useFreeSpinReq = body?.useFreeSpin === true;
+      const now = Date.now();
+      await ensureUserDataRow(env.DB, session.user.uid, now);
+      const row = await env.DB.prepare('SELECT coins, cosmetics_json FROM user_data WHERE uid = ?1')
+        .bind(session.user.uid)
+        .first();
+      const cos = sanitizeServerCosmetics(parseJsonSafe(row?.cosmetics_json, {}), parseJsonSafe(row?.cosmetics_json, {}));
+
+      const pool = poolName === 'ember_dragon' ? EMBER_DRAGON_DRAW_POOL : GALAXY_DRAW_POOL;
+      const prices = poolName === 'ember_dragon' ? EMBER_DRAGON_DRAW_PRICES : GALAXY_DRAW_PRICES;
+      const wonList = poolName === 'ember_dragon' ? cos.luckyDraw2WonIds : cos.luckyDrawWonIds;
+
+      if (wonList.length >= prices.length) {
+        return jsonResponse(request, url, 409, {
+          ok: false,
+          error: 'pool_complete',
+          messageFa: 'تمامی جوایز این گردونه دریافت شده‌اند.',
+        });
+      }
+
+      const chosen = rollWeightedDrawSlot(pool, new Set(wonList));
+      if (!chosen) {
+        return jsonResponse(request, url, 409, {
+          ok: false,
+          error: 'pool_complete',
+          messageFa: 'تمامی جوایز این گردونه دریافت شده‌اند.',
+        });
+      }
+
+      let price = prices[wonList.length];
+      let usedFreeSpin = false;
+      if (useFreeSpinReq) {
+        const sub = await readActiveSubscription(env.DB, session.user.uid, now);
+        if (!sub.isSubscribed) {
+          return jsonResponse(request, url, 403, {
+            ok: false,
+            error: 'subscription_required',
+            messageFa: 'چرخش رایگان روزانه مخصوص اشتراک آتشی ویژه است.',
+          });
+        }
+        const dayKey = getTehranDayKey(now);
+        try {
+          await env.DB.prepare(
+            'INSERT INTO daily_claims (uid, claim_type, day_key, claimed_at) VALUES (?1, ?2, ?3, ?4)',
+          )
+            .bind(session.user.uid, 'free_spin', dayKey, now)
+            .run();
+          usedFreeSpin = true;
+          price = 0;
+        } catch {
+          return jsonResponse(request, url, 409, {
+            ok: false,
+            error: 'free_spin_used',
+            messageFa: 'چرخش رایگان امروز شما قبلاً استفاده شده است.',
+          });
+        }
+      }
+
+      if (price > 0) {
+        const deduct = await env.DB.prepare(
+          'UPDATE user_data SET coins = coins - ?1, updated_at = ?2 WHERE uid = ?3 AND coins >= ?1',
+        )
+          .bind(price, now, session.user.uid)
+          .run();
+        if (Number(deduct?.meta?.changes || 0) === 0) {
+          return jsonResponse(request, url, 400, {
+            ok: false,
+            error: 'insufficient_coins',
+            messageFa: 'موجودی پوکه شما کافی نیست.',
+          });
+        }
+      }
+
+      cos.ownedSkinIds = uniqueStringList([...cos.ownedSkinIds, chosen.skinId], []);
+      const targetDef = SKIN_TARGETS[chosen.skinId];
+      if (targetDef) {
+        if (targetDef.targetType === 'knife') {
+          cos.ownedKnifeIds = uniqueStringList([...cos.ownedKnifeIds, targetDef.targetId], DEFAULT_OWNED_KNIVES);
+        } else if (targetDef.targetType === 'character') {
+          cos.ownedCharacterIds = uniqueStringList([...cos.ownedCharacterIds, targetDef.targetId], DEFAULT_OWNED_CHARS);
+        }
+      }
+      if (poolName === 'ember_dragon') {
+        cos.luckyDraw2WonIds = uniqueStringList([...cos.luckyDraw2WonIds, chosen.skinId], []);
+      } else {
+        cos.luckyDrawWonIds = uniqueStringList([...cos.luckyDrawWonIds, chosen.skinId], []);
+      }
+
+      await env.DB.prepare('UPDATE user_data SET cosmetics_json = ?1, updated_at = ?2 WHERE uid = ?3')
+        .bind(JSON.stringify(cos), now, session.user.uid)
+        .run();
+      const after = await env.DB.prepare('SELECT coins FROM user_data WHERE uid = ?1')
+        .bind(session.user.uid)
+        .first();
+      const nextCoins = Math.max(0, Math.floor(Number(after?.coins) || 0));
+      await updateProfileCoinsJson(env.DB, session.user.uid, nextCoins, now);
+      await env.DB.prepare(
+        'INSERT INTO economy_events (event_id, uid, kind, delta, meta_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)',
+      )
+        .bind(`ev_${crypto.randomUUID()}`, session.user.uid, `draw_${poolName}`, -price, JSON.stringify({ skinId: chosen.skinId, usedFreeSpin }), now)
+        .run();
+
+      return jsonResponse(request, url, 200, {
+        ok: true,
+        chosenSkinId: chosen.skinId,
+        slotIndex: chosen.slotIndex,
+        pricePaid: price,
+        usedFreeSpin,
+        nextCoins,
+        cosmetics: cos,
+        updatedAt: now,
+      });
+    }
+
+    // POST /api/rewards/mission-claim — server-validated daily mission reward (1x/day per mission)
+    if (path === '/api/rewards/mission-claim' && method === 'POST') {
+      const session = await authenticateRequest(request, env);
+      if (!session) {
+        return jsonResponse(request, url, 401, {
+          ok: false,
+          error: 'unauthorized',
+          messageFa: 'نشست کاربری معتبر نیست.',
+        });
+      }
+      if (session.user.isBanned) {
+        return jsonResponse(request, url, 403, {
+          ok: false,
+          error: 'user_banned',
+          messageFa: 'حساب شما مسدود شده است.',
+        });
+      }
+
+      const body = await readJsonBody(request);
+      const missionId = typeof body?.missionId === 'string' ? body.missionId.trim() : '';
+      if (!(missionId in DAILY_MISSION_REWARDS)) {
+        return jsonResponse(request, url, 400, {
+          ok: false,
+          error: 'invalid_mission',
+          messageFa: 'مأموریت نامعتبر است.',
+        });
+      }
+
+      const now = Date.now();
+      const sub = await readActiveSubscription(env.DB, session.user.uid, now);
+      if (missionId.startsWith('vip_') && !sub.isSubscribed) {
+        return jsonResponse(request, url, 403, {
+          ok: false,
+          error: 'subscription_required',
+          messageFa: 'این مأموریت مخصوص اشتراک آتشی ویژه است.',
+        });
+      }
+
+      const dayKey = getTehranDayKey(now);
+      try {
+        await env.DB.prepare(
+          'INSERT INTO daily_claims (uid, claim_type, day_key, claimed_at) VALUES (?1, ?2, ?3, ?4)',
+        )
+          .bind(session.user.uid, `mission:${missionId}`, dayKey, now)
+          .run();
+      } catch {
+        return jsonResponse(request, url, 409, {
+          ok: false,
+          error: 'already_claimed',
+          messageFa: 'جایزه این مأموریت امروز قبلاً دریافت شده است.',
+        });
+      }
+
+      const baseReward = DAILY_MISSION_REWARDS[missionId];
+      const reward = sub.isSubscribed ? baseReward * 2 : baseReward;
+      await ensureUserDataRow(env.DB, session.user.uid, now);
+      await env.DB.prepare('UPDATE user_data SET coins = coins + ?1, updated_at = ?2 WHERE uid = ?3')
+        .bind(reward, now, session.user.uid)
+        .run();
+
+      const row = await env.DB.prepare('SELECT coins, cosmetics_json FROM user_data WHERE uid = ?1')
+        .bind(session.user.uid)
+        .first();
+      const cos = sanitizeServerCosmetics(parseJsonSafe(row?.cosmetics_json, {}), parseJsonSafe(row?.cosmetics_json, {}));
+      cos.missions[missionId] = {
+        progress: Math.max(0, Number(cos.missions[missionId]?.progress) || 0),
+        claimed: true,
+      };
+      await env.DB.prepare('UPDATE user_data SET cosmetics_json = ?1 WHERE uid = ?2')
+        .bind(JSON.stringify(cos), session.user.uid)
+        .run();
+      const nextCoins = Math.max(0, Math.floor(Number(row?.coins) || 0));
+      await updateProfileCoinsJson(env.DB, session.user.uid, nextCoins, now);
+      await env.DB.prepare(
+        'INSERT INTO economy_events (event_id, uid, kind, delta, meta_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)',
+      )
+        .bind(`ev_${crypto.randomUUID()}`, session.user.uid, 'mission_claim', reward, JSON.stringify({ missionId, dayKey }), now)
+        .run();
+
+      return jsonResponse(request, url, 200, {
+        ok: true,
+        reward,
+        nextCoins,
+        cosmetics: cos,
+        updatedAt: now,
+      });
+    }
+
+    // POST /api/rewards/daily-gift — VIP daily gift box (5,000–25,000, server CSPRNG, 1x/day)
+    if (path === '/api/rewards/daily-gift' && method === 'POST') {
+      const session = await authenticateRequest(request, env);
+      if (!session) {
+        return jsonResponse(request, url, 401, {
+          ok: false,
+          error: 'unauthorized',
+          messageFa: 'نشست کاربری معتبر نیست.',
+        });
+      }
+      if (session.user.isBanned) {
+        return jsonResponse(request, url, 403, {
+          ok: false,
+          error: 'user_banned',
+          messageFa: 'حساب شما مسدود شده است.',
+        });
+      }
+
+      const now = Date.now();
+      const sub = await readActiveSubscription(env.DB, session.user.uid, now);
+      if (!sub.isSubscribed) {
+        return jsonResponse(request, url, 403, {
+          ok: false,
+          error: 'subscription_required',
+          messageFa: 'جعبه هدیه روزانه مخصوص اشتراک آتشی ویژه است.',
+        });
+      }
+
+      const dayKey = getTehranDayKey(now);
+      try {
+        await env.DB.prepare(
+          'INSERT INTO daily_claims (uid, claim_type, day_key, claimed_at) VALUES (?1, ?2, ?3, ?4)',
+        )
+          .bind(session.user.uid, 'daily_gift', dayKey, now)
+          .run();
+      } catch {
+        return jsonResponse(request, url, 409, {
+          ok: false,
+          error: 'already_claimed',
+          messageFa: 'جعبه هدیه امروز قبلاً دریافت شده است. لطفاً فردا ساعت ۰۰:۰۰ بامداد تهران مراجعه کنید.',
+        });
+      }
+
+      const step = secureRandomInt(0, 40);
+      const reward = 5000 + step * 500;
+      await ensureUserDataRow(env.DB, session.user.uid, now);
+      await env.DB.prepare('UPDATE user_data SET coins = coins + ?1, updated_at = ?2 WHERE uid = ?3')
+        .bind(reward, now, session.user.uid)
+        .run();
+      const row = await env.DB.prepare('SELECT coins FROM user_data WHERE uid = ?1')
+        .bind(session.user.uid)
+        .first();
+      const nextCoins = Math.max(0, Math.floor(Number(row?.coins) || 0));
+      await updateProfileCoinsJson(env.DB, session.user.uid, nextCoins, now);
+      await env.DB.prepare(
+        'INSERT INTO economy_events (event_id, uid, kind, delta, meta_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)',
+      )
+        .bind(`ev_${crypto.randomUUID()}`, session.user.uid, 'daily_gift', reward, JSON.stringify({ dayKey }), now)
+        .run();
+
+      return jsonResponse(request, url, 200, {
+        ok: true,
+        reward,
+        nextCoins,
+        updatedAt: now,
+        messageFa: `مبارک است! ${reward.toLocaleString('en-US')} پوکه هدیه روزانه دریافت کردید.`,
+      });
+    }
+
+    // POST /api/rewards/match — cooldown- and cap-guarded server-side match win reward
+    if (path === '/api/rewards/match' && method === 'POST') {
+      const session = await authenticateRequest(request, env);
+      if (!session) {
+        return jsonResponse(request, url, 401, {
+          ok: false,
+          error: 'unauthorized',
+          messageFa: 'نشست کاربری معتبر نیست.',
+        });
+      }
+      if (session.user.isBanned) {
+        return jsonResponse(request, url, 403, {
+          ok: false,
+          error: 'user_banned',
+          messageFa: 'حساب شما مسدود شده است.',
+        });
+      }
+
+      const body = await readJsonBody(request);
+      if (body?.won !== true) {
+        const cur = await env.DB.prepare('SELECT coins FROM user_data WHERE uid = ?1')
+          .bind(session.user.uid)
+          .first();
+        return jsonResponse(request, url, 200, {
+          ok: true,
+          reward: 0,
+          nextCoins: Math.max(0, Math.floor(Number(cur?.coins) || 0)),
+        });
+      }
+
+      const now = Date.now();
+      const last = await env.DB.prepare(
+        `SELECT created_at FROM economy_events
+         WHERE uid = ?1 AND kind = 'match_win'
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+        .bind(session.user.uid)
+        .first();
+      if (last && now - Number(last.created_at) < MATCH_REWARD_COOLDOWN_MS) {
+        return jsonResponse(request, url, 429, {
+          ok: false,
+          error: 'cooldown',
+          messageFa: 'پاداش مسابقه قبلی به تازگی ثبت شده است.',
+        });
+      }
+
+      const dayKey = getTehranDayKey(now);
+      const rl = await checkRateLimit(env.DB, `match_win:${session.user.uid}:${dayKey}`, MATCH_REWARD_DAILY_CAP, 24 * 60 * 60 * 1000);
+      if (!rl.allowed) {
+        return jsonResponse(request, url, 429, {
+          ok: false,
+          error: 'daily_cap',
+          messageFa: 'سقف پاداش پیروزی روزانه تکمیل شده است.',
+        });
+      }
+
+      const sub = await readActiveSubscription(env.DB, session.user.uid, now);
+      const reward = sub.isSubscribed ? MATCH_WIN_COINS * 2 : MATCH_WIN_COINS;
+      await ensureUserDataRow(env.DB, session.user.uid, now);
+      await env.DB.prepare('UPDATE user_data SET coins = coins + ?1, updated_at = ?2 WHERE uid = ?3')
+        .bind(reward, now, session.user.uid)
+        .run();
+      const row = await env.DB.prepare('SELECT coins FROM user_data WHERE uid = ?1')
+        .bind(session.user.uid)
+        .first();
+      const nextCoins = Math.max(0, Math.floor(Number(row?.coins) || 0));
+      await updateProfileCoinsJson(env.DB, session.user.uid, nextCoins, now);
+      await env.DB.prepare(
+        'INSERT INTO economy_events (event_id, uid, kind, delta, meta_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)',
+      )
+        .bind(`ev_${crypto.randomUUID()}`, session.user.uid, 'match_win', reward, JSON.stringify({ dayKey }), now)
+        .run();
+
+      return jsonResponse(request, url, 200, {
+        ok: true,
+        reward,
+        nextCoins,
+        updatedAt: now,
+      });
     }
 
     return jsonResponse(request, url, 404, {

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, Shield, Mail, Phone, CheckCircle2, Loader2, LogOut } from 'lucide-react';
 import {
+  AppAuthUser,
   mapFirebaseAuthErrorFa,
   normalizeDigitsToAscii,
   normalizePhoneNumberE164,
@@ -37,13 +38,24 @@ function normalizeIranLocalDigits(raw: string): string {
 }
 
 interface AccountSecurityModalProps {
-  user: User;
+  user: User | null;
+  authUser: AppAuthUser;
+  isVerified?: boolean;
+  onLogout?: () => void;
   onClose: () => void;
   onNotice: (msg: string) => void;
   onError: (msg: string) => void;
 }
 
-export function AccountSecurityModal({ user, onClose, onNotice, onError }: AccountSecurityModalProps) {
+export function AccountSecurityModal({
+  user,
+  authUser,
+  isVerified,
+  onLogout,
+  onClose,
+  onNotice,
+  onError,
+}: AccountSecurityModalProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [phoneInput, setPhoneInput] = useState('');
   const [showPhoneInput, setShowPhoneInput] = useState(false);
@@ -73,12 +85,25 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
     };
   }, []);
 
-  const providerIds = user.providerData?.map((p) => p.providerId) ?? [];
+  const isCfAccount = !user && authUser.uid.startsWith('u_');
+  const providerIds = user
+    ? (user.providerData?.map((p) => p.providerId) ?? [])
+    : authUser.provider === 'google'
+      ? ['google.com']
+      : authUser.provider === 'email'
+        ? ['password']
+        : [];
   const hasGoogle = providerIds.includes('google.com');
   const hasPassword = providerIds.includes('password');
   const hasPhone = providerIds.includes('phone');
+  const displayEmail = user?.email || authUser.email;
+  const displayUid = user?.uid || authUser.uid;
 
   const handleLinkGoogle = async () => {
+    if (!user) {
+      onError('اتصال حساب گوگل به حساب فعلی روی این سرور فعال نیست.');
+      return;
+    }
     setBusy('google');
     try {
       await linkGoogleAccount();
@@ -222,7 +247,7 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
                   <span className="text-xs font-black text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2.5 py-1 rounded-xl border border-emerald-500/20">
                     <CheckCircle2 className="w-3.5 h-3.5" /> Connected
                   </span>
-                  {providerIds.length > 1 && (
+                  {providerIds.length > 1 && user && (
                     <button
                       disabled={busy === 'google.com'}
                       onClick={() => handleUnlink('google.com')}
@@ -232,6 +257,8 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
                     </button>
                   )}
                 </div>
+              ) : isCfAccount ? (
+                <span className="text-xs font-bold text-slate-400">غیرفعال</span>
               ) : (
                 <button
                   disabled={busy === 'google'}
@@ -253,7 +280,7 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
               <div>
                 <div className="text-sm font-black text-white">Email & Password</div>
                 <div className="text-[11px] text-slate-400">
-                  {hasPassword ? user.email || 'متصل با ایمیل' : 'غیرمتصل'}
+                  {hasPassword ? displayEmail || 'متصل با ایمیل' : 'غیرمتصل'}
                 </div>
               </div>
             </div>
@@ -278,7 +305,7 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
                 <div>
                   <div className="text-sm font-black text-white">Phone Number</div>
                   <div className="text-[11px] text-slate-400">
-                    {hasPhone ? user.phoneNumber || 'متصل با موبایل' : 'غیرمتصل'}
+                    {hasPhone ? user?.phoneNumber || 'متصل با موبایل' : 'غیرمتصل'}
                   </div>
                 </div>
               </div>
@@ -288,7 +315,7 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
                     <span className="text-xs font-black text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2.5 py-1 rounded-xl border border-emerald-500/20">
                       <CheckCircle2 className="w-3.5 h-3.5" /> Connected
                     </span>
-                    {providerIds.length > 1 && (
+                    {providerIds.length > 1 && user && (
                       <button
                         disabled={busy === 'phone'}
                         onClick={() => handleUnlink('phone')}
@@ -413,10 +440,20 @@ export function AccountSecurityModal({ user, onClose, onNotice, onError }: Accou
 
         {/* Footer */}
         <div className="flex items-center justify-between pt-2 border-t border-white/10">
-          <div className="text-[11px] text-slate-400 font-mono">UID: {user.uid.slice(0, 10)}...</div>
+          <div className="flex flex-col gap-0.5">
+            <div className="text-[11px] text-slate-400 font-mono">UID: {displayUid.slice(0, 10)}...</div>
+            {isVerified && (
+              <div className="text-[10px] font-black text-sky-400">حساب تاییدشده</div>
+            )}
+          </div>
           <button
             onClick={() => {
-              logoutUser();
+              onClose();
+              if (onLogout) {
+                onLogout();
+              } else {
+                void logoutUser();
+              }
             }}
             className="px-3 py-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors"
           >

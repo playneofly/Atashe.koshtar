@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { FpsAudio } from '../game/audio';
+import { CfApiError, cfClaimDailyGift } from '../game/cfApi';
 import { formatCoinsFa, toFaDigits } from '../game/rules';
 import {
   canClaimDailyFreeSpin,
@@ -25,6 +26,7 @@ import {
   CARTOON_EMOTES,
   claimDailyGift,
   DEFAULT_PERKS_CONFIG,
+  getTehranDateKey,
   KILL_SOUND_OPTIONS,
   loadSubscriptionPerks,
   MVP_MUSIC_OPTIONS,
@@ -39,6 +41,7 @@ interface SubscriptionSettingsModalProps {
   daysLeft: number;
   profile: ProfileStats;
   audio?: FpsAudio | null;
+  isCfUser?: boolean;
   onCoinsChange?: (nextCoins: number) => void;
   onOpenGalaxyDraw?: () => void;
   onOpenProfileStats?: () => void;
@@ -50,6 +53,7 @@ export function SubscriptionSettingsModal({
   daysLeft,
   profile,
   audio,
+  isCfUser = false,
   onCoinsChange,
   onOpenGalaxyDraw,
   onOpenProfileStats,
@@ -57,6 +61,7 @@ export function SubscriptionSettingsModal({
 }: SubscriptionSettingsModalProps) {
   const [config, setConfig] = useState<SubscriptionPerksConfig>(() => loadSubscriptionPerks());
   const [giftResult, setGiftResult] = useState<{ ok: boolean; messageFa: string } | null>(null);
+  const [giftBusy, setGiftBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<'perks' | 'audio' | 'stats'>('perks');
 
   const updateSetting = <K extends keyof SubscriptionPerksConfig>(key: K, val: SubscriptionPerksConfig[K]) => {
@@ -64,7 +69,32 @@ export function SubscriptionSettingsModal({
     setConfig(updated);
   };
 
-  const handleClaimGift = () => {
+  const handleClaimGift = async () => {
+    if (giftBusy) return;
+    if (isCfUser) {
+      setGiftBusy(true);
+      try {
+        const res = await cfClaimDailyGift();
+        const updated = saveSubscriptionPerks({ lastDailyGiftDateKey: getTehranDateKey() });
+        setConfig(updated);
+        setGiftResult({ ok: true, messageFa: res.messageFa });
+        onCoinsChange?.(Math.max(0, Math.floor(Number(res.nextCoins) || 0)));
+        audio?.playStreak(3);
+      } catch (err) {
+        if (err instanceof CfApiError) {
+          if (err.code === 'already_claimed') {
+            setConfig(saveSubscriptionPerks({ lastDailyGiftDateKey: getTehranDateKey() }));
+          }
+          setGiftResult({ ok: false, messageFa: err.messageFa });
+        } else {
+          setGiftResult({ ok: false, messageFa: 'خطا در ارتباط با سرور برای دریافت هدیه روزانه.' });
+        }
+      } finally {
+        setGiftBusy(false);
+      }
+      return;
+    }
+
     const res = claimDailyGift(coins);
     setGiftResult({ ok: res.ok, messageFa: res.messageFa });
     if (res.ok) {
@@ -202,11 +232,11 @@ export function SubscriptionSettingsModal({
                 </div>
                 <button
                   type="button"
-                  disabled={!hasDailyGift}
-                  onClick={handleClaimGift}
+                  disabled={!hasDailyGift || giftBusy}
+                  onClick={() => void handleClaimGift()}
                   className="comic-btn px-3 py-1.5 rounded-xl bg-[#2ED573] hover:bg-[#26af5f] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-black cursor-pointer shrink-0"
                 >
-                  {hasDailyGift ? 'دریافت هدیه امروز' : 'امروز دریافت شده'}
+                  {giftBusy ? 'در حال دریافت...' : hasDailyGift ? 'دریافت هدیه امروز' : 'امروز دریافت شده'}
                 </button>
               </div>
 

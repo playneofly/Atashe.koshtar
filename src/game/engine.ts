@@ -7458,6 +7458,23 @@ export class FpsEngine {
         insRoll = -0.52 * env;
         insLift = 0.055 * env;
       }
+    } else if (isSaturnAwp) {
+      if (rig.saturnRingsGroup) {
+        const s = THREE.MathUtils.lerp(rig.saturnRingsGroup.scale.x, 1, Math.min(1, dt * 8));
+        rig.saturnRingsGroup.scale.setScalar(s);
+      }
+      if (rig.saturnPlanetsGroup) {
+        const s = THREE.MathUtils.lerp(rig.saturnPlanetsGroup.scale.x, 0.45, Math.min(1, dt * 8));
+        rig.saturnPlanetsGroup.scale.setScalar(s);
+      }
+      if (rig.saturnSunMesh) {
+        const s = THREE.MathUtils.lerp(rig.saturnSunMesh.scale.x, 0.35, Math.min(1, dt * 8));
+        rig.saturnSunMesh.scale.setScalar(s);
+      }
+      if (rig.saturnStarsGroup) {
+        const s = THREE.MathUtils.lerp(rig.saturnStarsGroup.scale.x, 1, Math.min(1, dt * 8));
+        rig.saturnStarsGroup.scale.setScalar(s);
+      }
     }
 
     // Dragon articulated lower jaw opens on shot, roar inspect, or molten-orb reload

@@ -68,6 +68,7 @@ export interface CfUserDataPayload {
 
 export interface CfUserDataRecord extends CfUserDataPayload {
   adminAdjustedAt: number | null;
+  subExpiresAtMs?: number | null;
   updatedAt: number;
 }
 
@@ -81,6 +82,71 @@ export interface CfSaveUserDataResponse {
   ok: true;
   updatedAt: number;
   adminAdjustedAt: number | null;
+  coins?: number;
+  cosmetics?: Record<string, unknown>;
+}
+
+export interface CfRedeemResponse {
+  ok: true;
+  reward: number;
+  nextCoins: number;
+  updatedAt: number;
+  messageFa: string;
+}
+
+export interface CfSubscriptionStatusResponse {
+  ok: true;
+  isSubscribed: boolean;
+  subExpiresAtMs: number | null;
+  daysLeft: number;
+}
+
+export interface CfPurchaseSubscriptionResponse {
+  ok: true;
+  nextCoins: number;
+  newExpiresAtMs: number;
+  messageFa: string;
+}
+
+export interface CfShopBuyResponse {
+  ok: true;
+  nextCoins: number;
+  cosmetics: Record<string, unknown>;
+  updatedAt: number;
+}
+
+export interface CfDrawSpinResponse {
+  ok: true;
+  chosenSkinId: string;
+  slotIndex: number;
+  pricePaid: number;
+  usedFreeSpin: boolean;
+  nextCoins: number;
+  cosmetics: Record<string, unknown>;
+  updatedAt: number;
+}
+
+export interface CfMissionClaimResponse {
+  ok: true;
+  reward: number;
+  nextCoins: number;
+  cosmetics: Record<string, unknown>;
+  updatedAt: number;
+}
+
+export interface CfDailyGiftResponse {
+  ok: true;
+  reward: number;
+  nextCoins: number;
+  updatedAt: number;
+  messageFa: string;
+}
+
+export interface CfMatchRewardResponse {
+  ok: true;
+  reward: number;
+  nextCoins: number;
+  updatedAt?: number;
 }
 
 export interface CfSmsQuotaResponse {
@@ -267,4 +333,64 @@ export async function cfConsumeSmsQuota(): Promise<CfSmsConsumeResponse> {
 
 export async function cfRefundSmsQuota(): Promise<CfSmsQuotaResponse> {
   return apiRequest<CfSmsQuotaResponse>('/api/quota/sms/refund', { method: 'POST' });
+}
+
+export async function cfRedeemPromoCode(code: string): Promise<CfRedeemResponse> {
+  return apiRequest<CfRedeemResponse>('/api/redeem', {
+    method: 'POST',
+    body: { code },
+  });
+}
+
+export async function cfGetSubscriptionStatus(): Promise<CfSubscriptionStatusResponse> {
+  return apiRequest<CfSubscriptionStatusResponse>('/api/subscription/status', {
+    method: 'GET',
+  });
+}
+
+export async function cfPurchaseSubscription(): Promise<CfPurchaseSubscriptionResponse> {
+  return apiRequest<CfPurchaseSubscriptionResponse>('/api/subscription/purchase', {
+    method: 'POST',
+  });
+}
+
+export async function cfShopBuy(params: {
+  kind: 'knife' | 'character' | 'skin';
+  itemId: string;
+  team?: 'blue' | 'red';
+}): Promise<CfShopBuyResponse> {
+  return apiRequest<CfShopBuyResponse>('/api/shop/buy', {
+    method: 'POST',
+    body: params,
+  });
+}
+
+export async function cfDrawSpin(params: {
+  pool: 'galaxy' | 'ember_dragon';
+  useFreeSpin?: boolean;
+}): Promise<CfDrawSpinResponse> {
+  return apiRequest<CfDrawSpinResponse>('/api/draw/spin', {
+    method: 'POST',
+    body: params,
+  });
+}
+
+export async function cfClaimMission(missionId: string): Promise<CfMissionClaimResponse> {
+  return apiRequest<CfMissionClaimResponse>('/api/rewards/mission-claim', {
+    method: 'POST',
+    body: { missionId },
+  });
+}
+
+export async function cfClaimDailyGift(): Promise<CfDailyGiftResponse> {
+  return apiRequest<CfDailyGiftResponse>('/api/rewards/daily-gift', {
+    method: 'POST',
+  });
+}
+
+export async function cfClaimMatchReward(won: boolean): Promise<CfMatchRewardResponse> {
+  return apiRequest<CfMatchRewardResponse>('/api/rewards/match', {
+    method: 'POST',
+    body: { won },
+  });
 }

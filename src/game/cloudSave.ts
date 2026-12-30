@@ -1,5 +1,13 @@
 import { AppAuthUser, reconcileCloudAndLocal, withTimeout } from './authHelpers';
-import { cfGetUserData, cfMe, cfSaveUserData, isCfUserUid } from './cfApi';
+import {
+  CfApiError,
+  cfGetSubscriptionStatus,
+  cfGetUserData,
+  cfMe,
+  cfRedeemPromoCode,
+  cfSaveUserData,
+  isCfUserUid,
+} from './cfApi';
 import { GAME_CONFIG } from './config';
 import { CosmeticSaveState, DailyMissionProgress, normalizePromoCode, sanitizeCosmeticState } from './cosmetics';
 import { getFirebaseDb } from './firebase';
@@ -419,7 +427,18 @@ export async function subscribeAccountStatus(params: {
               : null,
         });
         params.onVerifiedChange(me.user.isVerified === true);
-        params.onSubscriptionChange?.({ isSubscribed: false, subExpiresAtMs: null, daysLeft: 0 });
+        try {
+          const subRes = await cfGetSubscriptionStatus();
+          if (!cancelled) {
+            params.onSubscriptionChange?.({
+              isSubscribed: subRes.isSubscribed === true,
+              subExpiresAtMs: subRes.subExpiresAtMs ?? null,
+              daysLeft: Math.max(0, Math.floor(Number(subRes.daysLeft) || 0)),
+            });
+          }
+        } catch {
+          // ignore transient subscription polling errors
+        }
       } catch {
         // ignore transient polling errors
       }
@@ -577,7 +596,7 @@ export async function loadOrMigrateUserSave(
       updatedAt: reconciled.updatedAt,
       createdAt: !exists ? Date.now() : undefined,
       syncedCoins: reconciled.profile.coins,
-      knownAdminAdjustedAt: reconciled.adminAdjustedAt,
+      knownAdminAdjustedAt: reconciled.adminAdjustedAt ?? undefined,
     });
   }
 
@@ -586,7 +605,7 @@ export async function loadOrMigrateUserSave(
     cosmetics: reconciled.cosmetics,
     favoriteLoadoutId: reconciled.favoriteLoadoutId,
     updatedAt: reconciled.updatedAt,
-    adminAdjustedAt: reconciled.adminAdjustedAt,
+    adminAdjustedAt: reconciled.adminAdjustedAt ?? 0,
     migrated: reconciled.migrated,
     source: reconciled.source,
     shouldUpload: reconciled.shouldUpload,
@@ -731,13 +750,28 @@ export async function redeemPromoCodeOnline(params: {
   }
 
   if (isCfUser(params.user.uid)) {
-    return {
-      ok: false,
-      reward: 0,
-      nextCoins: params.currentCoins,
-      updatedAt: 0,
-      messageFa: 'استفاده از کد هدیه روی سرور جدید به‌زودی فعال می‌شود.',
-    };
+    try {
+      const res = await cfRedeemPromoCode(trimmed);
+      return {
+        ok: true,
+        reward: Math.max(0, Math.floor(Number(res.reward) || 0)),
+        nextCoins: Math.max(0, Math.floor(Number(res.nextCoins) || 0)),
+        updatedAt: typeof res.updatedAt === 'number' ? res.updatedAt : Date.now(),
+        messageFa: res.messageFa || 'کد هدیه با موفقیت اعمال شد!',
+      };
+    } catch (err) {
+      const messageFa =
+        err instanceof CfApiError
+          ? err.messageFa
+          : 'خطا در بررسی کد هدیه روی سرور. لطفاً دوباره تلاش کنید.';
+      return {
+        ok: false,
+        reward: 0,
+        nextCoins: params.currentCoins,
+        updatedAt: 0,
+        messageFa,
+      };
+    }
   }
 
   const normalizedCode = normalizePromoCode(trimmed);

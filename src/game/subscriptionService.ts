@@ -1,4 +1,10 @@
 import { withTimeout } from './authHelpers';
+import {
+  CfApiError,
+  cfGetSubscriptionStatus,
+  cfPurchaseSubscription,
+  isCfUserUid,
+} from './cfApi';
 import { GAME_CONFIG } from './config';
 import { getFirebaseDb } from './firebase';
 
@@ -14,6 +20,19 @@ export function calculateDaysLeft(expiresAtMs: number | null, nowMs = Date.now()
 }
 
 export async function readSubscriptionStatus(uid: string): Promise<SubscriptionStatusInfo> {
+  if (isCfUserUid(uid)) {
+    try {
+      const res = await cfGetSubscriptionStatus();
+      return {
+        isSubscribed: res.isSubscribed === true,
+        subExpiresAtMs: res.subExpiresAtMs ?? null,
+        daysLeft: Math.max(0, Math.floor(Number(res.daysLeft) || 0)),
+      };
+    } catch {
+      return { isSubscribed: false, subExpiresAtMs: null, daysLeft: 0 };
+    }
+  }
+
   try {
     const [db, fsMod] = await Promise.all([
       withTimeout(getFirebaseDb(), GAME_CONFIG.authTimeoutMs, 'db-init-sub-status'),
@@ -102,6 +121,35 @@ export async function purchaseAtashiVizhehSubscription(params: {
       messageFa: `موجودی پوکه شما کافی نیست! (نیاز به ${COST.toLocaleString('en-US')} پوکه)`,
       errorCode: 'insufficient-coins',
     };
+  }
+
+  if (isCfUserUid(params.user.uid)) {
+    try {
+      const res = await cfPurchaseSubscription();
+      return {
+        ok: true,
+        nextCoins: Math.max(0, Math.floor(Number(res.nextCoins) || 0)),
+        newExpiresAtMs: Number(res.newExpiresAtMs) || 0,
+        messageFa: res.messageFa || 'اشتراک ۳۰ روزه «آتشی ویژه» با موفقیت فعال شد!',
+      };
+    } catch (err) {
+      if (err instanceof CfApiError) {
+        return {
+          ok: false,
+          nextCoins: params.currentCoins,
+          newExpiresAtMs: 0,
+          messageFa: err.messageFa,
+          errorCode: err.code,
+        };
+      }
+      return {
+        ok: false,
+        nextCoins: params.currentCoins,
+        newExpiresAtMs: 0,
+        messageFa: 'خطا در خرید اشتراک روی سرور. لطفاً دوباره تلاش کنید.',
+        errorCode: 'unknown',
+      };
+    }
   }
 
   // 12-second overall timeout wrapping dynamic imports, network, and transaction

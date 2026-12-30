@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, FastForward, Flame, Info, Layers, X } from 'lucide-react';
 import { getItem } from '../game/arsenal';
+import { CfApiError, cfDrawSpin } from '../game/cfApi';
 import {
   CHARACTER_MAP,
   CosmeticSaveState,
@@ -12,6 +13,7 @@ import {
   getRemainingEmberDragonPool,
   KNIFE_MAP,
   performEmberDragonDrawSpin,
+  sanitizeCosmeticState,
   SKIN_MAP,
   SkinTier,
   TIER_META,
@@ -29,6 +31,7 @@ interface EmberDragonModalProps {
   coins: number;
   cosmetics: CosmeticSaveState;
   isSubscribed?: boolean;
+  isCfUser?: boolean;
   onSpinComplete: (nextState: CosmeticSaveState, nextCoins: number) => void;
   onEquipWonSkin: (skin: CosmeticSkinDef) => void;
   onOpenInventory?: () => void;
@@ -42,6 +45,7 @@ export function EmberDragonModal({
   coins,
   cosmetics,
   isSubscribed = false,
+  isCfUser = false,
   onSpinComplete,
   onEquipWonSkin,
   onOpenInventory,
@@ -141,33 +145,80 @@ export function EmberDragonModal({
     );
   };
 
-  const handleSpin = () => {
+  const handleSpin = async () => {
     // Hard double-tap guard
     if (spinningRef.current || spinning || allCollected || spinCost === null) return;
     setErrorMsg(null);
     setRevealedSkin(null);
 
-    const res = performEmberDragonDrawSpin(cosmetics, coins, Math.random(), hasFreeSpin);
-    if (!res.ok || !res.wonSlot || !res.wonSkin) {
-      setErrorMsg(res.reasonFa ?? 'پوکه کافی نیست!');
-      return;
+    let wonSkin: CosmeticSkinDef | undefined;
+    let winnerSlot: number;
+    let nextState: CosmeticSaveState;
+    let nextCoins: number;
+    let usedFreeSpin = false;
+
+    if (isCfUser) {
+      spinningRef.current = true;
+      setSpinning(true);
+      try {
+        const apiRes = await cfDrawSpin({ pool: 'ember_dragon', useFreeSpin: hasFreeSpin });
+        wonSkin = SKIN_MAP[apiRes.chosenSkinId];
+        if (!wonSkin) {
+          setErrorMsg('پاسخ گردونه نامعتبر بود. لطفاً دوباره تلاش کنید.');
+          setSpinning(false);
+          spinningRef.current = false;
+          return;
+        }
+        winnerSlot = apiRes.slotIndex;
+        nextState = sanitizeCosmeticState({
+          ...cosmetics,
+          ...(apiRes.cosmetics as Partial<CosmeticSaveState>),
+          missions: cosmetics.missions,
+          missionDayKey: cosmetics.missionDayKey,
+        });
+        nextCoins = Math.max(0, Math.floor(Number(apiRes.nextCoins) || 0));
+        usedFreeSpin = apiRes.usedFreeSpin === true;
+      } catch (err) {
+        if (err instanceof CfApiError) {
+          if (err.code === 'free_spin_used') {
+            recordFreeSpinClaimed();
+            setFreeSpinUsedLocal(true);
+          }
+          setErrorMsg(err.messageFa);
+        } else {
+          setErrorMsg('خطا در ارتباط با سرور گردونه.');
+        }
+        setSpinning(false);
+        spinningRef.current = false;
+        return;
+      }
+    } else {
+      const res = performEmberDragonDrawSpin(cosmetics, coins, Math.random(), hasFreeSpin);
+      if (!res.ok || !res.wonSlot || !res.wonSkin) {
+        setErrorMsg(res.reasonFa ?? 'پوکه کافی نیست!');
+        return;
+      }
+      wonSkin = res.wonSkin;
+      winnerSlot = res.wonSlot.slotIndex;
+      nextState = res.nextState;
+      nextCoins = res.nextCoins;
+      usedFreeSpin = hasFreeSpin;
+      spinningRef.current = true;
+      setSpinning(true);
     }
-    if (hasFreeSpin) {
+
+    if (usedFreeSpin) {
       recordFreeSpinClaimed();
       setFreeSpinUsedLocal(true);
     }
 
-    const wonSkin = res.wonSkin;
-    const winnerSlot = res.wonSlot.slotIndex;
     const poolSlots = remaining.map((s) => s.slotIndex);
 
     // Refresh-safe commit: persist & sync spin result immediately before animation runs
     // so a refresh mid-spin never loses coins or duplicates rewards.
-    onSpinComplete(res.nextState, res.nextCoins);
+    onSpinComplete(nextState, nextCoins);
 
-    spinningRef.current = true;
     pendingWinRef.current = { skin: wonSkin, slotIndex: winnerSlot };
-    setSpinning(true);
 
     const totalSteps = poolSlots.length === 1 ? 1 : Math.min(20, poolSlots.length * 2 + 6);
     let step = 0;
@@ -175,7 +226,7 @@ export function EmberDragonModal({
     const runStep = () => {
       if (!pendingWinRef.current) return;
       if (step >= totalSteps) {
-        finishSpinReveal(wonSkin, winnerSlot);
+        finishSpinReveal(wonSkin!, winnerSlot);
         return;
       }
 
