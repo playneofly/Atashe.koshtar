@@ -1,16 +1,13 @@
-import { ARSENAL_MAP, GrenadeKind } from './arsenal';
+import { ARSENAL_MAP } from './arsenal';
 import { hasLineOfSight } from './rules';
-import { BotDifficulty, SolidBox, TeamId, WaypointNode } from './types';
-
-export type BotPersonality = 'rusher' | 'sniper' | 'support';
+import { BotDifficulty, BotPersonality, GrenadeKind, SolidBox, TeamId, WaypointNode } from './types';
 
 export type BotAiState =
   | 'patrol'
-  | 'search'
   | 'engage'
   | 'take_cover'
   | 'flank'
-  | 'retreat'
+  | 'search'
   | 'defuse'
   | 'plant'
   | 'pickup_bomb';
@@ -129,19 +126,17 @@ export interface DifficultyConfig {
   id: BotDifficulty;
   reactionMinMs: number;
   reactionMaxMs: number;
-  fovRad: number;
-  hearMult: number;
-  aimTurnSpeed: number;
-  trackingErrorRad: number;
   hitChanceClose: number;
   hitChanceFar: number;
-  headshotProb: number;
+  headshotChance: number;
   burstMin: number;
   burstMax: number;
   burstPauseSec: number;
-  moveSpeedMult: number;
+  fovRad: number;
+  hearMult: number;
+  trackingErrorRad: number;
   grenadeChance: number;
-  useCoverProb: number;
+  moveSpeedMult: number;
   buyAwpAllowed: boolean;
 }
 
@@ -156,78 +151,70 @@ export interface DifficultyTuning {
 export const BOT_DIFFICULTY_CONFIG: Record<BotDifficulty, DifficultyConfig> = {
   easy: {
     id: 'easy',
-    reactionMinMs: 470,
-    reactionMaxMs: 600,
-    fovRad: Math.PI * 0.52,
-    hearMult: 0.7,
-    aimTurnSpeed: 4.5,
-    trackingErrorRad: 0.14,
-    hitChanceClose: 0.28,
-    hitChanceFar: 0.14,
-    headshotProb: 0.05,
+    reactionMinMs: 520,
+    reactionMaxMs: 900,
+    hitChanceClose: 0.42,
+    hitChanceFar: 0.16,
+    headshotChance: 0.08,
     burstMin: 2,
-    burstMax: 3,
-    burstPauseSec: 0.75,
-    moveSpeedMult: 0.9,
-    grenadeChance: 0.08,
-    useCoverProb: 0.35,
+    burstMax: 4,
+    burstPauseSec: 0.68,
+    fovRad: (100 * Math.PI) / 180,
+    hearMult: 0.62,
+    trackingErrorRad: 0.095,
+    grenadeChance: 0.14,
+    moveSpeedMult: 0.88,
     buyAwpAllowed: false,
   },
   medium: {
     id: 'medium',
-    reactionMinMs: 340,
-    reactionMaxMs: 460,
-    fovRad: Math.PI * 0.62,
-    hearMult: 1.0,
-    aimTurnSpeed: 6.4,
-    trackingErrorRad: 0.085,
-    hitChanceClose: 0.42,
-    hitChanceFar: 0.24,
-    headshotProb: 0.11,
-    burstMin: 2,
-    burstMax: 4,
-    burstPauseSec: 0.52,
-    moveSpeedMult: 1.0,
-    grenadeChance: 0.22,
-    useCoverProb: 0.6,
-    buyAwpAllowed: false,
+    reactionMinMs: 310,
+    reactionMaxMs: 560,
+    hitChanceClose: 0.58,
+    hitChanceFar: 0.28,
+    headshotChance: 0.16,
+    burstMin: 3,
+    burstMax: 5,
+    burstPauseSec: 0.46,
+    fovRad: (118 * Math.PI) / 180,
+    hearMult: 0.86,
+    trackingErrorRad: 0.056,
+    grenadeChance: 0.32,
+    moveSpeedMult: 0.96,
+    buyAwpAllowed: true,
   },
   hard: {
     id: 'hard',
-    reactionMinMs: 240,
+    reactionMinMs: 185,
     reactionMaxMs: 340,
-    fovRad: Math.PI * 0.72,
-    hearMult: 1.25,
-    aimTurnSpeed: 8.6,
-    trackingErrorRad: 0.048,
-    hitChanceClose: 0.58,
-    hitChanceFar: 0.36,
-    headshotProb: 0.2,
+    hitChanceClose: 0.74,
+    hitChanceFar: 0.44,
+    headshotChance: 0.26,
     burstMin: 3,
-    burstMax: 5,
-    burstPauseSec: 0.38,
-    moveSpeedMult: 1.08,
-    grenadeChance: 0.38,
-    useCoverProb: 0.82,
+    burstMax: 6,
+    burstPauseSec: 0.32,
+    fovRad: (132 * Math.PI) / 180,
+    hearMult: 1.05,
+    trackingErrorRad: 0.032,
+    grenadeChance: 0.52,
+    moveSpeedMult: 1.02,
     buyAwpAllowed: true,
   },
   pro: {
     id: 'pro',
-    reactionMinMs: 200,
-    reactionMaxMs: 260,
-    fovRad: Math.PI * 0.8,
-    hearMult: 1.45,
-    aimTurnSpeed: 11.2,
-    trackingErrorRad: 0.025,
-    hitChanceClose: 0.72,
-    hitChanceFar: 0.48,
-    headshotProb: 0.31,
-    burstMin: 3,
-    burstMax: 5,
-    burstPauseSec: 0.26,
-    moveSpeedMult: 1.14,
-    grenadeChance: 0.55,
-    useCoverProb: 0.94,
+    reactionMinMs: 110,
+    reactionMaxMs: 220,
+    hitChanceClose: 0.86,
+    hitChanceFar: 0.6,
+    headshotChance: 0.38,
+    burstMin: 4,
+    burstMax: 7,
+    burstPauseSec: 0.22,
+    fovRad: (146 * Math.PI) / 180,
+    hearMult: 1.24,
+    trackingErrorRad: 0.017,
+    grenadeChance: 0.68,
+    moveSpeedMult: 1.07,
     buyAwpAllowed: true,
   },
 };
@@ -302,8 +289,8 @@ export function normalizeAngle(a: number): number {
 }
 
 /**
- * Checks whether a target position lies inside the bot's forward vision cone (-Z forward).
- * Targets extremely close (< 2.8m) are always sensed peripherally.
+ * Returns true if the target point lies within the bot's forward vision cone.
+ * Yaw 0 faces -Z; positive yaw turns counter-clockwise.
  */
 export function isInVisionCone(
   botX: number,
@@ -316,7 +303,7 @@ export function isInVisionCone(
   const dx = targetX - botX;
   const dz = targetZ - botZ;
   const dist = Math.hypot(dx, dz);
-  if (dist < 2.8) return true;
+  if (dist < 2.6) return true; // close peripheral awareness
   const angleToTarget = Math.atan2(-dx, -dz);
   const diff = Math.abs(normalizeAngle(angleToTarget - botYaw));
   return diff <= fovRad * 0.5;
@@ -470,11 +457,12 @@ export function updateIntelMemory(mem: IntelMemory, dt: number, maxAgeSec = 6.5)
 export function nearestWaypointId(waypoints: WaypointNode[], x: number, y: number, z: number): number {
   if (waypoints.length === 0) return 0;
   let bestId = waypoints[0].id;
-  let bestDist = Infinity;
-  for (const wp of waypoints) {
+  let bestD = Infinity;
+  for (let i = 0; i < waypoints.length; i++) {
+    const wp = waypoints[i];
     const d = Math.hypot(wp.x - x, (wp.y - y) * 1.4, wp.z - z);
-    if (d < bestDist) {
-      bestDist = d;
+    if (d < bestD) {
+      bestD = d;
       bestId = wp.id;
     }
   }
@@ -482,28 +470,30 @@ export function nearestWaypointId(waypoints: WaypointNode[], x: number, y: numbe
 }
 
 /**
- * Checks whether a horizontal bot cylinder can traverse straight from (x1, y1, z1)
- * to (x2, y2, z2) without intersecting blocking solids.
+ * Checks whether a straight horizontal segment from (ax, az) to (bx, bz)
+ * stays clear of solid obstacles with capsule wall clearance.
+ *
+ * Signature matches `src/game/engine.ts` call sites:
+ * `isSegmentClear(ax, az, bx, bz, y, radius, solids)`
  */
 export function isSegmentClear(
-  x1: number,
-  y1: number,
-  z1: number,
-  x2: number,
-  y2: number,
-  z2: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  y: number,
+  radius: number,
   solids: SolidBox[],
-  radius = 0.48,
 ): boolean {
-  const dist = Math.hypot(x2 - x1, z2 - z1);
+  if (!Array.isArray(solids) || solids.length === 0) return true;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const dist = Math.hypot(dx, dz);
   if (dist < 0.05) return true;
-  const steps = Math.max(2, Math.ceil(dist / 0.65));
+  const steps = Math.max(2, Math.ceil(dist / Math.max(0.45, radius * 0.85)));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
-    const x = x1 + (x2 - x1) * t;
-    const y = y1 + (y2 - y1) * t;
-    const z = z1 + (z2 - z1) * t;
-    if (isPointBlockedBySolids(x, y, z, radius, solids).blocked) {
+    if (isPointBlockedBySolids(ax + dx * t, y, az + dz * t, radius, solids).blocked) {
       return false;
     }
   }
@@ -550,15 +540,17 @@ export function findWaypointPath(
     }
     if (current === goalId) {
       const path: number[] = [current];
-      let c = current;
-      while (cameFrom.has(c)) {
-        c = cameFrom.get(c)!;
+      let c: number | undefined = cameFrom.get(current);
+      while (c !== undefined) {
         path.unshift(c);
+        c = cameFrom.get(c);
       }
       return path;
     }
+
     open.delete(current);
-    const curNode = byId.get(current)!;
+    const curNode = byId.get(current);
+    if (!curNode) break;
     const curG = gScore.get(current) ?? Infinity;
 
     for (const nId of curNode.neighbors) {
@@ -566,16 +558,16 @@ export function findWaypointPath(
       if (!neighbor) continue;
       const dy = Math.abs(neighbor.y - curNode.y);
       let stepCost = Math.hypot(neighbor.x - curNode.x, dy * 1.4, neighbor.z - curNode.z);
-      if (solids && solids.length > 0) {
+      if (Array.isArray(solids) && solids.length > 0) {
+        const midY = (curNode.y + neighbor.y) * 0.5;
         const clear = isSegmentClear(
           curNode.x,
-          curNode.y,
           curNode.z,
           neighbor.x,
-          neighbor.y,
           neighbor.z,
-          solids,
+          midY,
           0.42,
+          solids,
         );
         if (!clear) stepCost += 18;
       }
@@ -592,165 +584,142 @@ export function findWaypointPath(
 }
 
 /**
- * Greedy string-pulling path smoother: removes redundant intermediate waypoints
- * whenever a clear straight segment connects non-adjacent nodes on the same level.
+ * Smooths an A* waypoint path by skipping redundant intermediate nodes when
+ * a clear straight line with full wall clearance exists.
+ *
+ * Signature matches `src/game/engine.ts` call sites:
+ * `smoothWaypointPath(waypoints, pathIds, botY, solids, clearanceRadius)`
  */
 export function smoothWaypointPath(
   waypoints: WaypointNode[],
   pathIds: number[],
+  botY: number,
   solids: SolidBox[],
-  radius = 0.48,
+  clearanceRadius = 0.56,
 ): number[] {
-  if (pathIds.length <= 2) return [...pathIds];
+  if (pathIds.length <= 2) return pathIds;
+  if (!Array.isArray(solids) || solids.length === 0) return pathIds;
   const byId = new Map<number, WaypointNode>();
   for (const wp of waypoints) byId.set(wp.id, wp);
 
-  const result: number[] = [pathIds[0]];
+  const out: number[] = [pathIds[0]];
   let anchorIdx = 0;
-
   while (anchorIdx < pathIds.length - 1) {
     const anchor = byId.get(pathIds[anchorIdx]);
-    if (!anchor) {
-      anchorIdx += 1;
-      continue;
-    }
+    if (!anchor) break;
     let furthest = anchorIdx + 1;
-    for (let i = pathIds.length - 1; i > anchorIdx + 1; i--) {
-      const target = byId.get(pathIds[i]);
-      if (!target) continue;
-      // Do not skip across major elevation changes (ramps/stairs/ledges)
-      if (Math.abs(target.y - anchor.y) > 0.85) continue;
-      if (isSegmentClear(anchor.x, anchor.y, anchor.z, target.x, target.y, target.z, solids, radius)) {
-        furthest = i;
+    for (let j = pathIds.length - 1; j > anchorIdx + 1; j--) {
+      const cand = byId.get(pathIds[j]);
+      if (!cand) continue;
+      // Don't skip vertical floor changes (ramps/stairs/bridges)
+      if (Math.abs(cand.y - anchor.y) > 0.65) continue;
+      if (isSegmentClear(anchor.x, anchor.z, cand.x, cand.z, botY, clearanceRadius, solids)) {
+        furthest = j;
         break;
       }
     }
-    result.push(pathIds[furthest]);
+    out.push(pathIds[furthest]);
     anchorIdx = furthest;
   }
-  return result;
+  return out;
 }
 
 /**
- * 2D A* navigation-grid fallback for escaping tight corners or navigating around
- * dynamic obstacles off the primary waypoint graph. Respects vertical floor
- * height so ground slabs and overhead ceilings do not block bots.
+ * Lightweight 2D A* navigation-grid fallback for escaping corners or routing
+ * around arbitrary obstacles when waypoint links are blocked.
+ *
+ * Signature matches `src/game/engine.ts` call sites:
+ * `findGridPathFallback(startX, startZ, goalX, goalZ, y, solids, halfSize, cellSize, clearance)`
  */
 export function findGridPathFallback(
   startX: number,
-  startY: number,
   startZ: number,
   goalX: number,
-  goalY: number,
   goalZ: number,
+  y: number,
   solids: SolidBox[],
   halfSize: number,
   cellSize = 2.0,
+  clearance = 0.58,
 ): { x: number; z: number }[] {
-  const limit = Math.max(4, halfSize - 1.2);
-  const toCell = (v: number) => Math.round(v / cellSize);
-  const toWorld = (c: number) => c * cellSize;
+  if (!Array.isArray(solids)) return [{ x: goalX, z: goalZ }];
+  const limit = halfSize - 1.2;
+  const cols = Math.max(4, Math.floor((limit * 2) / cellSize));
+  const toGrid = (v: number) => Math.max(0, Math.min(cols - 1, Math.round((v + limit) / cellSize)));
+  const toWorld = (g: number) => -limit + g * cellSize;
+  const key = (gx: number, gz: number) => `${gx},${gz}`;
 
-  const sCx = toCell(Math.max(-limit, Math.min(limit, startX)));
-  const sCz = toCell(Math.max(-limit, Math.min(limit, startZ)));
-  const gCx = toCell(Math.max(-limit, Math.min(limit, goalX)));
-  const gCz = toCell(Math.max(-limit, Math.min(limit, goalZ)));
+  const sx = toGrid(startX);
+  const sz = toGrid(startZ);
+  const ex = toGrid(goalX);
+  const ez = toGrid(goalZ);
+  if (sx === ex && sz === ez) return [{ x: goalX, z: goalZ }];
 
-  if (sCx === gCx && sCz === gCz) return [{ x: goalX, z: goalZ }];
-
-  const key = (cx: number, cz: number) => `${cx},${cz}`;
+  const open: number[] = [sx + sz * cols];
+  const openSet = new Set<number>(open);
+  const cameFrom = new Map<number, number>();
+  const gScore = new Map<number, number>([[sx + sz * cols, 0]]);
+  const fScore = new Map<number, number>([[sx + sz * cols, Math.hypot(ex - sx, ez - sz)]]);
   const blockedCache = new Map<string, boolean>();
-  const sampleY = (startY + goalY) * 0.5;
-  const isBlocked = (cx: number, cz: number) => {
-    const wx = toWorld(cx);
-    const wz = toWorld(cz);
-    if (Math.abs(wx) > limit || Math.abs(wz) > limit) return true;
-    const k = key(cx, cz);
+  const isBlockedCell = (gx: number, gz: number) => {
+    if (gx === sx && gz === sz) return false;
+    if (gx === ex && gz === ez) return false;
+    const k = key(gx, gz);
     const cached = blockedCache.get(k);
     if (cached !== undefined) return cached;
-    const b = isPointBlockedBySolids(wx, sampleY, wz, 0.45, solids).blocked;
+    const b = isPointBlockedBySolids(toWorld(gx), y, toWorld(gz), clearance, solids).blocked;
     blockedCache.set(k, b);
     return b;
   };
 
-  const open = new Map<string, { cx: number; cz: number; f: number }>();
-  const cameFrom = new Map<string, string>();
-  const gScore = new Map<string, number>();
-
-  const sKey = key(sCx, sCz);
-  const gKey = key(gCx, gCz);
-  const h = (cx: number, cz: number) => Math.hypot(cx - gCx, cz - gCz);
-
-  gScore.set(sKey, 0);
-  open.set(sKey, { cx: sCx, cz: sCz, f: h(sCx, sCz) });
-
-  const dirs = [
-    [1, 0, 1],
-    [-1, 0, 1],
-    [0, 1, 1],
-    [0, -1, 1],
-    [1, 1, 1.414],
-    [1, -1, 1.414],
-    [-1, 1, 1.414],
-    [-1, -1, 1.414],
+  const dirs: [number, number, number][] = [
+    [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+    [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414],
   ];
 
-  let guard = 0;
-  let bestKey = sKey;
-  let bestH = h(sCx, sCz);
-
-  while (open.size > 0 && guard++ < 700) {
-    let curKey = '';
-    let curNode: { cx: number; cz: number; f: number } | null = null;
-    for (const [k, n] of open) {
-      if (!curNode || n.f < curNode.f) {
-        curKey = k;
-        curNode = n;
+  let iter = 0;
+  const goalIdx = ex + ez * cols;
+  while (open.length > 0 && iter++ < 260) {
+    let bestI = 0;
+    let bestF = fScore.get(open[0]) ?? Infinity;
+    for (let i = 1; i < open.length; i++) {
+      const f = fScore.get(open[i]) ?? Infinity;
+      if (f < bestF) { bestF = f; bestI = i; }
+    }
+    const cur = open.splice(bestI, 1)[0];
+    openSet.delete(cur);
+    if (cur === goalIdx) {
+      const pts: { x: number; z: number }[] = [];
+      let c: number | undefined = cur;
+      while (c !== undefined && c !== sx + sz * cols) {
+        const cx = c % cols;
+        const cz = Math.floor(c / cols);
+        pts.unshift({ x: toWorld(cx), z: toWorld(cz) });
+        c = cameFrom.get(c);
       }
+      return pts;
     }
-    if (!curNode) break;
-    if (curKey === gKey) {
-      bestKey = curKey;
-      break;
-    }
-
-    open.delete(curKey);
-    const curH = h(curNode.cx, curNode.cz);
-    if (curH < bestH) {
-      bestH = curH;
-      bestKey = curKey;
-    }
-    const curG = gScore.get(curKey) ?? Infinity;
-
+    const cx = cur % cols;
+    const cz = Math.floor(cur / cols);
+    const cg = gScore.get(cur) ?? Infinity;
     for (const [dx, dz, cost] of dirs) {
-      const nx = curNode.cx + dx;
-      const nz = curNode.cz + dz;
-      const nKey = key(nx, nz);
-      if (nKey !== gKey && isBlocked(nx, nz)) continue;
-      // Prevent corner cutting on diagonal steps
-      if (dx !== 0 && dz !== 0 && (isBlocked(curNode.cx + dx, curNode.cz) || isBlocked(curNode.cx, curNode.cz + dz))) {
-        continue;
-      }
-      const tentativeG = curG + cost;
-      if (tentativeG < (gScore.get(nKey) ?? Infinity)) {
-        cameFrom.set(nKey, curKey);
-        gScore.set(nKey, tentativeG);
-        open.set(nKey, { cx: nx, cz: nz, f: tentativeG + h(nx, nz) });
+      const nx = cx + dx;
+      const nz = cz + dz;
+      if (nx < 0 || nx >= cols || nz < 0 || nz >= cols) continue;
+      if (isBlockedCell(nx, nz)) continue;
+      // Avoid corner-cutting diagonals
+      if (dx !== 0 && dz !== 0 && (isBlockedCell(cx + dx, cz) || isBlockedCell(cx, cz + dz))) continue;
+      const nIdx = nx + nz * cols;
+      const tentG = cg + cost;
+      if (tentG < (gScore.get(nIdx) ?? Infinity)) {
+        cameFrom.set(nIdx, cur);
+        gScore.set(nIdx, tentG);
+        fScore.set(nIdx, tentG + Math.hypot(ex - nx, ez - nz));
+        if (!openSet.has(nIdx)) { open.push(nIdx); openSet.add(nIdx); }
       }
     }
   }
-
-  const out: { x: number; z: number }[] = [];
-  let trace: string | undefined = bestKey;
-  while (trace && trace !== sKey) {
-    const [cxStr, czStr] = trace.split(',');
-    out.unshift({ x: toWorld(Number(cxStr)), z: toWorld(Number(czStr)) });
-    trace = cameFrom.get(trace);
-  }
-  if (bestKey === gKey && out.length > 0) {
-    out[out.length - 1] = { x: goalX, z: goalZ };
-  }
-  return out;
+  return [];
 }
 
 /**
@@ -761,20 +730,17 @@ export function assignTeamLaneWaypoint(
   waypoints: WaypointNode[],
   team: TeamId,
   slotIndex: number,
-  totalSlots: number,
+  teamSize: number,
 ): number {
   if (waypoints.length === 0) return 0;
-  const sortedByX = [...waypoints].sort((a, b) => a.x - b.x);
-  const minX = sortedByX[0].x;
-  const maxX = sortedByX[sortedByX.length - 1].x;
-  const laneFrac = totalSlots <= 1 ? 0.5 : slotIndex / (totalSlots - 1);
-  const desiredX = minX + (maxX - minX) * (0.12 + laneFrac * 0.76);
-  const desiredZ = team === 'blue' ? -4 : 4;
-
+  const targetZ = team === 'blue' ? -10 : 10;
+  const ratio = teamSize <= 1 ? 0.5 : slotIndex / (teamSize - 1);
+  const desiredX = (ratio - 0.5) * 28;
   let bestId = waypoints[0].id;
   let bestScore = Infinity;
-  for (const wp of waypoints) {
-    const score = Math.abs(wp.x - desiredX) * 1.3 + Math.abs(wp.z - desiredZ) * 0.65;
+  for (let i = 0; i < waypoints.length; i++) {
+    const wp = waypoints[i];
+    const score = Math.hypot(wp.x - desiredX, wp.z - targetZ);
     if (score < bestScore) {
       bestScore = score;
       bestId = wp.id;
@@ -1300,6 +1266,7 @@ export function pickCoverSpot(
   solids: SolidBox[],
   halfSize: number,
 ): { x: number; z: number } | null {
+  if (!Array.isArray(solids) || solids.length === 0) return null;
   let bestSpot: { x: number; z: number } | null = null;
   let bestScore = Infinity;
   const limit = halfSize - 1.6;
@@ -1309,27 +1276,25 @@ export function pickCoverSpot(
     const cx = (s.minX + s.maxX) * 0.5;
     const cz = (s.minZ + s.maxZ) * 0.5;
     const distFromBot = Math.hypot(cx - botX, cz - botZ);
-    if (distFromBot > 16 || distFromBot < 0.8) continue;
+    if (distFromBot > 14 || distFromBot < 0.8) continue;
 
-    // Push spot directly away from threat behind the box footprint
-    const tx = cx - threatX;
-    const tz = cz - threatZ;
-    const tLen = Math.hypot(tx, tz) || 1;
-    const ux = tx / tLen;
-    const uz = tz / tLen;
+    // Direction away from threat
+    const dx = cx - threatX;
+    const dz = cz - threatZ;
+    const dLen = Math.hypot(dx, dz) || 1;
     const halfW = (s.maxX - s.minX) * 0.5;
     const halfD = (s.maxZ - s.minZ) * 0.5;
-    const offset = Math.max(halfW, halfD) + 1.05;
-    const sx = Math.max(-limit, Math.min(limit, cx + ux * offset));
-    const sz = Math.max(-limit, Math.min(limit, cz + uz * offset));
+    const pad = Math.max(halfW, halfD) + 1.15;
 
-    if (hasLineOfSight(sx, botY + 1.25, sz, threatX, botY + 1.25, threatZ, solids)) continue;
-    const distMove = Math.hypot(sx - botX, sz - botZ);
-    const threatDist = Math.hypot(sx - threatX, sz - threatZ);
-    const score = distMove - Math.min(threatDist, 18) * 0.25;
-    if (score < bestScore) {
-      bestScore = score;
-      bestSpot = { x: sx, z: sz };
+    const candX = Math.max(-limit, Math.min(limit, cx + (dx / dLen) * pad));
+    const candZ = Math.max(-limit, Math.min(limit, cz + (dz / dLen) * pad));
+    const blocked = !hasLineOfSight(candX, botY + 1.3, candZ, threatX, botY + 1.25, threatZ, solids);
+    if (!blocked) continue;
+
+    const moveDist = Math.hypot(candX - botX, candZ - botZ);
+    if (moveDist < bestScore) {
+      bestScore = moveDist;
+      bestSpot = { x: candX, z: candZ };
     }
   }
   return bestSpot;
@@ -1348,6 +1313,7 @@ export function pickAngleHoldSpot(
   solids: SolidBox[],
   halfSize: number,
 ): { x: number; z: number; aimYaw: number } | null {
+  if (!Array.isArray(solids) || solids.length === 0) return null;
   let best: { x: number; z: number; aimYaw: number } | null = null;
   let bestScore = Infinity;
   const limit = halfSize - 1.6;
@@ -1399,22 +1365,17 @@ export function pickFlankWaypoint(
   if (waypoints.length === 0) return 0;
   const tx = threatX - botX;
   const tz = threatZ - botZ;
-  const tLen = Math.hypot(tx, tz) || 1;
-  // Perpendicular vector
-  const px = -tz / tLen;
-  const pz = tx / tLen;
+  const len = Math.hypot(tx, tz) || 1;
+  const perpX = -tz / len;
+  const perpZ = tx / len;
+  const desiredX = (botX + threatX) * 0.5 + perpX * 14;
+  const desiredZ = (botZ + threatZ) * 0.5 + perpZ * 14;
 
   let bestId = waypoints[0].id;
-  let bestScore = -Infinity;
+  let bestScore = Infinity;
   for (const wp of waypoints) {
-    const wx = wp.x - botX;
-    const wz = wp.z - botZ;
-    const dBot = Math.hypot(wx, wz);
-    const dThreat = Math.hypot(wp.x - threatX, wp.z - threatZ);
-    if (dBot < 3 || dThreat < 5 || dThreat > 28) continue;
-    const lateral = Math.abs((wx * px + wz * pz) / (dBot || 1));
-    const score = lateral * 12 - Math.abs(dThreat - 14) * 0.45 - dBot * 0.15;
-    if (score > bestScore) {
+    const score = Math.hypot(wp.x - desiredX, wp.z - desiredZ);
+    if (score < bestScore) {
       bestScore = score;
       bestId = wp.id;
     }
@@ -1422,16 +1383,16 @@ export function pickFlankWaypoint(
   return bestId;
 }
 
-// ============================================================================
-// Obstacle Avoidance, Wall Sliding & Stuck Recovery Helpers
-// ============================================================================
-
-export interface ObstacleAvoidanceResult {
-  steerX: number;
-  steerZ: number;
-  blockedForward: boolean;
-  hitNormalX: number;
-  hitNormalZ: number;
+export function pickCombatStrafeDir(
+  currentDir: 1 | -1,
+  timeSinceFlip: number,
+  rand = Math.random(),
+): { dir: 1 | -1; flipped: boolean } {
+  if (timeSinceFlip < 0.75) return { dir: currentDir, flipped: false };
+  if (rand < 0.045 || timeSinceFlip > 2.2) {
+    return { dir: currentDir === 1 ? -1 : 1, flipped: true };
+  }
+  return { dir: currentDir, flipped: false };
 }
 
 export interface BotStuckState {
@@ -1439,7 +1400,7 @@ export interface BotStuckState {
   lastZ: number;
   stuckTimer: number;
   recoveryTimer: number;
-  recoveryDir: number;
+  recoveryDir: 1 | -1;
   recoveryAngle: number;
 }
 
@@ -1467,40 +1428,37 @@ export function isPointBlockedBySolids(
   radius: number,
   solids: SolidBox[],
 ): { blocked: boolean; normalX: number; normalZ: number } {
-  const footY = y + 0.55;
+  if (!Array.isArray(solids)) {
+    return { blocked: false, normalX: 0, normalZ: 0 };
+  }
+  const footY = y + 0.35;
   const headY = y + 1.65;
-  let normalX = 0;
-  let normalZ = 0;
-  let blocked = false;
-
-  for (const s of solids) {
+  for (let i = 0; i < solids.length; i++) {
+    const s = solids[i];
+    if (s.kind === 'ground') continue;
     if (s.maxY <= footY || s.minY >= headY) continue;
-    if (
-      x + radius <= s.minX ||
-      x - radius >= s.maxX ||
-      z + radius <= s.minZ ||
-      z - radius >= s.maxZ
-    ) {
-      continue;
+    const closestX = Math.max(s.minX, Math.min(s.maxX, x));
+    const closestZ = Math.max(s.minZ, Math.min(s.maxZ, z));
+    const dx = x - closestX;
+    const dz = z - closestZ;
+    const distSq = dx * dx + dz * dz;
+    if (distSq < radius * radius) {
+      const dist = Math.sqrt(distSq);
+      if (dist > 0.0001) {
+        return { blocked: true, normalX: dx / dist, normalZ: dz / dist };
+      }
+      const left = Math.abs(x - s.minX);
+      const right = Math.abs(s.maxX - x);
+      const front = Math.abs(z - s.minZ);
+      const back = Math.abs(s.maxZ - z);
+      const m = Math.min(left, right, front, back);
+      if (m === left) return { blocked: true, normalX: -1, normalZ: 0 };
+      if (m === right) return { blocked: true, normalX: 1, normalZ: 0 };
+      if (m === front) return { blocked: true, normalX: 0, normalZ: -1 };
+      return { blocked: true, normalX: 0, normalZ: 1 };
     }
-    blocked = true;
-    const penLeft = Math.abs((x + radius) - s.minX);
-    const penRight = Math.abs(s.maxX - (x - radius));
-    const penFront = Math.abs((z + radius) - s.minZ);
-    const penBack = Math.abs(s.maxZ - (z - radius));
-    const minPen = Math.min(penLeft, penRight, penFront, penBack);
-    if (minPen === penLeft) normalX -= 1;
-    else if (minPen === penRight) normalX += 1;
-    else if (minPen === penFront) normalZ -= 1;
-    else normalZ += 1;
   }
-
-  const nLen = Math.hypot(normalX, normalZ);
-  if (nLen > 0.001) {
-    normalX /= nLen;
-    normalZ /= nLen;
-  }
-  return { blocked, normalX, normalZ };
+  return { blocked: false, normalX: 0, normalZ: 0 };
 }
 
 /**
@@ -1514,65 +1472,56 @@ export function computeObstacleAvoidanceSteer(
   desiredDirX: number,
   desiredDirZ: number,
   solids: SolidBox[],
-  radius = 0.48,
-  probeDist = 1.65,
-): ObstacleAvoidanceResult {
+  radius = 0.45,
+): { steerX: number; steerZ: number; obstacleDetected: boolean } {
   const dLen = Math.hypot(desiredDirX, desiredDirZ);
-  if (dLen < 0.0001) {
-    return { steerX: 0, steerZ: 0, blockedForward: false, hitNormalX: 0, hitNormalZ: 0 };
+  if (dLen < 0.001) {
+    return { steerX: 0, steerZ: 0, obstacleDetected: false };
   }
   const fx = desiredDirX / dLen;
   const fz = desiredDirZ / dLen;
+  const feelerDist = radius + 1.05;
 
-  const probe = (angleOffset: number, dist: number) => {
-    const c = Math.cos(angleOffset);
-    const s = Math.sin(angleOffset);
-    const dx = fx * c - fz * s;
-    const dz = fx * s + fz * c;
-    const hit = isPointBlockedBySolids(botX + dx * dist, botY, botZ + dz * dist, radius, solids);
-    return { dx, dz, ...hit };
-  };
-
-  const center = probe(0, probeDist * 0.72);
-  if (!center.blocked) {
-    return { steerX: fx, steerZ: fz, blockedForward: false, hitNormalX: 0, hitNormalZ: 0 };
+  const centerHit = isPointBlockedBySolids(
+    botX + fx * feelerDist,
+    botY,
+    botZ + fz * feelerDist,
+    radius * 0.92,
+    solids,
+  );
+  if (!centerHit.blocked) {
+    return { steerX: fx, steerZ: fz, obstacleDetected: false };
   }
 
-  // Try angled feelers (±28°, ±58°, ±92°) and pick the first open escape direction
-  const candidateAngles = [0.49, -0.49, 1.01, -1.01, 1.6, -1.6];
-  for (const ang of candidateAngles) {
-    const p = probe(ang, probeDist);
-    if (!p.blocked) {
-      return {
-        steerX: p.dx,
-        steerZ: p.dz,
-        blockedForward: true,
-        hitNormalX: center.normalX,
-        hitNormalZ: center.normalZ,
-      };
+  const angles = [0.55, -0.55, 1.05, -1.05, 1.5, -1.5];
+  for (let i = 0; i < angles.length; i++) {
+    const a = angles[i];
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const rx = fx * ca - fz * sa;
+    const rz = fx * sa + fz * ca;
+    if (!isPointBlockedBySolids(botX + rx * feelerDist, botY, botZ + rz * feelerDist, radius * 0.9, solids).blocked) {
+      return { steerX: rx, steerZ: rz, obstacleDetected: true };
     }
   }
 
-  // Fully boxed in — slide along the outward wall normal tangent
-  if (Math.hypot(center.normalX, center.normalZ) > 0.01) {
-    const tx = -center.normalZ;
-    const tz = center.normalX;
-    const sign = tx * fx + tz * fz >= 0 ? 1 : -1;
-    return {
-      steerX: tx * sign * 0.75 + center.normalX * 0.45,
-      steerZ: tz * sign * 0.75 + center.normalZ * 0.45,
-      blockedForward: true,
-      hitNormalX: center.normalX,
-      hitNormalZ: center.normalZ,
-    };
+  const dot = fx * centerHit.normalX + fz * centerHit.normalZ;
+  let sx = fx - centerHit.normalX * dot;
+  let sz = fz - centerHit.normalZ * dot;
+  const sLen = Math.hypot(sx, sz);
+  if (sLen < 0.001) {
+    sx = -fz;
+    sz = fx;
+  } else {
+    sx /= sLen;
+    sz /= sLen;
   }
-
-  return { steerX: -fx, steerZ: -fz, blockedForward: true, hitNormalX: 0, hitNormalZ: 0 };
+  return { steerX: sx, steerZ: sz, obstacleDetected: true };
 }
 
 /**
- * Slides a desired velocity vector along blocking walls so bots never stick
- * head-first against geometry edges.
+ * Slides a desired velocity smoothly along wall normals when a bot brushes
+ * against a wall instead of dead-stopping.
  */
 export function slideVelocityAlongWalls(
   botX: number,
@@ -1580,35 +1529,59 @@ export function slideVelocityAlongWalls(
   botZ: number,
   vx: number,
   vz: number,
-  dt: number,
   solids: SolidBox[],
-  radius = 0.48,
-): { vx: number; vz: number; hitWall: boolean } {
-  const nextX = botX + vx * dt;
-  const nextZ = botZ + vz * dt;
-  const full = isPointBlockedBySolids(nextX, botY, nextZ, radius, solids);
-  if (!full.blocked) {
-    return { vx, vz, hitWall: false };
-  }
+  radius = 0.45,
+): { vx: number; vz: number } {
+  const speed = Math.hypot(vx, vz);
+  if (speed < 0.01) return { vx, vz };
+  const hit = isPointBlockedBySolids(
+    botX + (vx / speed) * 0.45,
+    botY,
+    botZ + (vz / speed) * 0.45,
+    radius,
+    solids,
+  );
+  if (!hit.blocked) return { vx, vz };
+  const dot = vx * hit.normalX + vz * hit.normalZ;
+  if (dot >= 0) return { vx, vz };
+  return {
+    vx: vx - hit.normalX * dot,
+    vz: vz - hit.normalZ * dot,
+  };
+}
 
-  const xOnly = isPointBlockedBySolids(nextX, botY, botZ, radius, solids);
-  const zOnly = isPointBlockedBySolids(botX, botY, nextZ, radius, solids);
-  if (!xOnly.blocked && zOnly.blocked) {
-    return { vx, vz: 0, hitWall: true };
+/**
+ * Picks a recovery waypoint roughly perpendicular to a blocked heading so stuck
+ * bots escape corners cleanly.
+ */
+export function pickRecoveryWaypoint(
+  waypoints: WaypointNode[],
+  botX: number,
+  botZ: number,
+  blockedDirX: number,
+  blockedDirZ: number,
+): number {
+  if (waypoints.length === 0) return 0;
+  const bLen = Math.hypot(blockedDirX, blockedDirZ) || 1;
+  const fx = blockedDirX / bLen;
+  const fz = blockedDirZ / bLen;
+  let bestId = waypoints[0].id;
+  let bestScore = -Infinity;
+  for (let i = 0; i < waypoints.length; i++) {
+    const wp = waypoints[i];
+    const dx = wp.x - botX;
+    const dz = wp.z - botZ;
+    const d = Math.hypot(dx, dz);
+    if (d < 2.2 || d > 22) continue;
+    const alignment = (dx * fx + dz * fz) / d;
+    // Prefer lateral or backward waypoints to break free of wall traps
+    const score = (1 - alignment) * 10 - Math.abs(d - 8) * 0.4;
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = wp.id;
+    }
   }
-  if (xOnly.blocked && !zOnly.blocked) {
-    return { vx: 0, vz, hitWall: true };
-  }
-  // Remove normal component to slide tangentially
-  const dot = vx * full.normalX + vz * full.normalZ;
-  if (dot < 0) {
-    return {
-      vx: vx - full.normalX * dot,
-      vz: vz - full.normalZ * dot,
-      hitWall: true,
-    };
-  }
-  return { vx: 0, vz: 0, hitWall: true };
+  return bestId;
 }
 
 /**
@@ -1630,12 +1603,13 @@ export function updateBotStuckState(
     return {
       isStuck: true,
       recoveryYawOffset: state.recoveryAngle,
-      shouldRepath: state.recoveryTimer <= 0,
+      shouldRepath: false,
     };
   }
 
   const moved = Math.hypot(botX - state.lastX, botZ - state.lastZ);
-  if (desiredSpeed > 0.35 && moved < Math.max(0.02, desiredSpeed * dt * 0.25)) {
+  const expected = Math.max(0.05, desiredSpeed * dt * 0.32);
+  if (desiredSpeed > 0.6 && moved < expected) {
     state.stuckTimer += dt;
   } else {
     state.stuckTimer = Math.max(0, state.stuckTimer - dt * 1.5);
@@ -1652,66 +1626,6 @@ export function updateBotStuckState(
   }
 
   return { isStuck: false, recoveryYawOffset: 0, shouldRepath: false };
-}
-
-/**
- * Picks a nearby waypoint that leads away from the wall direction that blocked the bot.
- */
-export function pickRecoveryWaypoint(
-  waypoints: WaypointNode[],
-  botX: number,
-  botZ: number,
-  blockedDirX: number,
-  blockedDirZ: number,
-): number {
-  if (waypoints.length === 0) return 0;
-  const bLen = Math.hypot(blockedDirX, blockedDirZ) || 1;
-  const bx = blockedDirX / bLen;
-  const bz = blockedDirZ / bLen;
-
-  let bestId = waypoints[0].id;
-  let bestScore = -Infinity;
-  for (const wp of waypoints) {
-    const wx = wp.x - botX;
-    const wz = wp.z - botZ;
-    const d = Math.hypot(wx, wz);
-    if (d < 2.2 || d > 22) continue;
-    const awayDot = -((wx / d) * bx + (wz / d) * bz);
-    const score = awayDot * 10 - d * 0.28;
-    if (score > bestScore) {
-      bestScore = score;
-      bestId = wp.id;
-    }
-  }
-  return bestId;
-}
-
-/**
- * Flips combat strafe direction if strafing toward preferredSign would hit a wall.
- */
-export function pickCombatStrafeDir(
-  botX: number,
-  botY: number,
-  botZ: number,
-  threatX: number,
-  threatZ: number,
-  preferredSign: number,
-  solids: SolidBox[],
-  radius = 0.5,
-): number {
-  const tx = threatX - botX;
-  const tz = threatZ - botZ;
-  const tLen = Math.hypot(tx, tz) || 1;
-  const px = (-tz / tLen) * (preferredSign >= 0 ? 1 : -1);
-  const pz = (tx / tLen) * (preferredSign >= 0 ? 1 : -1);
-
-  const sideBlocked = isPointBlockedBySolids(botX + px * 1.15, botY, botZ + pz * 1.15, radius, solids).blocked;
-  if (!sideBlocked) return preferredSign >= 0 ? 1 : -1;
-
-  const oppBlocked = isPointBlockedBySolids(botX - px * 1.15, botY, botZ - pz * 1.15, radius, solids).blocked;
-  if (!oppBlocked) return preferredSign >= 0 ? -1 : 1;
-
-  return 0;
 }
 
 export interface BotBuyPlan {
@@ -1746,7 +1660,6 @@ export function planBotBuy(
   };
 
   if (roundNumber === 1) {
-    plan.weaponId = defaultPistol;
     return plan;
   }
 
@@ -1759,39 +1672,36 @@ export function planBotBuy(
     plan.buyHelmet = true;
     budget -= 1000;
     plan.cost += 1000;
-  } else if (armor < 30 && budget >= 650) {
+  } else if (armor < 45 && budget >= 650) {
     plan.buyArmor = true;
     budget -= 650;
     plan.cost += 650;
   }
 
-  // Weapon priority based on personality + team
-  const lists: Record<BotPersonality, string[]> =
-    team === 'blue'
-      ? {
-          sniper: cfg.buyAwpAllowed ? ['awp', 'ssg08', 'm4a1s', 'famas', 'p250'] : ['ssg08', 'm4a1s', 'famas', 'p250'],
-          rusher: ['m4a4', 'p90', 'mp9', 'famas', 'fiveseven'],
-          support: ['m4a1s', 'm249', 'aug', 'famas', 'mp5sd', 'p250'],
-        }
-      : {
-          sniper: cfg.buyAwpAllowed ? ['awp', 'ssg08', 'ak47', 'galil', 'deagle'] : ['ssg08', 'ak47', 'galil', 'deagle'],
-          rusher: ['ak47', 'p90', 'mac10', 'galil', 'tec9'],
-          support: ['ak47', 'sg553', 'negev', 'galil', 'ump45', 'deagle'],
-        };
+  const curItem = ARSENAL_MAP[currentWeaponId];
+  const hasPrimary = curItem && curItem.slot === 'primary';
 
-  const currentPrice = ARSENAL_MAP[currentWeaponId]?.price ?? 0;
-  const currentIsPrimary = (ARSENAL_MAP[currentWeaponId]?.slot ?? 2) === 1;
-
-  for (const id of lists[personality]) {
-    const item = ARSENAL_MAP[id];
-    if (!item) continue;
-    // Don't downgrade an already strong primary rifle/sniper
-    if (currentIsPrimary && currentPrice >= item.price) break;
-    if (budget >= item.price) {
-      plan.weaponId = id;
-      budget -= item.price;
-      plan.cost += item.price;
-      break;
+  if (!hasPrimary) {
+    if (personality === 'sniper' && cfg.buyAwpAllowed && budget >= 4750) {
+      plan.weaponId = 'awp';
+      budget -= 4750;
+      plan.cost += 4750;
+    } else if (team === 'blue' && budget >= 3100) {
+      plan.weaponId = 'm4a4';
+      budget -= 3100;
+      plan.cost += 3100;
+    } else if (team === 'red' && budget >= 2700) {
+      plan.weaponId = 'ak47';
+      budget -= 2700;
+      plan.cost += 2700;
+    } else if (budget >= 2050) {
+      plan.weaponId = team === 'blue' ? 'famas' : 'galil';
+      budget -= 2050;
+      plan.cost += 2050;
+    } else if (budget >= 1500) {
+      plan.weaponId = team === 'blue' ? 'mp9' : 'mac10';
+      budget -= 1250;
+      plan.cost += 1250;
     }
   }
 
@@ -1802,21 +1712,17 @@ export function planBotBuy(
     plan.cost += 400;
   }
 
-  // Tactical grenades tailored to personality
+  // Utility grenades
   const nadeList: GrenadeKind[] =
-    personality === 'support'
-      ? ['smoke', 'flash', 'he']
-      : personality === 'rusher'
-        ? ['flash', 'he']
+    personality === 'rusher'
+      ? ['flash', 'he']
+      : personality === 'sniper'
+        ? ['smoke', 'flash']
         : ['smoke', 'he'];
-
   const nadeCost: Record<GrenadeKind, number> = {
     he: 300,
     flash: 200,
     smoke: 300,
-    molotov: 400,
-    incendiary: 600,
-    decoy: 50,
   };
 
   for (const kind of nadeList) {
