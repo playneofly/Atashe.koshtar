@@ -2,6 +2,10 @@ import { ARSENAL_MAP } from './arsenal';
 import { hasLineOfSight } from './rules';
 import { BotDifficulty, BotPersonality, GrenadeKind, SolidBox, TeamId, WaypointNode } from './types';
 
+function safeFinite(v: number, fallback = 0): number {
+  return Number.isFinite(v) ? v : fallback;
+}
+
 export type BotAiState =
   | 'patrol'
   | 'engage'
@@ -255,12 +259,15 @@ export const BOT_DIFFICULTY_TUNING: Record<BotDifficulty, DifficultyTuning> = {
  * strict compatibility with the repo's `BotDifficulty` union.
  */
 export function resolveBotDifficulty(diff: BotDifficulty | 'normal'): BotDifficulty {
-  return diff === 'normal' ? 'medium' : diff;
+  if (diff === 'normal') return 'medium';
+  if (diff === 'easy' || diff === 'medium' || diff === 'hard' || diff === 'pro') return diff;
+  return 'medium';
 }
 
 export function sampleReactionDelaySec(diff: BotDifficulty | 'normal', rand = Math.random()): number {
   const cfg = BOT_DIFFICULTY_CONFIG[resolveBotDifficulty(diff)];
-  const ms = cfg.reactionMinMs + (cfg.reactionMaxMs - cfg.reactionMinMs) * Math.max(0, Math.min(1, rand));
+  const r = Math.max(0, Math.min(1, safeFinite(rand, 0.5)));
+  const ms = cfg.reactionMinMs + (cfg.reactionMaxMs - cfg.reactionMinMs) * r;
   return ms / 1000;
 }
 
@@ -275,16 +282,19 @@ export function sampleAimErrorRad(
   rand = Math.random(),
 ): number {
   const cfg = BOT_DIFFICULTY_CONFIG[resolveBotDifficulty(diff)];
-  const distFactor = 0.75 + Math.min(0.65, Math.max(0, distMeters - 8) / 40);
-  const spread = (cfg.trackingErrorRad + Math.max(0, recoilBloom)) * distFactor;
-  const clamped = Math.max(0, Math.min(1, rand));
+  const d = safeFinite(distMeters, 15);
+  const bloom = Math.max(0, safeFinite(recoilBloom, 0));
+  const distFactor = 0.75 + Math.min(0.65, Math.max(0, d - 8) / 40);
+  const spread = (cfg.trackingErrorRad + bloom) * distFactor;
+  const clamped = Math.max(0, Math.min(1, safeFinite(rand, 0.5)));
   return (clamped - 0.5) * 2 * spread;
 }
 
 export function normalizeAngle(a: number): number {
-  let x = a;
-  while (x > Math.PI) x -= Math.PI * 2;
-  while (x < -Math.PI) x += Math.PI * 2;
+  if (!Number.isFinite(a)) return 0;
+  let x = a % (Math.PI * 2);
+  if (x > Math.PI) x -= Math.PI * 2;
+  if (x < -Math.PI) x += Math.PI * 2;
   return x;
 }
 
@@ -300,6 +310,16 @@ export function isInVisionCone(
   targetZ: number,
   fovRad: number,
 ): boolean {
+  if (
+    !Number.isFinite(botX) ||
+    !Number.isFinite(botZ) ||
+    !Number.isFinite(botYaw) ||
+    !Number.isFinite(targetX) ||
+    !Number.isFinite(targetZ) ||
+    !Number.isFinite(fovRad)
+  ) {
+    return false;
+  }
   const dx = targetX - botX;
   const dz = targetZ - botZ;
   const dist = Math.hypot(dx, dz);
@@ -329,6 +349,7 @@ export function canPerceiveEnemy(params: {
 }): boolean {
   if (params.smokeBlocked) return false;
   const d = Math.hypot(params.targetX - params.botX, params.targetZ - params.botZ);
+  if (!Number.isFinite(d)) return false;
   const maxR = params.maxRange ?? 38;
   if (d > maxR) return false;
   const cfg = BOT_DIFFICULTY_CONFIG[resolveBotDifficulty(params.diff)];
@@ -342,7 +363,7 @@ export function canPerceiveEnemy(params: {
     params.targetX,
     params.targetY + 1.2,
     params.targetZ,
-    params.solids,
+    Array.isArray(params.solids) ? params.solids : [],
   );
 }
 
@@ -354,6 +375,16 @@ export function canHearSound(
   soundRadius: number,
   hearMult: number,
 ): boolean {
+  if (
+    !Number.isFinite(botX) ||
+    !Number.isFinite(botZ) ||
+    !Number.isFinite(soundX) ||
+    !Number.isFinite(soundZ) ||
+    !Number.isFinite(soundRadius) ||
+    !Number.isFinite(hearMult)
+  ) {
+    return false;
+  }
   return Math.hypot(soundX - botX, soundZ - botZ) <= soundRadius * hearMult;
 }
 
@@ -428,11 +459,15 @@ export function createTeammateDeathIntel(
   killerLastY?: number,
   killerLastZ?: number,
 ): IntelMemory {
-  const hasKillerApprox = killerLastX !== undefined && killerLastZ !== undefined;
+  const hasKillerApprox =
+    killerLastX !== undefined &&
+    killerLastZ !== undefined &&
+    Number.isFinite(killerLastX) &&
+    Number.isFinite(killerLastZ);
   return {
-    x: hasKillerApprox ? killerLastX! : deathX,
-    y: hasKillerApprox ? (killerLastY ?? deathY) : deathY,
-    z: hasKillerApprox ? killerLastZ! : deathZ,
+    x: hasKillerApprox ? killerLastX! : safeFinite(deathX),
+    y: hasKillerApprox ? safeFinite(killerLastY ?? deathY) : safeFinite(deathY),
+    z: hasKillerApprox ? killerLastZ! : safeFinite(deathZ),
     ageSec: 0,
     source: 'teammate_death',
     confidence: hasKillerApprox ? 0.78 : 0.6,
@@ -444,7 +479,7 @@ export function createTeammateDeathIntel(
  * Returns false once intel expires.
  */
 export function updateIntelMemory(mem: IntelMemory, dt: number, maxAgeSec = 6.5): boolean {
-  mem.ageSec += Math.max(0, dt);
+  mem.ageSec += Math.max(0, safeFinite(dt));
   if (mem.ageSec >= maxAgeSec) {
     mem.confidence = 0;
     return false;
@@ -455,12 +490,16 @@ export function updateIntelMemory(mem: IntelMemory, dt: number, maxAgeSec = 6.5)
 }
 
 export function nearestWaypointId(waypoints: WaypointNode[], x: number, y: number, z: number): number {
-  if (waypoints.length === 0) return 0;
+  if (!Array.isArray(waypoints) || waypoints.length === 0) return 0;
+  const sx = safeFinite(x);
+  const sy = safeFinite(y);
+  const sz = safeFinite(z);
   let bestId = waypoints[0].id;
   let bestD = Infinity;
   for (let i = 0; i < waypoints.length; i++) {
     const wp = waypoints[i];
-    const d = Math.hypot(wp.x - x, (wp.y - y) * 1.4, wp.z - z);
+    if (!Number.isFinite(wp.x) || !Number.isFinite(wp.y) || !Number.isFinite(wp.z)) continue;
+    const d = Math.hypot(wp.x - sx, (wp.y - sy) * 1.4, wp.z - sz);
     if (d < bestD) {
       bestD = d;
       bestId = wp.id;
@@ -486,14 +525,24 @@ export function isSegmentClear(
   solids: SolidBox[],
 ): boolean {
   if (!Array.isArray(solids) || solids.length === 0) return true;
+  if (
+    !Number.isFinite(ax) ||
+    !Number.isFinite(az) ||
+    !Number.isFinite(bx) ||
+    !Number.isFinite(bz) ||
+    !Number.isFinite(y)
+  ) {
+    return false;
+  }
+  const r = Math.max(0.25, safeFinite(radius, 0.5));
   const dx = bx - ax;
   const dz = bz - az;
   const dist = Math.hypot(dx, dz);
   if (dist < 0.05) return true;
-  const steps = Math.max(2, Math.ceil(dist / Math.max(0.45, radius * 0.85)));
+  const steps = Math.max(2, Math.ceil(dist / Math.max(0.45, r * 0.85)));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
-    if (isPointBlockedBySolids(ax + dx * t, y, az + dz * t, radius, solids).blocked) {
+    if (isPointBlockedBySolids(ax + dx * t, y, az + dz * t, r, solids).blocked) {
       return false;
     }
   }
@@ -502,7 +551,7 @@ export function isSegmentClear(
 
 /**
  * Standard A* shortest-path search over any map's waypoint graph (supports
- * flat arenas as well as multi-level maps like Karvansara and Night Port).
+ * flat arenas as well as multi-level maps like Karvansara, Night Port, and Night Harbor).
  * Optional `solids` adds a cost penalty for blocked direct segments so bots
  * prefer clean navigable corridors.
  */
@@ -512,10 +561,10 @@ export function findWaypointPath(
   goalId: number,
   solids?: SolidBox[],
 ): number[] {
-  if (waypoints.length === 0) return [];
+  if (!Array.isArray(waypoints) || waypoints.length === 0) return [];
   const byId = new Map<number, WaypointNode>();
   for (const wp of waypoints) byId.set(wp.id, wp);
-  if (!byId.has(startId) || !byId.has(goalId)) return [];
+  if (!byId.has(startId) || !byId.has(goalId)) return [byId.has(goalId) ? goalId : waypoints[0].id];
   if (startId === goalId) return [startId];
 
   const goal = byId.get(goalId)!;
@@ -597,8 +646,8 @@ export function smoothWaypointPath(
   solids: SolidBox[],
   clearanceRadius = 0.56,
 ): number[] {
-  if (pathIds.length <= 2) return pathIds;
-  if (!Array.isArray(solids) || solids.length === 0) return pathIds;
+  if (!Array.isArray(pathIds) || pathIds.length <= 2) return Array.isArray(pathIds) ? pathIds : [];
+  if (!Array.isArray(solids) || solids.length === 0 || !Number.isFinite(botY)) return pathIds;
   const byId = new Map<number, WaypointNode>();
   for (const wp of waypoints) byId.set(wp.id, wp);
 
@@ -627,6 +676,8 @@ export function smoothWaypointPath(
 /**
  * Lightweight 2D A* navigation-grid fallback for escaping corners or routing
  * around arbitrary obstacles when waypoint links are blocked.
+ * Always returns finite coordinates and falls back to the closest reached node
+ * if the iteration budget is exhausted around complex geometry.
  *
  * Signature matches `src/game/engine.ts` call sites:
  * `findGridPathFallback(startX, startZ, goalX, goalZ, y, solids, halfSize, cellSize, clearance)`
@@ -642,11 +693,25 @@ export function findGridPathFallback(
   cellSize = 2.0,
   clearance = 0.58,
 ): { x: number; z: number }[] {
+  if (
+    !Number.isFinite(startX) ||
+    !Number.isFinite(startZ) ||
+    !Number.isFinite(goalX) ||
+    !Number.isFinite(goalZ) ||
+    !Number.isFinite(halfSize) ||
+    halfSize <= 2
+  ) {
+    return [];
+  }
   if (!Array.isArray(solids)) return [{ x: goalX, z: goalZ }];
-  const limit = halfSize - 1.2;
-  const cols = Math.max(4, Math.floor((limit * 2) / cellSize));
-  const toGrid = (v: number) => Math.max(0, Math.min(cols - 1, Math.round((v + limit) / cellSize)));
-  const toWorld = (g: number) => -limit + g * cellSize;
+
+  const safeCell = Math.max(0.8, safeFinite(cellSize, 2.0));
+  const safeY = safeFinite(y, 0);
+  const safeClearance = Math.max(0.3, Math.min(0.65, safeFinite(clearance, 0.5)));
+  const limit = Math.max(3, halfSize - 1.2);
+  const cols = Math.max(4, Math.floor((limit * 2) / safeCell));
+  const toGrid = (v: number) => Math.max(0, Math.min(cols - 1, Math.round((v + limit) / safeCell)));
+  const toWorld = (g: number) => -limit + g * safeCell;
   const key = (gx: number, gz: number) => `${gx},${gz}`;
 
   const sx = toGrid(startX);
@@ -655,11 +720,13 @@ export function findGridPathFallback(
   const ez = toGrid(goalZ);
   if (sx === ex && sz === ez) return [{ x: goalX, z: goalZ }];
 
-  const open: number[] = [sx + sz * cols];
+  const startIdx = sx + sz * cols;
+  const goalIdx = ex + ez * cols;
+  const open: number[] = [startIdx];
   const openSet = new Set<number>(open);
   const cameFrom = new Map<number, number>();
-  const gScore = new Map<number, number>([[sx + sz * cols, 0]]);
-  const fScore = new Map<number, number>([[sx + sz * cols, Math.hypot(ex - sx, ez - sz)]]);
+  const gScore = new Map<number, number>([[startIdx, 0]]);
+  const fScore = new Map<number, number>([[startIdx, Math.hypot(ex - sx, ez - sz)]]);
   const blockedCache = new Map<string, boolean>();
   const isBlockedCell = (gx: number, gz: number) => {
     if (gx === sx && gz === sz) return false;
@@ -667,7 +734,7 @@ export function findGridPathFallback(
     const k = key(gx, gz);
     const cached = blockedCache.get(k);
     if (cached !== undefined) return cached;
-    const b = isPointBlockedBySolids(toWorld(gx), y, toWorld(gz), clearance, solids).blocked;
+    const b = isPointBlockedBySolids(toWorld(gx), safeY, toWorld(gz), safeClearance, solids).blocked;
     blockedCache.set(k, b);
     return b;
   };
@@ -678,8 +745,10 @@ export function findGridPathFallback(
   ];
 
   let iter = 0;
-  const goalIdx = ex + ez * cols;
-  while (open.length > 0 && iter++ < 260) {
+  let bestReachedIdx = startIdx;
+  let bestReachedH = Math.hypot(ex - sx, ez - sz);
+
+  while (open.length > 0 && iter++ < 650) {
     let bestI = 0;
     let bestF = fScore.get(open[0]) ?? Infinity;
     for (let i = 1; i < open.length; i++) {
@@ -689,18 +758,16 @@ export function findGridPathFallback(
     const cur = open.splice(bestI, 1)[0];
     openSet.delete(cur);
     if (cur === goalIdx) {
-      const pts: { x: number; z: number }[] = [];
-      let c: number | undefined = cur;
-      while (c !== undefined && c !== sx + sz * cols) {
-        const cx = c % cols;
-        const cz = Math.floor(c / cols);
-        pts.unshift({ x: toWorld(cx), z: toWorld(cz) });
-        c = cameFrom.get(c);
-      }
-      return pts;
+      bestReachedIdx = cur;
+      break;
     }
     const cx = cur % cols;
     const cz = Math.floor(cur / cols);
+    const ch = Math.hypot(ex - cx, ez - cz);
+    if (ch < bestReachedH) {
+      bestReachedH = ch;
+      bestReachedIdx = cur;
+    }
     const cg = gScore.get(cur) ?? Infinity;
     for (const [dx, dz, cost] of dirs) {
       const nx = cx + dx;
@@ -719,7 +786,17 @@ export function findGridPathFallback(
       }
     }
   }
-  return [];
+
+  if (bestReachedIdx === startIdx) return [];
+  const pts: { x: number; z: number }[] = [];
+  let c: number | undefined = bestReachedIdx;
+  while (c !== undefined && c !== startIdx) {
+    const cx = c % cols;
+    const cz = Math.floor(c / cols);
+    pts.unshift({ x: toWorld(cx), z: toWorld(cz) });
+    c = cameFrom.get(c);
+  }
+  return pts;
 }
 
 /**
@@ -732,14 +809,16 @@ export function assignTeamLaneWaypoint(
   slotIndex: number,
   teamSize: number,
 ): number {
-  if (waypoints.length === 0) return 0;
+  if (!Array.isArray(waypoints) || waypoints.length === 0) return 0;
   const targetZ = team === 'blue' ? -10 : 10;
-  const ratio = teamSize <= 1 ? 0.5 : slotIndex / (teamSize - 1);
+  const safeSize = Math.max(1, teamSize);
+  const ratio = safeSize <= 1 ? 0.5 : Math.max(0, Math.min(1, slotIndex / (safeSize - 1)));
   const desiredX = (ratio - 0.5) * 28;
   let bestId = waypoints[0].id;
   let bestScore = Infinity;
   for (let i = 0; i < waypoints.length; i++) {
     const wp = waypoints[i];
+    if (!Number.isFinite(wp.x) || !Number.isFinite(wp.z)) continue;
     const score = Math.hypot(wp.x - desiredX, wp.z - targetZ);
     if (score < bestScore) {
       bestScore = score;
@@ -972,7 +1051,7 @@ export function computeCoverPeek(params: {
   }
 
   const period = tuning.jiggleIntervalSec;
-  const cycle = (params.elapsedSec % period) / period;
+  const cycle = (Math.max(0, safeFinite(params.elapsedSec)) % period) / period;
   const peekWidth = kind === 'swing' ? 1.55 : kind === 'shoulder' ? 0.9 : 1.1;
   const exposeFrac = kind === 'swing' ? 0.55 : kind === 'shoulder' ? 0.28 : 0.34;
   const exposed = cycle < exposeFrac;
@@ -1000,6 +1079,7 @@ export function computeBurstPlan(
   const item = ARSENAL_MAP[weaponId];
   const sub = item?.subType ?? 'rifle';
   const baseShotDelay = 1 / Math.max(0.7, item?.fireRate ?? 6);
+  const d = safeFinite(distMeters, 15);
 
   if (sub === 'sniper' || sub === 'shotgun') {
     return {
@@ -1012,14 +1092,14 @@ export function computeBurstPlan(
 
   if (sub === 'pistol') {
     return {
-      shotsInBurst: distMeters > 18 ? 2 : 3,
+      shotsInBurst: d > 18 ? 2 : 3,
       pauseSec: cfg.burstPauseSec * 0.95,
       shotDelaySec: Math.max(0.18, baseShotDelay * 1.45),
       strafeWhileFiring: true,
     };
   }
 
-  if (sub === 'smg' && distMeters < 14) {
+  if (sub === 'smg' && d < 14) {
     return {
       shotsInBurst: cfg.burstMax + 2,
       pauseSec: Math.max(0.2, cfg.burstPauseSec * 0.72),
@@ -1028,7 +1108,7 @@ export function computeBurstPlan(
     };
   }
 
-  const longRange = distMeters > 22;
+  const longRange = d > 22;
   return {
     shotsInBurst: longRange ? Math.max(2, cfg.burstMin) : cfg.burstMax,
     pauseSec: longRange ? cfg.burstPauseSec * 1.35 : cfg.burstPauseSec,
@@ -1100,6 +1180,7 @@ export function pickRetreatSpot(params: {
     for (let i = 0; i < params.teammates.length; i++) {
       const ally = params.teammates[i];
       if (ally.hp < 40) continue;
+      if (!Number.isFinite(ally.x) || !Number.isFinite(ally.z)) continue;
       const allyThreatDist = Math.hypot(ally.x - params.threatX, ally.z - params.threatZ);
       if (allyThreatDist + 1 < botThreatDist) continue;
       const d = Math.hypot(ally.x - params.botX, ally.z - params.botZ);
@@ -1115,10 +1196,10 @@ export function pickRetreatSpot(params: {
   const dx = params.botX - params.threatX;
   const dz = params.botZ - params.threatZ;
   const len = Math.hypot(dx, dz) || 1;
-  const limit = params.halfSize - 1.6;
+  const limit = Math.max(2, safeFinite(params.halfSize, 24) - 1.6);
   return {
-    x: Math.max(-limit, Math.min(limit, params.botX + (dx / len) * 6.5)),
-    z: Math.max(-limit, Math.min(limit, params.botZ + (dz / len) * 6.5)),
+    x: Math.max(-limit, Math.min(limit, safeFinite(params.botX) + (dx / len) * 6.5)),
+    z: Math.max(-limit, Math.min(limit, safeFinite(params.botZ) + (dz / len) * 6.5)),
   };
 }
 
@@ -1147,7 +1228,7 @@ export function decideTacticalGrenade(params: {
     reason: 'none',
     cooldownSec: 0,
   };
-  if (params.cooldownSec > 0 || params.grenades.length === 0 || params.situation === 'idle') {
+  if (params.cooldownSec > 0 || !Array.isArray(params.grenades) || params.grenades.length === 0 || params.situation === 'idle') {
     return none;
   }
 
@@ -1155,9 +1236,9 @@ export function decideTacticalGrenade(params: {
   const cfg = BOT_DIFFICULTY_CONFIG[d];
   const tuning = BOT_DIFFICULTY_TUNING[d];
   const dist = Math.hypot(params.targetX - params.botX, params.targetZ - params.botZ);
-  if (dist < 4.5 || dist > 28) return none;
+  if (!Number.isFinite(dist) || dist < 4.5 || dist > 28) return none;
 
-  const r = params.rand ?? Math.random();
+  const r = Math.max(0, Math.min(1, safeFinite(params.rand ?? Math.random(), 0.5)));
   if (r > Math.min(0.95, cfg.grenadeChance + 0.25)) return none;
 
   const has = (k: GrenadeKind) => params.grenades.includes(k);
@@ -1266,13 +1347,25 @@ export function pickCoverSpot(
   solids: SolidBox[],
   halfSize: number,
 ): { x: number; z: number } | null {
-  if (!Array.isArray(solids) || solids.length === 0) return null;
+  if (
+    !Array.isArray(solids) ||
+    solids.length === 0 ||
+    !Number.isFinite(botX) ||
+    !Number.isFinite(botY) ||
+    !Number.isFinite(botZ) ||
+    !Number.isFinite(threatX) ||
+    !Number.isFinite(threatZ)
+  ) {
+    return null;
+  }
   let bestSpot: { x: number; z: number } | null = null;
   let bestScore = Infinity;
-  const limit = halfSize - 1.6;
+  const limit = Math.max(2, safeFinite(halfSize, 24) - 1.6);
 
   for (const s of solids) {
-    if (s.kind === 'wall' || s.kind === 'bridge' || s.kind === 'ground' || s.maxY - s.minY < 1.0) continue;
+    if (!s || s.kind === 'wall' || s.kind === 'bridge' || s.kind === 'ground' || s.kind === 'ramp' || s.kind === 'stairs') continue;
+    if (!Number.isFinite(s.minX) || !Number.isFinite(s.maxX) || !Number.isFinite(s.minY) || !Number.isFinite(s.maxY) || !Number.isFinite(s.minZ) || !Number.isFinite(s.maxZ)) continue;
+    if (s.maxY - s.minY < 1.0) continue;
     const cx = (s.minX + s.maxX) * 0.5;
     const cz = (s.minZ + s.maxZ) * 0.5;
     const distFromBot = Math.hypot(cx - botX, cz - botZ);
@@ -1313,13 +1406,25 @@ export function pickAngleHoldSpot(
   solids: SolidBox[],
   halfSize: number,
 ): { x: number; z: number; aimYaw: number } | null {
-  if (!Array.isArray(solids) || solids.length === 0) return null;
+  if (
+    !Array.isArray(solids) ||
+    solids.length === 0 ||
+    !Number.isFinite(botX) ||
+    !Number.isFinite(botY) ||
+    !Number.isFinite(botZ) ||
+    !Number.isFinite(watchX) ||
+    !Number.isFinite(watchZ)
+  ) {
+    return null;
+  }
   let best: { x: number; z: number; aimYaw: number } | null = null;
   let bestScore = Infinity;
-  const limit = halfSize - 1.6;
+  const limit = Math.max(2, safeFinite(halfSize, 24) - 1.6);
 
   for (const s of solids) {
-    if (s.kind === 'wall' || s.kind === 'bridge' || s.kind === 'ground' || s.maxY - s.minY < 1.0) continue;
+    if (!s || s.kind === 'wall' || s.kind === 'bridge' || s.kind === 'ground' || s.kind === 'ramp' || s.kind === 'stairs') continue;
+    if (!Number.isFinite(s.minX) || !Number.isFinite(s.maxX) || !Number.isFinite(s.minY) || !Number.isFinite(s.maxY) || !Number.isFinite(s.minZ) || !Number.isFinite(s.maxZ)) continue;
+    if (s.maxY - s.minY < 1.0) continue;
     const cx = (s.minX + s.maxX) * 0.5;
     const cz = (s.minZ + s.maxZ) * 0.5;
     const distFromBot = Math.hypot(cx - botX, cz - botZ);
@@ -1362,18 +1467,19 @@ export function pickFlankWaypoint(
   threatX: number,
   threatZ: number,
 ): number {
-  if (waypoints.length === 0) return 0;
-  const tx = threatX - botX;
-  const tz = threatZ - botZ;
+  if (!Array.isArray(waypoints) || waypoints.length === 0) return 0;
+  const tx = safeFinite(threatX) - safeFinite(botX);
+  const tz = safeFinite(threatZ) - safeFinite(botZ);
   const len = Math.hypot(tx, tz) || 1;
   const perpX = -tz / len;
   const perpZ = tx / len;
-  const desiredX = (botX + threatX) * 0.5 + perpX * 14;
-  const desiredZ = (botZ + threatZ) * 0.5 + perpZ * 14;
+  const desiredX = (safeFinite(botX) + safeFinite(threatX)) * 0.5 + perpX * 14;
+  const desiredZ = (safeFinite(botZ) + safeFinite(threatZ)) * 0.5 + perpZ * 14;
 
   let bestId = waypoints[0].id;
   let bestScore = Infinity;
   for (const wp of waypoints) {
+    if (!Number.isFinite(wp.x) || !Number.isFinite(wp.z)) continue;
     const score = Math.hypot(wp.x - desiredX, wp.z - desiredZ);
     if (score < bestScore) {
       bestScore = score;
@@ -1388,11 +1494,14 @@ export function pickCombatStrafeDir(
   timeSinceFlip: number,
   rand = Math.random(),
 ): { dir: 1 | -1; flipped: boolean } {
-  if (timeSinceFlip < 0.75) return { dir: currentDir, flipped: false };
-  if (rand < 0.045 || timeSinceFlip > 2.2) {
-    return { dir: currentDir === 1 ? -1 : 1, flipped: true };
+  const safeDir: 1 | -1 = currentDir === -1 ? -1 : 1;
+  const t = safeFinite(timeSinceFlip, 0);
+  const r = safeFinite(rand, 0.5);
+  if (t < 0.75) return { dir: safeDir, flipped: false };
+  if (r < 0.045 || t > 2.2) {
+    return { dir: safeDir === 1 ? -1 : 1, flipped: true };
   }
-  return { dir: currentDir, flipped: false };
+  return { dir: safeDir, flipped: false };
 }
 
 export interface BotStuckState {
@@ -1408,8 +1517,8 @@ export const STUCK_REPATH_THRESHOLD_SEC = 1.0;
 
 export function createBotStuckState(x: number, z: number): BotStuckState {
   return {
-    lastX: x,
-    lastZ: z,
+    lastX: safeFinite(x),
+    lastZ: safeFinite(z),
     stuckTimer: 0,
     recoveryTimer: 0,
     recoveryDir: 1,
@@ -1419,7 +1528,8 @@ export function createBotStuckState(x: number, z: number): BotStuckState {
 
 /**
  * Checks whether a horizontal bot cylinder at (x, y, z) overlaps any blocking solid.
- * Skips floor slabs and overhead ceilings so multi-level maps work seamlessly.
+ * Skips floor slabs, ramps, stairs, overhead ceilings, walkable bridge/deck tops
+ * the bot is standing on, and tiny step-ups so multi-level maps never block bots.
  */
 export function isPointBlockedBySolids(
   x: number,
@@ -1428,14 +1538,34 @@ export function isPointBlockedBySolids(
   radius: number,
   solids: SolidBox[],
 ): { blocked: boolean; normalX: number; normalZ: number } {
-  if (!Array.isArray(solids)) {
+  if (
+    !Array.isArray(solids) ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(z) ||
+    !Number.isFinite(radius) ||
+    radius <= 0
+  ) {
     return { blocked: false, normalX: 0, normalZ: 0 };
   }
-  const footY = y + 0.35;
-  const headY = y + 1.65;
+  const footY = y + 0.45;
+  const headY = y + 1.7;
   for (let i = 0; i < solids.length; i++) {
     const s = solids[i];
-    if (s.kind === 'ground') continue;
+    if (!s) continue;
+    if (s.kind === 'ground' || s.kind === 'ramp' || s.kind === 'stairs') continue;
+    if (
+      !Number.isFinite(s.minX) ||
+      !Number.isFinite(s.maxX) ||
+      !Number.isFinite(s.minY) ||
+      !Number.isFinite(s.maxY) ||
+      !Number.isFinite(s.minZ) ||
+      !Number.isFinite(s.maxZ)
+    ) {
+      continue;
+    }
+    // Never let a walkable elevated deck/bridge slab block a bot walking on or stepping onto its lip
+    if (s.kind === 'bridge' && s.walkableTop && y >= s.maxY - 0.55) continue;
     if (s.maxY <= footY || s.minY >= headY) continue;
     const closestX = Math.max(s.minX, Math.min(s.maxX, x));
     const closestZ = Math.max(s.minZ, Math.min(s.maxZ, z));
@@ -1462,8 +1592,9 @@ export function isPointBlockedBySolids(
 }
 
 /**
- * Casts forward/angled obstacle feelers to steer bots cleanly around walls
- * and crates instead of walking straight into them.
+ * Casts near + far forward and angled feelers to steer bots cleanly around walls,
+ * crates, and doorways without getting stuck or oscillating.
+ * Always returns finite unit vectors.
  */
 export function computeObstacleAvoidanceSteer(
   botX: number,
@@ -1474,21 +1605,45 @@ export function computeObstacleAvoidanceSteer(
   solids: SolidBox[],
   radius = 0.45,
 ): { steerX: number; steerZ: number; obstacleDetected: boolean } {
+  if (
+    !Number.isFinite(botX) ||
+    !Number.isFinite(botY) ||
+    !Number.isFinite(botZ) ||
+    !Number.isFinite(desiredDirX) ||
+    !Number.isFinite(desiredDirZ)
+  ) {
+    return { steerX: 0, steerZ: 0, obstacleDetected: false };
+  }
   const dLen = Math.hypot(desiredDirX, desiredDirZ);
   if (dLen < 0.001) {
     return { steerX: 0, steerZ: 0, obstacleDetected: false };
   }
   const fx = desiredDirX / dLen;
   const fz = desiredDirZ / dLen;
-  const feelerDist = radius + 1.05;
+  const r = Math.max(0.28, safeFinite(radius, 0.45));
+  const feelerRadius = Math.max(0.26, r * 0.72);
+  const nearDist = r + 0.34;
+  const farDist = r + 0.92;
 
-  const centerHit = isPointBlockedBySolids(
-    botX + fx * feelerDist,
-    botY,
-    botZ + fz * feelerDist,
-    radius * 0.92,
-    solids,
-  );
+  const isDirBlocked = (dirX: number, dirZ: number) => {
+    const nearHit = isPointBlockedBySolids(
+      botX + dirX * nearDist,
+      botY,
+      botZ + dirZ * nearDist,
+      feelerRadius,
+      solids,
+    );
+    if (nearHit.blocked) return nearHit;
+    return isPointBlockedBySolids(
+      botX + dirX * farDist,
+      botY,
+      botZ + dirZ * farDist,
+      feelerRadius,
+      solids,
+    );
+  };
+
+  const centerHit = isDirBlocked(fx, fz);
   if (!centerHit.blocked) {
     return { steerX: fx, steerZ: fz, obstacleDetected: false };
   }
@@ -1500,14 +1655,16 @@ export function computeObstacleAvoidanceSteer(
     const sa = Math.sin(a);
     const rx = fx * ca - fz * sa;
     const rz = fx * sa + fz * ca;
-    if (!isPointBlockedBySolids(botX + rx * feelerDist, botY, botZ + rz * feelerDist, radius * 0.9, solids).blocked) {
+    if (!isDirBlocked(rx, rz).blocked) {
       return { steerX: rx, steerZ: rz, obstacleDetected: true };
     }
   }
 
-  const dot = fx * centerHit.normalX + fz * centerHit.normalZ;
-  let sx = fx - centerHit.normalX * dot;
-  let sz = fz - centerHit.normalZ * dot;
+  const nx = safeFinite(centerHit.normalX, 0);
+  const nz = safeFinite(centerHit.normalZ, 0);
+  const dot = fx * nx + fz * nz;
+  let sx = fx - nx * dot;
+  let sz = fz - nz * dot;
   const sLen = Math.hypot(sx, sz);
   if (sLen < 0.001) {
     sx = -fz;
@@ -1521,7 +1678,7 @@ export function computeObstacleAvoidanceSteer(
 
 /**
  * Slides a desired velocity smoothly along wall normals when a bot brushes
- * against a wall instead of dead-stopping.
+ * against a wall instead of dead-stopping. Always returns finite values.
  */
 export function slideVelocityAlongWalls(
   botX: number,
@@ -1532,21 +1689,31 @@ export function slideVelocityAlongWalls(
   solids: SolidBox[],
   radius = 0.45,
 ): { vx: number; vz: number } {
+  if (
+    !Number.isFinite(botX) ||
+    !Number.isFinite(botY) ||
+    !Number.isFinite(botZ) ||
+    !Number.isFinite(vx) ||
+    !Number.isFinite(vz)
+  ) {
+    return { vx: 0, vz: 0 };
+  }
   const speed = Math.hypot(vx, vz);
   if (speed < 0.01) return { vx, vz };
+  const probe = Math.max(0.32, Math.min(0.45, safeFinite(radius, 0.45)));
   const hit = isPointBlockedBySolids(
-    botX + (vx / speed) * 0.45,
+    botX + (vx / speed) * probe,
     botY,
-    botZ + (vz / speed) * 0.45,
-    radius,
+    botZ + (vz / speed) * probe,
+    Math.max(0.26, safeFinite(radius, 0.45) * 0.85),
     solids,
   );
   if (!hit.blocked) return { vx, vz };
   const dot = vx * hit.normalX + vz * hit.normalZ;
   if (dot >= 0) return { vx, vz };
   return {
-    vx: vx - hit.normalX * dot,
-    vz: vz - hit.normalZ * dot,
+    vx: safeFinite(vx - hit.normalX * dot),
+    vz: safeFinite(vz - hit.normalZ * dot),
   };
 }
 
@@ -1561,16 +1728,21 @@ export function pickRecoveryWaypoint(
   blockedDirX: number,
   blockedDirZ: number,
 ): number {
-  if (waypoints.length === 0) return 0;
-  const bLen = Math.hypot(blockedDirX, blockedDirZ) || 1;
-  const fx = blockedDirX / bLen;
-  const fz = blockedDirZ / bLen;
+  if (!Array.isArray(waypoints) || waypoints.length === 0) return 0;
+  const bx = safeFinite(botX);
+  const bz = safeFinite(botZ);
+  const bdx = safeFinite(blockedDirX, 0);
+  const bdz = safeFinite(blockedDirZ, -1);
+  const bLen = Math.hypot(bdx, bdz) || 1;
+  const fx = bdx / bLen;
+  const fz = bdz / bLen;
   let bestId = waypoints[0].id;
   let bestScore = -Infinity;
   for (let i = 0; i < waypoints.length; i++) {
     const wp = waypoints[i];
-    const dx = wp.x - botX;
-    const dz = wp.z - botZ;
+    if (!Number.isFinite(wp.x) || !Number.isFinite(wp.z)) continue;
+    const dx = wp.x - bx;
+    const dz = wp.z - bz;
     const d = Math.hypot(dx, dz);
     if (d < 2.2 || d > 22) continue;
     const alignment = (dx * fx + dz * fz) / d;
@@ -1596,10 +1768,15 @@ export function updateBotStuckState(
   dt: number,
   rand = Math.random(),
 ): { isStuck: boolean; recoveryYawOffset: number; shouldRepath: boolean } {
+  const safeDt = Math.max(0, Math.min(0.25, safeFinite(dt, 0)));
+  const safeX = safeFinite(botX, state.lastX);
+  const safeZ = safeFinite(botZ, state.lastZ);
+  const safeSpeed = Math.max(0, safeFinite(desiredSpeed, 0));
+
   if (state.recoveryTimer > 0) {
-    state.recoveryTimer = Math.max(0, state.recoveryTimer - dt);
-    state.lastX = botX;
-    state.lastZ = botZ;
+    state.recoveryTimer = Math.max(0, state.recoveryTimer - safeDt);
+    state.lastX = safeX;
+    state.lastZ = safeZ;
     return {
       isStuck: true,
       recoveryYawOffset: state.recoveryAngle,
@@ -1607,20 +1784,21 @@ export function updateBotStuckState(
     };
   }
 
-  const moved = Math.hypot(botX - state.lastX, botZ - state.lastZ);
-  const expected = Math.max(0.05, desiredSpeed * dt * 0.32);
-  if (desiredSpeed > 0.6 && moved < expected) {
-    state.stuckTimer += dt;
+  const moved = Math.hypot(safeX - state.lastX, safeZ - state.lastZ);
+  const expected = Math.max(0.015, safeSpeed * safeDt * 0.3);
+  if (safeSpeed > 0.6 && moved < expected) {
+    state.stuckTimer += safeDt;
   } else {
-    state.stuckTimer = Math.max(0, state.stuckTimer - dt * 1.5);
+    state.stuckTimer = Math.max(0, state.stuckTimer - safeDt * 1.25);
   }
-  state.lastX = botX;
-  state.lastZ = botZ;
+  state.lastX = safeX;
+  state.lastZ = safeZ;
 
   if (state.stuckTimer >= STUCK_REPATH_THRESHOLD_SEC) {
     state.stuckTimer = 0;
-    state.recoveryDir = -state.recoveryDir;
-    state.recoveryAngle = state.recoveryDir * (1.2 + rand * 0.65);
+    state.recoveryDir = state.recoveryDir === 1 ? -1 : 1;
+    const r = Math.max(0, Math.min(1, safeFinite(rand, 0.5)));
+    state.recoveryAngle = state.recoveryDir * (1.2 + r * 0.65);
     state.recoveryTimer = 0.65;
     return { isStuck: true, recoveryYawOffset: state.recoveryAngle, shouldRepath: true };
   }
@@ -1663,7 +1841,7 @@ export function planBotBuy(
     return plan;
   }
 
-  let budget = money;
+  let budget = Math.max(0, safeFinite(money, 0));
   const cfg = BOT_DIFFICULTY_CONFIG[diff];
 
   // Armor first (survivability wins rounds)
