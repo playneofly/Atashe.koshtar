@@ -1,4 +1,3 @@
-Gunshot sounds by Vincent Sevedge (2009), CC BY 3.0
-http://creativecommons.org/licenses/by/3.0/
-Source: https://opengameart.org/content/gunshot-sounds
-Changes: trimmed, converted to mono mp3, volume adjusted.
+Gunshot sounds cut and processed from "The Free Firearm Sound Library"
+by Ben Jaszczak et al. License: CC0 (no attribution required).
+https://opengameart.org/content/the-free-firearm-sound-library
