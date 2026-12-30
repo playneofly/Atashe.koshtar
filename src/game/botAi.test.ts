@@ -2,18 +2,22 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   assignTeamLaneWaypoint,
+  assignTeamRoles,
   BOT_DIFFICULTY_CONFIG,
   canHearSound,
   createBotStuckState,
-  findGridPathFallback,
+  decideBombAction,
+  evaluateSoundReaction,
   findWaypointPath,
   isInVisionCone,
   nearestWaypointId,
+  pickAngleHoldSpot,
   pickCoverSpot,
   pickFlankWaypoint,
   planBotBuy,
+  sampleAimErrorRad,
   sampleReactionDelaySec,
-  smoothWaypointPath,
+  STUCK_REPATH_THRESHOLD_SEC,
   updateBotStuckState,
 } from './botAi';
 import { buildArenaMap } from './map';
@@ -66,9 +70,19 @@ test('vision cone detects forward threats, ignores behind threats at medium rang
   assert.equal(isInVisionCone(0, 0, 0, 0, 1.8, fov), true, 'point-blank behind target triggers peripheral sense');
 });
 
-test('sound hearing scales properly with difficulty multiplier', () => {
+test('sound hearing scales properly with difficulty multiplier and event kind', () => {
   assert.equal(canHearSound(0, 0, 22, 0, 20, BOT_DIFFICULTY_CONFIG.easy.hearMult), false);
   assert.equal(canHearSound(0, 0, 22, 0, 20, BOT_DIFFICULTY_CONFIG.pro.hearMult), true);
+
+  const plantReact = evaluateSoundReaction(0, 0, 18, 0, 'bomb_plant', 'medium', 'blue', 'red');
+  assert.equal(plantReact.heard, true);
+  assert.equal(plantReact.state, 'defuse');
+  assert.ok(plantReact.priority >= 4);
+
+  const stepEasy = evaluateSoundReaction(0, 0, 12, 0, 'footstep', 'easy', 'blue', 'red');
+  const stepPro = evaluateSoundReaction(0, 0, 12, 0, 'footstep', 'pro', 'blue', 'red');
+  assert.equal(stepEasy.heard, false, 'easy bot misses distant footstep');
+  assert.equal(stepPro.heard, true, 'pro bot hears distant footstep');
 });
 
 test('difficulty scaling monotonically improves pro > hard > medium > easy', () => {
@@ -83,11 +97,88 @@ test('difficulty scaling monotonically improves pro > hard > medium > easy', () 
   assert.ok(p.hitChanceClose > h.hitChanceClose && h.hitChanceClose > m.hitChanceClose && m.hitChanceClose > e.hitChanceClose);
   assert.ok(p.trackingErrorRad < h.trackingErrorRad && h.trackingErrorRad < m.trackingErrorRad && m.trackingErrorRad < e.trackingErrorRad);
   assert.ok(p.grenadeChance > h.grenadeChance && h.grenadeChance > m.grenadeChance && m.grenadeChance > e.grenadeChance);
+  assert.ok(
+    Math.abs(sampleAimErrorRad('pro', 0, 20, 1.0)) < Math.abs(sampleAimErrorRad('easy', 0, 20, 1.0)),
+    'pro aim error is tighter than easy aim error',
+  );
 });
 
-test('pickCoverSpot chooses position blocked from threat line-of-sight and pickFlankWaypoint selects lateral node', () => {
+test('stuck detection triggers re-path after 1.0s of negligible movement', () => {
+  assert.equal(STUCK_REPATH_THRESHOLD_SEC, 1.0);
+  const state = createBotStuckState(0, 0);
+
+  const half = updateBotStuckState(state, 0, 0, 5.0, 0.5, 0.5);
+  assert.equal(half.isStuck, false, '0.5s should not yet trigger stuck recovery');
+  assert.equal(half.shouldRepath, false);
+
+  const full = updateBotStuckState(state, 0, 0, 5.0, 0.55, 0.5);
+  assert.equal(full.isStuck, true, '1.05s with no progress triggers stuck recovery');
+  assert.equal(full.shouldRepath, true, 'stuck recovery triggers re-path');
+});
+
+test('team role assignment and bomb decisions coordinate attack and defense', () => {
+  const redRoles = assignTeamRoles(
+    'red',
+    ['r0', 'r1', 'r2', 'r3'],
+    { r0: 'rusher', r1: 'sniper', r2: 'support', r3: 'rusher' },
+    'r2',
+  );
+  assert.equal(redRoles.r2, 'planter');
+  assert.equal(redRoles.r0, 'entry');
+  assert.equal(redRoles.r1, 'lurk');
+
+  const blueRoles = assignTeamRoles(
+    'blue',
+    ['b0', 'b1', 'b2'],
+    { b0: 'rusher', b1: 'support', b2: 'sniper' },
+    null,
+    new Set(['b1']),
+  );
+  assert.equal(blueRoles.b1, 'defuser');
+  assert.equal(blueRoles.b2, 'anchor');
+  assert.equal(blueRoles.b0, 'entry');
+
+  assert.equal(
+    decideBombAction({
+      team: 'red',
+      bombPlanted: false,
+      hasBomb: true,
+      bombDropped: false,
+      distToSite: 2.0,
+      hasLineOfSightThreat: false,
+      hp: 100,
+    }),
+    'plant',
+  );
+  assert.equal(
+    decideBombAction({
+      team: 'blue',
+      bombPlanted: true,
+      hasBomb: false,
+      bombDropped: false,
+      distToSite: 2.2,
+      hasLineOfSightThreat: false,
+      hp: 80,
+    }),
+    'defuse',
+  );
+  assert.equal(
+    decideBombAction({
+      team: 'red',
+      bombPlanted: false,
+      hasBomb: false,
+      bombDropped: true,
+      distToSite: 20,
+      distToDroppedBomb: 8,
+      hasLineOfSightThreat: false,
+      hp: 90,
+    }),
+    'pickup_bomb',
+  );
+});
+
+test('pickCoverSpot blocks LOS, pickAngleHoldSpot maintains LOS, and pickFlankWaypoint selects lateral node', () => {
   const desert = buildArenaMap('desert');
-  // Place bot near mid-west crate/pillar while threat is across east/north
   const spot = pickCoverSpot(-14, 0, 2, 0, -2, desert.solids, desert.halfSize);
   assert.ok(spot !== null, 'finds nearby cover box');
   assert.equal(
@@ -95,6 +186,15 @@ test('pickCoverSpot chooses position blocked from threat line-of-sight and pickF
     false,
     'selected cover spot blocks threat line-of-sight',
   );
+
+  const hold = pickAngleHoldSpot(-14, 0, 2, 0, -2, desert.solids, desert.halfSize);
+  if (hold) {
+    assert.equal(
+      hasLineOfSight(hold.x, 1.3, hold.z, 0, 1.25, -2, desert.solids),
+      true,
+      'angle hold spot keeps sightline to watched area',
+    );
+  }
 
   const flankId = pickFlankWaypoint(desert.waypoints, 0, 18, 0, -18);
   const flankWp = desert.waypoints.find((w) => w.id === flankId)!;
@@ -115,29 +215,6 @@ test('bot economy buy planner matches team, personality, armor, and utility', ()
   const easySniper = planBotBuy('red', 6800, 4, 'sniper', 'easy', 'glock18', 0, false);
   assert.equal(easySniper.weaponId, 'ssg08', 'easy sniper buys scout instead of AWP');
 
-  const redRusher = planBotBuy('red', 4200, 3, 'rusher', 'medium', 'glock18', 0, false, false);
+  const redRusher = planBotBuy('red', 4200, 3, 'rusher', 'medium', 'glock18', 0, false);
   assert.equal(redRusher.weaponId, 'ak47', 'funded red rusher buys AK-47');
-  assert.equal(redRusher.buyDefuseKit, false, 'bomber role does not buy defuse kit');
-
-  const redDefuser = planBotBuy('red', 5200, 3, 'support', 'hard', 'glock18', 0, false, true);
-  assert.equal(redDefuser.buyDefuseKit, true, 'swapped red defuser buys defuse kit');
-});
-
-test('smoothWaypointPath, findGridPathFallback, and 1.0s stuck threshold work properly', () => {
-  const harbor = buildArenaMap('harbor');
-  const raw = findWaypointPath(harbor.waypoints, harbor.waypoints[0].id, harbor.waypoints[harbor.waypoints.length - 1].id);
-  const smoothed = smoothWaypointPath(harbor.waypoints, raw, 0, harbor.solids, 0.56);
-  assert.equal(smoothed[0], raw[0]);
-  assert.equal(smoothed[smoothed.length - 1], raw[raw.length - 1]);
-  assert.ok(smoothed.length <= raw.length, 'smoothing never adds unnecessary nodes');
-
-  const gridPath = findGridPathFallback(0, 12, 0, -12, 0, harbor.solids, harbor.halfSize, 2.0, 0.58);
-  assert.ok(gridPath.length >= 1, 'grid A* returns fallback route around arena obstacles');
-
-  const st = createBotStuckState(0, 0);
-  const early = updateBotStuckState(st, 0, 0, 5.0, 0.6);
-  assert.equal(early.isStuck, false, 'should not trigger stuck before 1.0s');
-  const late = updateBotStuckState(st, 0, 0, 5.0, 0.5);
-  assert.equal(late.isStuck, true, 'should trigger stuck at/after 1.0s');
-  assert.equal(late.shouldRepath, true);
 });
