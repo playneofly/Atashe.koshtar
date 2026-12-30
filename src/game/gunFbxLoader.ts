@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import {
+  MagazineSplitMode,
+  SeparatedMagazinePart,
+  separateOriginalMagazine,
+} from './magSeparator';
 
 export type FbxMaterialRole =
   | 'main'
@@ -56,7 +61,7 @@ export interface WeaponFbxSpec {
   attachments?: GunAttachmentSpec[];
   /** Human-readable mapping reason for documentation/table */
   label: string;
-  /** Optional normalized [minZ, maxZ, maxY] box of baked hanging mag to remove from base mesh */
+  /** Optional normalized [minZ, maxZ, maxY] box region used to separate the original magazine */
   bakedMagCut?: [number, number, number];
   /** Override normalized Z fraction [0..1] for detachable mag center */
   magZFrac?: number;
@@ -82,6 +87,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.008, -0.052, -0.005],
     leftHandAnchor: [-0.015, -0.056, -0.026],
     adsZ: -0.22,
+    fbxMagKind: 'pistol',
     label: 'Pistol_5.fbx',
   },
   usps: {
@@ -96,6 +102,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.015, -0.06, -0.014],
     adsZ: -0.23,
     attachments: [{ file: 'Silencer_1.fbx', mount: 'muzzle', scaleMult: 0.72, offset: [0, -0.008, 0.01] }],
+    fbxMagKind: 'pistol',
     label: 'Pistol_4.fbx + Silencer_1.fbx',
   },
   p2000: {
@@ -109,6 +116,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.008, -0.046, 0.007],
     leftHandAnchor: [-0.015, -0.05, -0.015],
     adsZ: -0.22,
+    fbxMagKind: 'pistol',
     label: 'Pistol_1.fbx',
   },
   p250: {
@@ -122,6 +130,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.008, -0.046, 0.008],
     leftHandAnchor: [-0.015, -0.05, -0.014],
     adsZ: -0.22,
+    fbxMagKind: 'pistol',
     label: 'Pistol_2.fbx',
   },
   dual_berettas: {
@@ -136,6 +145,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.123, -0.052, 0.006],
     adsZ: -0.24,
     dualWield: true,
+    fbxMagKind: 'pistol',
     label: 'Pistol_3.fbx (x2)',
   },
   fiveseven: {
@@ -149,6 +159,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.008, -0.056, 0.008],
     leftHandAnchor: [-0.015, -0.06, -0.014],
     adsZ: -0.22,
+    fbxMagKind: 'pistol',
     label: 'Pistol_4.fbx',
   },
   tec9: {
@@ -337,6 +348,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.016, -0.018, -0.34],
     leftArmStart: [-0.23, -0.21, 0.08],
     adsZ: -0.16,
+    fbxMagKind: 'none',
     label: 'Shotgun_3.fbx',
   },
   xm1014: {
@@ -351,6 +363,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.016, -0.018, -0.32],
     leftArmStart: [-0.23, -0.21, 0.08],
     adsZ: -0.16,
+    fbxMagKind: 'none',
     label: 'Shotgun_1.fbx',
   },
   mag7: {
@@ -364,6 +377,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.011, -0.038, -0.025],
     leftHandAnchor: [-0.016, -0.012, -0.28],
     adsZ: -0.17,
+    fbxMagKind: 'none',
     label: 'Shotgun_ShortStock.fbx',
   },
   sawed_off: {
@@ -377,6 +391,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.013, -0.04, -0.018],
     leftHandAnchor: [-0.018, -0.008, -0.24],
     adsZ: -0.18,
+    fbxMagKind: 'none',
     label: 'Shotgun_SawedOff.fbx',
   },
 
@@ -579,6 +594,9 @@ export interface CachedGunFbxData {
   weaponId: string;
   spec: WeaponFbxSpec;
   parts: NormalizedFbxPart[];
+  /** Separated original magazine geometry (or hidden grip-interior mag for pistols) */
+  magPart: SeparatedMagazinePart | null;
+  magMode: MagazineSplitMode;
   bounds: THREE.Box3;
   size: THREE.Vector3;
   muzzlePos: [number, number, number];
@@ -786,8 +804,9 @@ export function onAnyGunFbxLoaded(cb: (weaponId: string) => void): () => void {
 }
 
 /**
- * Lazily loads, normalizes, caches, and generates clean UVs for a mapped weapon's FBX
- * model (and any optional attachments). Safe to call repeatedly — deduplicated.
+ * Lazily loads, normalizes, caches, generates clean UVs, and non-destructively
+ * separates the original magazine geometry for a mapped weapon's FBX model.
+ * Safe to call repeatedly — deduplicated.
  */
 export function loadGunFbx(weaponId: string): Promise<CachedGunFbxData | null> {
   const spec = WEAPON_FBX_MAP[weaponId];
@@ -826,74 +845,29 @@ export function loadGunFbx(weaponId: string): Promise<CachedGunFbxData | null> {
     const baseBox = baseExtracted.geometry.boundingBox!.clone();
     const baseSize = baseBox.getSize(new THREE.Vector3());
 
-    // Strip baked protruding magazine triangles so our animated replacement mag never duplicates!
-    if (spec.bakedMagCut && !baseExtracted.geometry.index) {
-      const [minZF, maxZF, maxYF] = spec.bakedMagCut;
-      const minZCut = baseBox.min.z + baseSize.z * minZF;
-      const maxZCut = baseBox.min.z + baseSize.z * maxZF;
-      const maxYCut = baseBox.min.y + baseSize.y * maxYF;
-      const posAttr = baseExtracted.geometry.attributes.position as THREE.BufferAttribute;
-      const normAttr = baseExtracted.geometry.attributes.normal as THREE.BufferAttribute | undefined;
-      const origGroups = baseExtracted.geometry.groups.length > 0
-        ? baseExtracted.geometry.groups
-        : [{ start: 0, count: posAttr.count, materialIndex: 0 }];
-
-      const keptPos: number[] = [];
-      const keptNorm: number[] = [];
-      const newGroups: { start: number; count: number; materialIndex?: number }[] = [];
-      let strippedCount = 0;
-
-      for (const gr of origGroups) {
-        const gStart = keptPos.length / 3;
-        for (let i = gr.start; i < gr.start + gr.count; i += 3) {
-          const y0 = posAttr.getY(i);
-          const y1 = posAttr.getY(i + 1);
-          const y2 = posAttr.getY(i + 2);
-          const z0 = posAttr.getZ(i);
-          const z1 = posAttr.getZ(i + 1);
-          const z2 = posAttr.getZ(i + 2);
-          const insideMag =
-            y0 < maxYCut && y1 < maxYCut && y2 < maxYCut &&
-            z0 > minZCut && z0 < maxZCut &&
-            z1 > minZCut && z1 < maxZCut &&
-            z2 > minZCut && z2 < maxZCut;
-          if (insideMag) {
-            strippedCount++;
-            continue;
-          }
-          for (let k = 0; k < 3; k++) {
-            const idx = i + k;
-            keptPos.push(posAttr.getX(idx), posAttr.getY(idx), posAttr.getZ(idx));
-            if (normAttr) keptNorm.push(normAttr.getX(idx), normAttr.getY(idx), normAttr.getZ(idx));
-          }
-        }
-        const gCount = keptPos.length / 3 - gStart;
-        if (gCount > 0) {
-          newGroups.push({ start: gStart, count: gCount, materialIndex: gr.materialIndex });
-        }
-      }
-
-      if (strippedCount > 0 && keptPos.length > 36) {
-        baseExtracted.geometry.setAttribute('position', new THREE.Float32BufferAttribute(keptPos, 3));
-        if (normAttr) {
-          baseExtracted.geometry.setAttribute('normal', new THREE.Float32BufferAttribute(keptNorm, 3));
-        }
-        baseExtracted.geometry.clearGroups();
-        for (const ng of newGroups) {
-          baseExtracted.geometry.addGroup(ng.start, ng.count, ng.materialIndex);
-        }
-        baseExtracted.geometry.computeBoundingBox();
-      }
-    }
-
-    // Always generate clean unified side/box UVs over the base weapon so skins read uniformly!
+    // Generate clean unified side/box UVs BEFORE splitting so body and magazine match seamlessly
     ensureBoxProjectedUvs(baseExtracted.geometry, baseBox, true);
     baseExtracted.geometry.computeBoundingSphere();
-    baseExtracted.geometry.userData.sharedFbx = true;
+
+    // Non-destructively separate the ORIGINAL magazine geometry (zero triangles deleted!)
+    const split = separateOriginalMagazine(baseExtracted.geometry, baseExtracted.roles, {
+      bakedMagCut: spec.bakedMagCut,
+      magZFrac: spec.magZFrac,
+      magKind: spec.fbxMagKind,
+      rightHandAnchor: spec.rightHandAnchor,
+      baseBox,
+      isShotgun: spec.fbxMagKind === 'none',
+      isRevolver: spec.fbxMagKind === 'revolver',
+    });
+
+    split.bodyGeometry.userData.sharedFbx = true;
+    if (split.magPart) {
+      split.magPart.geometry.userData.sharedFbx = true;
+    }
 
     const parts: NormalizedFbxPart[] = [
       {
-        geometry: baseExtracted.geometry,
+        geometry: split.bodyGeometry,
         roles: baseExtracted.roles,
         isAttachment: false,
         mount: 'base',
@@ -963,21 +937,23 @@ export function loadGunFbx(weaponId: string): Promise<CachedGunFbxData | null> {
     const ejectZ = baseBox.min.z + baseSize.z * (isPistol ? 0.55 : 0.62);
     const scopeZ = baseBox.min.z + baseSize.z * 0.58;
     const scopeY = Math.max(sightHeightY - 0.025, baseBox.max.y - 0.01);
-    const magZ = baseBox.min.z + baseSize.z * (spec.magZFrac ?? (isPistol ? 0.8 : 0.56));
-    const magY = baseBox.min.y + baseSize.y * (isPistol ? 0.22 : 0.28);
+    const fallbackMagZ = baseBox.min.z + baseSize.z * (spec.magZFrac ?? (isPistol ? 0.8 : 0.56));
+    const fallbackMagY = baseBox.min.y + baseSize.y * (isPistol ? 0.22 : 0.28);
 
     const [mxOff, myOff, mzOff] = spec.muzzleOffset ?? [0, 0, 0];
     const data: CachedGunFbxData = {
       weaponId,
       spec,
       parts,
+      magPart: split.magPart,
+      magMode: split.mode,
       bounds: combinedBox,
       size: totalSize,
       muzzlePos: [(spec.dualWield ? 0.115 : 0) + mxOff, barrelY + myOff, muzzleZ + mzOff],
       ejectPos: [isPistol ? 0.03 : 0.042, barrelY + 0.02, ejectZ],
       sightHeightY,
       scopeCenter: [0, scopeY, scopeZ],
-      magAnchor: [0, magY, magZ],
+      magAnchor: split.magPart ? [...split.magPart.restCenter] : [0, fallbackMagY, fallbackMagZ],
       rightHandAnchor: [...spec.rightHandAnchor],
       leftHandAnchor: [...spec.leftHandAnchor],
     };
