@@ -43,6 +43,7 @@ export interface CfHealthResponse {
   ok: boolean;
   db: boolean;
   authConfigured: boolean;
+  googleOAuthConfigured?: boolean;
   ts: number;
 }
 
@@ -128,6 +129,11 @@ export function isCfApiHost(): boolean {
   return true;
 }
 
+export function startCfGoogleOAuth(): void {
+  if (typeof window === 'undefined' || typeof location === 'undefined') return;
+  window.location.href = '/api/auth/google';
+}
+
 export function setCfSessionToken(token: string | null): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
@@ -171,7 +177,7 @@ async function apiRequest<T>(
     const res = await fetch(path, {
       method,
       headers,
-      credentials: 'same-origin',
+      credentials: 'include',
       cache: 'no-store',
       body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
       signal: ctrl?.signal,
