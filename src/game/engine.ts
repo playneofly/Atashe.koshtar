@@ -2,6 +2,18 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ARSENAL_MAP, ArsenalItem, getItem, GrenadeKind } from './arsenal';
 import { FpsAudio } from './audio';
+import {
+  classifyMythicReloadTheme,
+  classifyReloadArchetype,
+  computeReloadPose,
+  createReloadPoseOut,
+  getReloadTimings,
+  getShotgunShellSchedule,
+  MythicReloadTheme,
+  ReloadArchetype,
+  ReloadRigAnchors,
+} from './reloadAnim';
+import { buildShotgunShellMesh } from './reloadParts';
 import { isSubscriptionRuntimeActive, loadSubscriptionPerks } from './subscriptionPerks';
 import {
   assignTeamLaneWaypoint,
@@ -617,8 +629,39 @@ export class FpsEngine {
   private dualLeftMuzzleTimer = 0;
   private dualLeftRecoil = 0;
   private lastStepIdx = 0;
+  private reloadMagOutPlayed = false;
   private reloadMagInPlayed = false;
+  private reloadSlapPlayed = false;
   private reloadSlidePlayed = false;
+  private reloadAmmoInserted = false;
+  private reloadArchetype: ReloadArchetype = 'rifle';
+  private reloadMythicTheme: MythicReloadTheme = 'none';
+  private reloadShellsToLoad = 0;
+  private reloadShellsLoaded = 0;
+  private reloadRevSpinPlayed = false;
+  private reloadDroppedMagMesh: THREE.Mesh | null = null;
+  private reloadShellMesh: THREE.Group | null = null;
+  private reloadPoseOut = createReloadPoseOut();
+  private reloadAnchors: ReloadRigAnchors = {
+    magRestX: 0,
+    magRestY: -0.09,
+    magRestZ: -0.1,
+    magBaseRotX: 0,
+    leftRestX: -0.02,
+    leftRestY: -0.02,
+    leftRestZ: -0.25,
+    boltRestZ: -0.08,
+    pumpRestZ: -0.28,
+    handleX: 0.02,
+    handleY: 0.02,
+    handleZ: -0.1,
+    portX: 0,
+    portY: -0.02,
+    portZ: -0.14,
+    cylRestX: 0,
+    cylRestY: 0.01,
+    cylRestZ: -0.09,
+  };
   private emptyClickCooldown = 0;
   private shellDropCooldown = 0;
 
@@ -1021,7 +1064,20 @@ export class FpsEngine {
     }
     this.fireBreathGroup.visible = false;
     this.mythicFxGroup.add(this.fireBreathGroup);
+
+    // Pooled detached falling magazine & 12-gauge shotgun shell (zero per-reload allocations!)
+    this.reloadDroppedMagMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.026, 0.095, 0.042),
+      new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.45, metalness: 0.72 }),
+    );
+    this.reloadDroppedMagMesh.visible = false;
+    this.viewModelAnchor.add(this.reloadDroppedMagMesh);
+
+    this.reloadShellMesh = buildShotgunShellMesh();
+    this.reloadShellMesh.visible = false;
+    this.viewModelAnchor.add(this.reloadShellMesh);
     this.viewModelAnchor.add(this.mythicFxGroup);
+    this.audio.preloadWeaponSounds();
 
     // Create 4 Blue ally bots + 5 Red enemy bots (5v5 CS-style team match!)
     const bluePersonalities: BotPersonality[] = ['rusher', 'support', 'sniper', 'rusher'];
@@ -2722,6 +2778,23 @@ export class FpsEngine {
     this.clearRemotePlayers();
     this.classicMapVisuals?.dispose();
     this.classicMapVisuals = null;
+    if (this.reloadDroppedMagMesh) {
+      this.reloadDroppedMagMesh.geometry.dispose();
+      (this.reloadDroppedMagMesh.material as THREE.Material).dispose();
+      this.reloadDroppedMagMesh.removeFromParent();
+      this.reloadDroppedMagMesh = null;
+    }
+    if (this.reloadShellMesh) {
+      this.reloadShellMesh.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material?.dispose();
+        }
+      });
+      this.reloadShellMesh.removeFromParent();
+      this.reloadShellMesh = null;
+    }
     this.karvansaraVisuals?.dispose();
     this.karvansaraVisuals = null;
     this.nightPortVisuals?.dispose();
@@ -4655,6 +4728,7 @@ export class FpsEngine {
     this.profile.deaths += 1;
     this.hitMarkerTimer = 0;
     this.scopeZoomLevel = 0;
+    this.cancelReloadAndResetVisuals();
     this.spectateDelayTimer = 2.0;
     this.spectating = false;
     if (this.roundPhase !== 'round_end') {
@@ -4794,8 +4868,7 @@ export class FpsEngine {
     if (this.activeSlot === slot && slot !== 4) return;
     if (this.activeSlot !== slot) this.prevActiveSlot = this.activeSlot;
     this.activeSlot = slot;
-    this.reloading = false;
-    this.reloadTimer = 0;
+    this.cancelReloadAndResetVisuals();
     this.scopeZoomLevel = 0;
     this.inspectTimer = 0;
     this.meleeAnimTimer = 0;
@@ -4834,6 +4907,53 @@ export class FpsEngine {
     this.selectSlot(next);
   }
 
+  private cancelReloadAndResetVisuals(): void {
+    this.reloading = false;
+    this.reloadTimer = 0;
+    this.reloadAmmoInserted = false;
+    this.reloadMagOutPlayed = false;
+    this.reloadMagInPlayed = false;
+    this.reloadSlapPlayed = false;
+    this.reloadSlidePlayed = false;
+    this.reloadRevSpinPlayed = false;
+    this.reloadShellsToLoad = 0;
+    this.reloadShellsLoaded = 0;
+    if (this.reloadDroppedMagMesh) this.reloadDroppedMagMesh.visible = false;
+    if (this.reloadShellMesh) this.reloadShellMesh.visible = false;
+    if (this.moltenOrbMesh) this.moltenOrbMesh.visible = false;
+    for (let i = 0; i < this.voxelPieces.length; i++) {
+      this.voxelPieces[i].mesh.visible = false;
+    }
+    const activeId = this.getActiveItemId();
+    const rig = this.viewModelCache.get(activeId);
+    if (rig) {
+      rig.magMesh.visible = true;
+      rig.magMesh.scale.setScalar(1);
+      rig.magMesh.position.copy(rig.magRestPos);
+      rig.magMesh.rotation.set(rig.magBaseRotX, 0, 0);
+      if (rig.dualLeftMagMesh && rig.dualLeftMagRestPos) {
+        rig.dualLeftMagMesh.visible = true;
+        rig.dualLeftMagMesh.position.copy(rig.dualLeftMagRestPos);
+        rig.dualLeftMagMesh.rotation.set(rig.magBaseRotX, 0, 0);
+      }
+      if (rig.boltMesh) {
+        rig.boltMesh.position.copy(rig.boltRestPos);
+        rig.boltMesh.rotation.z = 0;
+      }
+      if (rig.pumpMesh) {
+        rig.pumpMesh.position.copy(rig.pumpRestPos);
+      }
+      if (rig.cylinderMesh) {
+        rig.cylinderMesh.position.copy(rig.cylinderRestPos);
+        rig.cylinderMesh.rotation.set(0, 0, 0);
+      }
+      if (rig.saturnRingsGroup) {
+        rig.saturnRingsGroup.scale.setScalar(1);
+      }
+      rig.leftHandRig?.reset();
+    }
+  }
+
   public triggerReload(): void {
     if (this.mode !== 'playing' || !this.alive || this.roundPhase !== 'live' || this.reloading || this.activeSlot === 3) return;
     const id = this.getActiveItemId();
@@ -4841,20 +4961,54 @@ export class FpsEngine {
     if (spec.subType === 'grenade' || spec.subType === 'taser') return;
     const st = this.ensureStock(id);
     if (st.mag >= spec.magSize || st.reserve <= 0) return;
+
+    const eqSkin = getEquippedSkinForTarget(id, this.cosmetics);
+    this.reloadArchetype = classifyReloadArchetype(spec);
+    this.reloadMythicTheme = classifyMythicReloadTheme(eqSkin);
+
+    const shellsNeeded = Math.min(spec.magSize - st.mag, st.reserve);
+    this.reloadShellsToLoad = this.reloadArchetype === 'shotgun' ? shellsNeeded : 0;
+    this.reloadShellsLoaded = 0;
+
+    // Match reloadDuration exactly to spec.reloadTime (shotguns scale cleanly when topping up fewer shells)
+    const dur =
+      this.reloadArchetype === 'shotgun'
+        ? Math.max(0.75, spec.reloadTime * (0.3 + 0.7 * (shellsNeeded / Math.max(1, spec.magSize))))
+        : spec.reloadTime;
+
     this.reloading = true;
     this.scopeZoomLevel = 0;
     this.inspectTimer = 0;
-    this.reloadDuration = spec.reloadTime;
-    this.reloadTimer = spec.reloadTime;
+    this.reloadDuration = dur;
+    this.reloadTimer = dur;
+    this.reloadAmmoInserted = false;
+    this.reloadMagOutPlayed = false;
     this.reloadMagInPlayed = false;
+    this.reloadSlapPlayed = false;
     this.reloadSlidePlayed = false;
-    const eqSkin = getEquippedSkinForTarget(id, this.cosmetics);
-    if (id === 'awp' && eqSkin?.id === 'awp_saturn') {
+    this.reloadRevSpinPlayed = false;
+
+    // Match dropped mag visual material to active weapon skin
+    const rig = this.viewModelCache.get(id);
+    if (this.reloadDroppedMagMesh && rig?.magMaterial && rig.magMaterial instanceof THREE.MeshStandardMaterial) {
+      const dmMat = this.reloadDroppedMagMesh.material as THREE.MeshStandardMaterial;
+      dmMat.color.copy(rig.magMaterial.color);
+      dmMat.metalness = rig.magMaterial.metalness;
+      dmMat.roughness = rig.magMaterial.roughness;
+    }
+
+    if (this.reloadMythicTheme === 'saturn') {
       this.audio.playSaturnVoxelReload();
-    } else if (id === 'm4a1s' && eqSkin?.id === 'm4a1s_ember_dragon') {
+    } else if (this.reloadMythicTheme === 'ember_dragon') {
       this.audio.playMoltenOrbReload();
-    } else {
-      this.audio.playMagOut();
+    } else if (this.reloadMythicTheme === 'galaxy') {
+      this.audio.playGalaxyStarReload();
+    } else if (this.reloadArchetype === 'revolver') {
+      this.audio.playRevolverOpen();
+      this.reloadMagOutPlayed = true;
+    } else if (this.reloadArchetype === 'shotgun') {
+      // Per-shell cues fire inside the frame loop
+      this.reloadMagOutPlayed = true;
     }
     this.emitHud(true);
   }
@@ -5880,23 +6034,82 @@ export class FpsEngine {
 
     if (this.reloading && !isKnife) {
       this.reloadTimer -= dt;
-      const prog = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
-      if (!this.reloadMagInPlayed && prog >= 0.52) {
-        this.reloadMagInPlayed = true;
-        this.audio.playMagIn();
+      const prog = THREE.MathUtils.clamp(1 - this.reloadTimer / Math.max(0.01, this.reloadDuration), 0, 1);
+      const id = this.getActiveItemId();
+      const st = this.ensureStock(id);
+
+      if (this.reloadArchetype === 'shotgun' && this.reloadMythicTheme === 'none') {
+        const sched = getShotgunShellSchedule(this.reloadShellsToLoad);
+        while (
+          this.reloadShellsLoaded < this.reloadShellsToLoad &&
+          prog >= sched.shellInsertAt(this.reloadShellsLoaded)
+        ) {
+          this.reloadShellsLoaded += 1;
+          if (st.reserve > 0 && st.mag < spec.magSize) {
+            st.mag += 1;
+            st.reserve -= 1;
+          }
+          this.audio.playShellInsert(0.08);
+          this.emitHud(true);
+        }
+        if (!this.reloadSlidePlayed && prog >= sched.pumpStart + 0.04) {
+          this.reloadSlidePlayed = true;
+          this.audio.playPumpRack(0, 0.9, 0.06);
+        }
+      } else {
+        const timings = getReloadTimings(this.reloadArchetype, this.reloadMythicTheme);
+        if (!this.reloadMagOutPlayed && prog >= timings.magOutAt) {
+          this.reloadMagOutPlayed = true;
+          if (this.reloadMythicTheme === 'none') {
+            this.audio.playMagOut(0.08);
+          }
+        }
+        if (this.reloadArchetype === 'revolver' && !this.reloadRevSpinPlayed && prog >= 0.24) {
+          this.reloadRevSpinPlayed = true;
+          this.audio.playRevolverSpin(0.06);
+        }
+        if (!this.reloadMagInPlayed && prog >= timings.magInAt) {
+          this.reloadMagInPlayed = true;
+          if (this.reloadMythicTheme === 'none') {
+            if (this.reloadArchetype === 'revolver') this.audio.playShellInsert(0.06);
+            else this.audio.playMagIn(0.08);
+          }
+          // Ammo updates ONLY when the magazine is actually inserted!
+          if (!this.reloadAmmoInserted) {
+            this.reloadAmmoInserted = true;
+            const take = Math.min(spec.magSize - st.mag, st.reserve);
+            st.mag += take;
+            st.reserve -= take;
+            this.emitHud(true);
+          }
+        }
+        if (!this.reloadSlapPlayed && prog >= timings.slapAt) {
+          this.reloadSlapPlayed = true;
+          if (this.reloadMythicTheme === 'none' && this.reloadArchetype !== 'revolver' && this.reloadArchetype !== 'dual') {
+            this.audio.playMagSlap(0.08);
+          }
+        }
+        if (!this.reloadSlidePlayed && prog >= timings.rackAt) {
+          this.reloadSlidePlayed = true;
+          if (this.reloadArchetype === 'sniper') {
+            this.audio.playBoltCycle(0, 0.85, 0.1);
+          } else if (this.reloadArchetype === 'revolver') {
+            this.audio.playRevolverClose(0.08);
+          } else if (this.reloadArchetype === 'rifle' || this.reloadArchetype === 'smg' || this.reloadArchetype === 'mg') {
+            this.audio.playChargingHandle(0.08);
+          } else {
+            this.audio.playSlideRack(0.08);
+          }
+        }
       }
-      if (!this.reloadSlidePlayed && prog >= 0.85) {
-        this.reloadSlidePlayed = true;
-        this.audio.playSlideRack();
-      }
+
       if (this.reloadTimer <= 0) {
-        this.reloading = false;
-        const id = this.getActiveItemId();
-        const st = this.ensureStock(id);
-        const take = Math.min(spec.magSize - st.mag, st.reserve);
-        st.mag += take;
-        st.reserve -= take;
-        if (!this.reloadSlidePlayed) this.audio.playReloadFinish();
+        if (!this.reloadAmmoInserted && this.reloadArchetype !== 'shotgun') {
+          const take = Math.min(spec.magSize - st.mag, st.reserve);
+          st.mag += take;
+          st.reserve -= take;
+        }
+        this.cancelReloadAndResetVisuals();
         this.emitHud(true);
       }
     }
@@ -5907,6 +6120,19 @@ export class FpsEngine {
       : spec.auto
         ? held
         : this.fireJustPressed || (this.fireHeldTouch && this.fireCooldown <= 0);
+    // Shotguns can interrupt shell-by-shell reload to fire immediately once at least 1 shell is loaded!
+    if (
+      wantsFire &&
+      this.fireCooldown <= 0 &&
+      this.reloading &&
+      this.reloadArchetype === 'shotgun' &&
+      this.roundPhase === 'live'
+    ) {
+      const sgStock = this.ensureStock(spec.id);
+      if (sgStock.mag > 0) {
+        this.cancelReloadAndResetVisuals();
+      }
+    }
     if (wantsFire && this.fireCooldown <= 0 && !this.reloading && this.roundPhase === 'live') {
       if (isKnife) {
         this.firePlayerKnife(false);
@@ -6021,10 +6247,8 @@ export class FpsEngine {
     const isEmberDragonM4 = spec.id === 'm4a1s' && activeEqSkin?.id === 'm4a1s_ember_dragon';
     if (isEmberDragonM4) {
       this.dragonJawTimer = 0.22;
-      this.audio.playEmberDragonShot(1, 0);
-    } else {
-      this.audio.playShoot(spec, 1, useLeftDual ? -0.14 : spec.model.dualWield ? 0.14 : 0);
     }
+    this.audio.playShoot(spec, 1, useLeftDual ? -0.14 : spec.model.dualWield ? 0.14 : 0, activeEqSkin);
     this.reportSound(this.px, this.py + this.eyeY, this.pz, spec.id === 'm4a1s' || spec.id === 'usps' ? 18 : 36, 'blue');
 
     // Brass shell ejection!
@@ -6257,7 +6481,7 @@ export class FpsEngine {
     }
 
     if (st.mag === 0 && st.reserve > 0 && !this.reloading && spec.subType !== 'taser') {
-      if (!spec.hasScopeOverlay) this.triggerReload();
+      this.triggerReload();
     }
     this.emitHud(true);
   }
@@ -6269,7 +6493,12 @@ export class FpsEngine {
     this.meleeAnimTimer = this.meleeAnimDuration;
     this.meleeAnimHeavy = heavy;
     this.inspectTimer = 0;
-    this.audio.playKnifeSlash(heavy);
+    const knifeSkin = getEquippedSkinForTarget(knife.id, this.cosmetics);
+    if (knifeSkin?.id === 'knife_karambit_galaxy' || knifeSkin?.tier === 'mythic') {
+      this.audio.playGalaxyKnifeSlash(heavy);
+    } else {
+      this.audio.playKnifeSlash(heavy);
+    }
 
     this.camera.updateMatrixWorld();
     const ox = this.camera.position.x;
@@ -7320,7 +7549,6 @@ export class FpsEngine {
     const bobFade = Math.max(0, 1 - this.adsBlend * 1.15);
     const bobX = Math.sin(this.walkBob) * 0.011 * bobFade;
     const bobY = Math.abs(Math.cos(this.walkBob)) * 0.014 * bobFade;
-    const reloadDip = !isKnife && this.reloading ? Math.sin((1 - this.reloadTimer / this.reloadDuration) * Math.PI) * 0.2 : 0;
     const switchDip = this.switchAnim * 0.22;
 
     const ix = THREE.MathUtils.lerp(rig.hipLocalPos.x, rig.adsLocalPos.x, this.adsBlend);
@@ -7477,6 +7705,38 @@ export class FpsEngine {
       }
     }
 
+    // Default reset for pooled reload FX
+    if (this.reloadDroppedMagMesh) this.reloadDroppedMagMesh.visible = false;
+    if (this.reloadShellMesh) this.reloadShellMesh.visible = false;
+
+    const activeMythicTheme = !isKnife ? classifyMythicReloadTheme(equippedSkin) : 'none';
+    const activeArchetype = !isKnife ? classifyReloadArchetype(spec) : 'pistol';
+    let rPose = null;
+    if (this.reloading && !isKnife) {
+      const rp = THREE.MathUtils.clamp(1 - this.reloadTimer / Math.max(0.01, this.reloadDuration), 0, 1);
+      const a = this.reloadAnchors;
+      a.magRestX = rig.magRestPos.x;
+      a.magRestY = rig.magRestPos.y;
+      a.magRestZ = rig.magRestPos.z;
+      a.magBaseRotX = rig.magBaseRotX;
+      a.leftRestX = rig.leftHandRig ? rig.leftHandRig.restWristPos.x : -0.02;
+      a.leftRestY = rig.leftHandRig ? rig.leftHandRig.restWristPos.y : -0.02;
+      a.leftRestZ = rig.leftHandRig ? rig.leftHandRig.restWristPos.z : -0.25;
+      a.boltRestZ = rig.boltRestPos.z;
+      a.pumpRestZ = rig.pumpRestPos.z;
+      a.handleX = rig.chargingHandlePos.x;
+      a.handleY = rig.chargingHandlePos.y;
+      a.handleZ = rig.chargingHandlePos.z;
+      a.portX = rig.loadingPortPos.x;
+      a.portY = rig.loadingPortPos.y;
+      a.portZ = rig.loadingPortPos.z;
+      a.cylRestX = rig.cylinderRestPos.x;
+      a.cylRestY = rig.cylinderRestPos.y;
+      a.cylRestZ = rig.cylinderRestPos.z;
+      a.isTopMag = activeId === 'p90';
+      rPose = computeReloadPose(activeArchetype, activeMythicTheme, rp, a, this.reloadShellsToLoad, this.reloadPoseOut);
+    }
+
     // Dragon articulated lower jaw opens on shot, roar inspect, or molten-orb reload
     if (rig.dragonJawMesh) {
       let jawOpen = this.dragonJawTimer > 0 ? Math.sin((this.dragonJawTimer / 0.22) * Math.PI) * 0.58 : 0;
@@ -7484,128 +7744,169 @@ export class FpsEngine {
         const ip = 1 - this.inspectTimer / Math.max(0.1, this.inspectDuration);
         if (ip >= 0.42 && ip <= 0.8) jawOpen = Math.max(jawOpen, 0.55);
       }
-      if (isEmberDragonM4 && this.reloading) {
-        const rp = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
-        if (rp >= 0.25 && rp <= 0.68) jawOpen = Math.max(jawOpen, 0.65);
+      if (rPose && rPose.dragonJawOpen > jawOpen) {
+        jawOpen = rPose.dragonJawOpen;
       }
       rig.dragonJawMesh.rotation.x = jawOpen;
     }
 
-    // Mythic reload pose (never blocks center screen!)
-    let mythicReloadLift = 0;
-    let mythicReloadPitch = 0;
-    let mythicReloadYaw = 0;
-    let mythicReloadRoll = 0;
-    if (isSaturnAwp && this.reloading) {
-      const rp = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
-      const rEnv = Math.sin(rp * Math.PI);
-      mythicReloadLift = rEnv * 0.08;
-      mythicReloadPitch = rEnv * 0.22;
-      mythicReloadYaw = Math.sin(rp * Math.PI * 2) * 0.2;
-      mythicReloadRoll = rEnv * 0.24;
-    } else if (isEmberDragonM4 && this.reloading) {
-      const rp = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
-      const rEnv = Math.sin(rp * Math.PI);
-      mythicReloadLift = rEnv * 0.04;
-      mythicReloadRoll = -0.28 * rEnv;
-      mythicReloadPitch = 0.14 * rEnv;
+    // Boost Saturn rings during mythic reload
+    if (rig.saturnRingsGroup && rPose && rPose.saturnRingBoost > 0) {
+      const b = rPose.saturnRingBoost;
+      rig.saturnRingsGroup.scale.setScalar(1 + b * 0.65);
+      rig.saturnRingsGroup.rotation.y += dt * (b * 5.2);
     }
 
-    const effectiveReloadDip = (isSaturnAwp || isEmberDragonM4) && this.reloading ? reloadDip * 0.25 : reloadDip;
-
     this.viewModelAnchor.position.set(
-      ix + bobX + meleeLeft + insCenterX,
-      iy - bobY - effectiveReloadDip - switchDip + insLift + mythicReloadLift,
-      iz + this.recoilKick * 0.11 + meleeFwd,
+      ix + bobX + meleeLeft + insCenterX + (rPose ? rPose.gunX : 0),
+      iy - bobY - switchDip + insLift + (rPose ? rPose.gunY : 0),
+      iz + this.recoilKick * 0.11 + meleeFwd + (rPose ? rPose.gunZ : 0),
     );
     this.viewModelAnchor.rotation.set(
-      this.recoilKick * 0.11 - effectiveReloadDip * 1.15 - switchDip * 1.4 + meleePitch + insPitch + mythicReloadPitch,
-      (this.sprinting ? 0.14 : 0) + insYaw + meleeYaw + mythicReloadYaw,
-      (this.sliding ? 0.22 : this.reloading && !isKnife && !isSaturnAwp ? -0.32 : 0) + insRoll + meleeRoll + mythicReloadRoll,
+      this.recoilKick * 0.11 - switchDip * 1.4 + meleePitch + insPitch + (rPose ? rPose.gunPitch : 0),
+      (this.sprinting ? 0.14 : 0) + insYaw + meleeYaw + (rPose ? rPose.gunYaw : 0),
+      (this.sliding ? 0.22 : 0) + insRoll + meleeRoll + (rPose ? rPose.gunRoll : 0),
     );
 
     if (isKnife) return;
 
-    // Reload mag animation (visual only — reloadDuration unchanged!)
-    if (this.reloading) {
-      const p = 1 - this.reloadTimer / Math.max(0.01, this.reloadDuration);
-      const drop = p < 0.5 ? p * 2 : (1 - p) * 2;
-      if (isSaturnAwp) {
-        // Phase 1: old mag glows purple & shatters into squares; Phase 2: new mag assembles from squares!
-        const scatter = p < 0.5 ? p * 2 : (1 - p) * 2;
-        rig.magMesh.visible = p < 0.18 || p > 0.82;
-        rig.magMesh.position.y = rig.magRestY - scatter * 0.06;
-        rig.magMesh.rotation.y = p * Math.PI * 1.2;
-        rig.magMesh.rotation.z = scatter * 0.22;
+    // Apply reload transforms to magazine, falling mag, left hand, shell, cylinder, bolt & pump
+    if (rPose) {
+      const p = THREE.MathUtils.clamp(1 - this.reloadTimer / Math.max(0.01, this.reloadDuration), 0, 1);
+
+      rig.magMesh.visible = rPose.magVisible;
+      rig.magMesh.position.set(rPose.magX, rPose.magY, rPose.magZ);
+      rig.magMesh.rotation.set(rPose.magRotX, rPose.magRotY, rPose.magRotZ);
+      rig.magMesh.scale.setScalar(rPose.magScale);
+
+      if (rig.dualLeftMagMesh && rig.dualLeftMagRestPos) {
+        rig.dualLeftMagMesh.visible = rPose.magVisible;
+        rig.dualLeftMagMesh.position.set(
+          rig.dualLeftMagRestPos.x,
+          rig.dualLeftMagRestPos.y + rPose.dualLeftMagOffsetY,
+          rig.dualLeftMagRestPos.z,
+        );
+        rig.dualLeftMagMesh.rotation.set(rig.magBaseRotX, 0, rPose.dualLeftMagRotZ);
+      }
+
+      if (this.reloadDroppedMagMesh && rPose.dropMagActive) {
+        this.reloadDroppedMagMesh.visible = true;
+        this.reloadDroppedMagMesh.position.set(
+          rig.magRestPos.x + rPose.dropMagOffsetX,
+          rig.magRestPos.y + rPose.dropMagOffsetY,
+          rig.magRestPos.z + rPose.dropMagOffsetZ,
+        );
+        this.reloadDroppedMagMesh.rotation.set(rPose.dropMagRotX, 0, rPose.dropMagRotZ);
+      }
+
+      if (this.reloadShellMesh && rPose.shellVisible) {
+        this.reloadShellMesh.visible = true;
+        this.reloadShellMesh.position.set(rPose.shellX, rPose.shellY, rPose.shellZ);
+        this.reloadShellMesh.rotation.set(rPose.shellRotX, 0, 0);
+      }
+
+      if (rig.cylinderMesh) {
+        rig.cylinderMesh.position.set(
+          rig.cylinderRestPos.x + rPose.cylOffsetX,
+          rig.cylinderRestPos.y + rPose.cylOffsetY,
+          rig.cylinderRestPos.z,
+        );
+        rig.cylinderMesh.rotation.set(rPose.cylSpinX, 0, rPose.cylRotZ);
+      }
+
+      // Move left articulated hand + forearm sleeve together (zero floating hands!)
+      if (rig.leftHandRig && activeArchetype !== 'dual') {
+        rig.leftHandRig.setWristTarget(
+          rPose.handX,
+          rPose.handY,
+          rPose.handZ,
+          rPose.handRotX,
+          rPose.handRotY,
+          rPose.handRotZ,
+        );
+      }
+
+      // Mythic particle/orb FX (pooled, zero allocations)
+      if (activeMythicTheme === 'saturn' || activeMythicTheme === 'galaxy') {
+        const fx = rPose.fxIntensity;
         for (let i = 0; i < this.voxelPieces.length; i++) {
           const vp = this.voxelPieces[i];
-          vp.mesh.visible = p >= 0.12 && p <= 0.88;
+          vp.mesh.visible = fx > 0.04;
+          const orbitAng = p * Math.PI * 3.6 + (i / this.voxelPieces.length) * Math.PI * 2;
+          const rSpread = fx * (activeMythicTheme === 'saturn' ? 0.11 : 0.095);
           vp.mesh.position.set(
-            vp.dirX * scatter,
-            rig.magRestY - 0.12 + vp.dirY * scatter,
-            -0.2 + vp.dirZ * scatter,
+            rig.magRestPos.x + Math.cos(orbitAng) * rSpread + vp.dirX * fx * 0.35,
+            rig.magRestPos.y - 0.04 + Math.sin(orbitAng * 1.4) * (0.045 * fx) + vp.dirY * fx * 0.3,
+            rig.magRestPos.z + Math.sin(orbitAng) * rSpread * 0.65,
           );
-          vp.mesh.rotation.set(p * 6 + i, p * 4, 0);
-          vp.mesh.scale.setScalar(0.65 + (1 - Math.abs(p - 0.5) * 2) * 0.75);
+          vp.mesh.rotation.set(p * 7 + i, p * 5, 0);
+          vp.mesh.scale.setScalar(0.45 + fx * 0.85);
+          const vMat = vp.mesh.material as THREE.MeshBasicMaterial;
+          if (activeMythicTheme === 'galaxy') {
+            vMat.color.setHex(i % 2 === 0 ? 0xe879f9 : 0x67e8f9);
+          } else {
+            vMat.color.setHex(i % 3 === 0 ? 0xffd54f : i % 2 === 0 ? 0xe879f9 : 0xa855f7);
+          }
         }
-      } else if (isEmberDragonM4) {
-        // Old mag burns into ash & embers; dragon spits molten orb into magwell -> hardens into new mag!
-        rig.magMesh.visible = p < 0.3 || p > 0.68;
-        const magScale = p < 0.3 ? Math.max(0.15, 1 - p / 0.3) : Math.min(1, (p - 0.68) / 0.25);
-        rig.magMesh.scale.setScalar(Math.max(0.05, magScale));
-        rig.magMesh.position.y = rig.magRestY;
-        if (this.moltenOrbMesh && p >= 0.26 && p <= 0.72) {
-          const op = (p - 0.26) / 0.46;
+      } else if (activeMythicTheme === 'ember_dragon') {
+        if (this.moltenOrbMesh && p >= 0.24 && p <= 0.74) {
+          const op = (p - 0.24) / 0.5;
           this.moltenOrbMesh.visible = true;
           this.moltenOrbMesh.position.set(
-            0,
-            THREE.MathUtils.lerp(0.03, rig.magRestY - 0.03, op) + Math.sin(op * Math.PI) * 0.04,
-            THREE.MathUtils.lerp(-0.68, -0.195, op),
+            rig.magRestPos.x,
+            THREE.MathUtils.lerp(0.03, rig.magRestPos.y - 0.02, op) + Math.sin(op * Math.PI) * 0.045,
+            THREE.MathUtils.lerp(-0.62, rig.magRestPos.z, op),
           );
-          this.moltenOrbMesh.scale.setScalar(0.75 + Math.sin(op * Math.PI) * 0.45);
+          this.moltenOrbMesh.scale.setScalar(0.7 + Math.sin(op * Math.PI) * 0.55);
         }
         for (let i = 0; i < 8; i++) {
           const vp = this.voxelPieces[i];
-          vp.mesh.visible = p >= 0.08 && p <= 0.48;
-          const ap = Math.max(0, (p - 0.08) / 0.4);
+          vp.mesh.visible = p >= 0.08 && p <= 0.55;
+          const ap = Math.max(0, (p - 0.08) / 0.47);
+          const vMat = vp.mesh.material as THREE.MeshBasicMaterial;
+          vMat.color.setHex(i % 2 === 0 ? 0xff5722 : 0xffd54f);
           vp.mesh.position.set(
-            vp.dirX * ap * 0.7,
-            rig.magRestY - 0.06 + ap * 0.14,
-            -0.2 + vp.dirZ * ap * 0.6,
+            rig.magRestPos.x + vp.dirX * ap * 0.75,
+            rig.magRestPos.y - 0.06 + ap * 0.16,
+            rig.magRestPos.z + vp.dirZ * ap * 0.65,
           );
-          vp.mesh.scale.setScalar(Math.max(0.1, (1 - ap) * 0.75));
+          vp.mesh.scale.setScalar(Math.max(0.1, (1 - ap) * 0.85));
         }
-      } else {
-        rig.magMesh.visible = true;
-        rig.magMesh.scale.setScalar(1);
-        rig.magMesh.position.y = rig.magRestY - drop * 0.16;
-        rig.magMesh.rotation.y = 0;
-        rig.magMesh.rotation.z = 0;
       }
     } else {
       rig.magMesh.visible = true;
       rig.magMesh.scale.setScalar(1);
-      rig.magMesh.position.y = rig.magRestY;
-      rig.magMesh.rotation.y = 0;
-      rig.magMesh.rotation.z = 0;
+      rig.magMesh.position.copy(rig.magRestPos);
+      rig.magMesh.rotation.set(rig.magBaseRotX, 0, 0);
+      if (rig.dualLeftMagMesh && rig.dualLeftMagRestPos) {
+        rig.dualLeftMagMesh.visible = true;
+        rig.dualLeftMagMesh.position.copy(rig.dualLeftMagRestPos);
+        rig.dualLeftMagMesh.rotation.set(rig.magBaseRotX, 0, 0);
+      }
+      if (rig.cylinderMesh) {
+        rig.cylinderMesh.position.copy(rig.cylinderRestPos);
+        rig.cylinderMesh.rotation.set(0, 0, 0);
+      }
+      rig.leftHandRig?.reset();
     }
 
-    // Bolt/slide blowback, shotgun pump rack, hammer snap, trigger pull, & dual-wield left pistol!
+    // Bolt/slide blowback + reload cycle, shotgun pump rack, hammer snap, trigger pull, & dual-wield left pistol!
     if (rig.boltMesh) {
       if (spec.model.boltAction) {
         const activeBolt = this.pumpTimer > 0;
         const bp = activeBolt ? 1 - this.pumpTimer / 0.45 : 0;
-        const slideBack = activeBolt ? Math.sin(bp * Math.PI) * 0.075 : 0;
-        const liftSpin = activeBolt ? Math.sin(Math.min(1, bp * 1.25) * Math.PI) * 0.62 : 0;
-        rig.boltMesh.position.z = rig.boltRestZ + slideBack;
-        rig.boltMesh.rotation.z = liftSpin;
+        const shotSlide = activeBolt ? Math.sin(bp * Math.PI) * 0.075 : 0;
+        const shotLift = activeBolt ? Math.sin(Math.min(1, bp * 1.25) * Math.PI) * 0.62 : 0;
+        rig.boltMesh.position.z = rig.boltRestZ + shotSlide + (rPose ? rPose.boltOffsetZ : 0);
+        rig.boltMesh.rotation.z = shotLift + (rPose ? rPose.boltRotZ : 0);
       } else {
-        rig.boltMesh.position.z = rig.boltRestZ + this.recoilKick * 0.045;
-        rig.boltMesh.rotation.z = 0;
+        rig.boltMesh.position.z = rig.boltRestZ + this.recoilKick * 0.045 + (rPose ? rPose.boltOffsetZ : 0);
+        rig.boltMesh.rotation.z = rPose ? rPose.boltRotZ : 0;
       }
     }
     if (rig.pumpMesh) {
-      rig.pumpMesh.position.z = rig.pumpRestZ + Math.sin(this.pumpTimer * Math.PI * 2.2) * 0.075 * (this.pumpTimer > 0 ? 1 : 0);
+      const shotPump = this.pumpTimer > 0 ? Math.sin(this.pumpTimer * Math.PI * 2.2) * 0.075 : 0;
+      rig.pumpMesh.position.z = rig.pumpRestZ + shotPump + (rPose ? rPose.pumpOffsetZ : 0);
     }
     if (rig.hammerMesh) {
       rig.hammerMesh.rotation.x = rig.hammerRestRotX + this.hammerAnim * 0.72;
@@ -7615,7 +7916,8 @@ export class FpsEngine {
     }
     if (rig.dualAltLeft) {
       rig.dualAltLeft.muzzleFlash.visible = this.dualLeftMuzzleTimer > 0;
-      rig.dualAltLeft.slideMesh.position.z = rig.dualAltLeft.slideRestZ + this.dualLeftRecoil * 0.045;
+      rig.dualAltLeft.slideMesh.position.z =
+        rig.dualAltLeft.slideRestZ + this.dualLeftRecoil * 0.045 + (rPose ? rPose.boltOffsetZ : 0);
       if (rig.dualAltLeft.hammerMesh) {
         rig.dualAltLeft.hammerMesh.rotation.x = rig.dualAltLeft.hammerRestRotX + (this.dualLeftRecoil > 0.2 ? 0.65 : 0);
       }

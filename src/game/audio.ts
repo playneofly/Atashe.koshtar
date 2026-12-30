@@ -2,6 +2,63 @@ import { ArsenalItem, GrenadeKind } from './arsenal';
 import { SkinTier } from './cosmetics';
 import { isSubscriptionRuntimeActive, loadSubscriptionPerks } from './subscriptionPerks';
 
+export type WeaponMp3Key = 'pistol' | 'smg' | 'rifle' | 'sniper' | 'shotgun';
+
+export const WEAPON_MP3_URLS: Record<WeaponMp3Key, string> = {
+  pistol: '/sounds/pistol.mp3',
+  smg: '/sounds/smg.mp3',
+  rifle: '/sounds/rifle.mp3',
+  sniper: '/sounds/sniper.mp3',
+  shotgun: '/sounds/shotgun.mp3',
+};
+
+export interface AudioSkinLike {
+  id?: string;
+  tier?: SkinTier | string;
+  pattern?: string;
+  emberDragon?: boolean;
+  saturnRings?: boolean;
+}
+
+/**
+ * Maps normal firearms to their shared MP3 fire sample.
+ * LMGs share the heavy rifle sample; equipment/knife/taser return null.
+ */
+export function resolveWeaponSoundCategory(item: Pick<ArsenalItem, 'subType'>): WeaponMp3Key | null {
+  switch (item.subType) {
+    case 'pistol':
+      return 'pistol';
+    case 'smg':
+      return 'smg';
+    case 'rifle':
+    case 'mg':
+      return 'rifle';
+    case 'sniper':
+      return 'sniper';
+    case 'shotgun':
+      return 'shotgun';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Returns true for any skin that MUST bypass normal MP3 weapon sounds and use
+ * its own unique synthesized audio (all mythic skins + karambit galaxy).
+ */
+export function isMythicAudioSkin(skin?: AudioSkinLike | null): boolean {
+  if (!skin) return false;
+  if (skin.tier === 'mythic') return true;
+  if (skin.emberDragon || skin.saturnRings) return true;
+  const id = skin.id ?? '';
+  return (
+    id === 'awp_saturn' ||
+    id === 'm4a1s_ember_dragon' ||
+    id === 'knife_karambit_galaxy' ||
+    id.includes('karambit_galaxy')
+  );
+}
+
 export interface WeaponSoundProfile {
   clickHz: number;
   clickVol: number;
@@ -78,6 +135,8 @@ export const WEAPON_SOUND_PROFILES: Record<string, WeaponSoundProfile> = {
 export class FpsAudio {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private weaponBuffers = new Map<WeaponMp3Key, AudioBuffer>();
+  private weaponBufferPromises = new Map<WeaponMp3Key, Promise<AudioBuffer | null>>();
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private muted = false;
@@ -149,6 +208,7 @@ export class FpsAudio {
       }
       this.ensureNoiseBuffer(this.ctx);
       this.getOutput(this.ctx);
+      this.preloadWeaponSounds();
     }
     if (this.ctx.state !== 'running') {
       void this.ctx.resume().catch(() => {});
@@ -163,6 +223,47 @@ export class FpsAudio {
         // ignore
       }
     }
+  }
+
+  /** Fetches and decodes each normal weapon fire MP3 once into memory. */
+  public preloadWeaponSounds(): void {
+    if (typeof window === 'undefined' || typeof fetch === 'undefined') return;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        return;
+      }
+      this.ensureNoiseBuffer(this.ctx);
+      this.getOutput(this.ctx);
+    }
+    const ctx = this.ctx;
+    (Object.keys(WEAPON_MP3_URLS) as WeaponMp3Key[]).forEach((key) => {
+      if (this.weaponBuffers.has(key) || this.weaponBufferPromises.has(key)) return;
+      const url = WEAPON_MP3_URLS[key];
+      const promise = fetch(url)
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((buf) => ctx.decodeAudioData(buf.slice(0)))
+        .then((decoded) => {
+          this.weaponBuffers.set(key, decoded);
+          return decoded;
+        })
+        .catch(() => null)
+        .finally(() => {
+          this.weaponBufferPromises.delete(key);
+        });
+      this.weaponBufferPromises.set(key, promise);
+    });
+  }
+
+  public isWeaponSoundLoaded(key: WeaponMp3Key): boolean {
+    return this.weaponBuffers.has(key);
   }
 
   public setMuted(m: boolean): void {
@@ -208,14 +309,103 @@ export class FpsAudio {
   }
 
   /**
-   * 4-Layer weapon synthesis with unique profile per weapon, ±4% pitch jitter,
-   * distance volume attenuation, and stereo panning.
+   * Plays decoded MP3 fire sound for normal/epic/legendary guns with slight random
+   * pitch variation, OR unique synthesized audio for mythic skins.
+   * Falls back to 4-layer synthesis if an MP3 buffer has not finished decoding yet.
    */
-  public playShoot(item: ArsenalItem, volumeScale = 1, pan = 0): void {
+  public playShoot(item: ArsenalItem, volumeScale = 1, pan = 0, skin?: AudioSkinLike | null): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
     const v = Math.min(1, Math.max(0.04, volumeScale));
+
+    // Mythic skins MUST keep their own unique synthesized sounds and never play MP3s
+    if (isMythicAudioSkin(skin)) {
+      if (skin?.id === 'awp_saturn' || skin?.saturnRings) {
+        this.playSaturnShot(v, pan);
+        return;
+      }
+      if (skin?.id === 'm4a1s_ember_dragon' || skin?.emberDragon) {
+        this.playEmberDragonShot(v, pan);
+        return;
+      }
+      this.playGenericMythicShot(item, v, pan);
+      return;
+    }
+
+    const p = WEAPON_SOUND_PROFILES[item.id] ?? DEFAULT_PROFILE;
+    const mp3Key = resolveWeaponSoundCategory(item);
+    if (mp3Key) {
+      const buffer = this.weaponBuffers.get(mp3Key);
+      if (buffer) {
+        const out = this.makeBus(ctx, pan);
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+
+        // Slight random pitch per shot + subtle per-weapon timbre shaping
+        let basePitch = 1.0;
+        let gainScale = 0.9;
+        if (item.id === 'deagle') {
+          basePitch = 0.84;
+          gainScale = 1.08;
+        } else if (item.id === 'r8_revolver') {
+          basePitch = 0.8;
+          gainScale = 1.1;
+        } else if (item.id === 'awp') {
+          basePitch = 0.9;
+          gainScale = 1.08;
+        } else if (item.id === 'ssg08') {
+          basePitch = 1.05;
+          gainScale = 0.95;
+        } else if (item.id === 'g3sg1' || item.id === 'scar20') {
+          basePitch = 1.08;
+          gainScale = 0.88;
+        } else if (item.id === 'sawed_off') {
+          basePitch = 0.88;
+          gainScale = 1.05;
+        } else if (item.id === 'mac10' || item.id === 'mp9') {
+          basePitch = 1.06;
+        } else if (item.id === 'ump45') {
+          basePitch = 0.92;
+        } else if (item.id === 'ak47') {
+          basePitch = 0.94;
+          gainScale = 1.0;
+        } else if (item.id === 'm249' || item.id === 'negev') {
+          basePitch = 0.91;
+          gainScale = 0.96;
+        }
+        src.playbackRate.value = basePitch * (1 + (Math.random() * 2 - 1) * 0.055);
+
+        const gain = ctx.createGain();
+        gain.gain.value = (item.silenced ? 0.64 : gainScale) * v;
+
+        if (item.silenced) {
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 2400;
+          lp.Q.value = 0.85;
+          src.connect(lp);
+          lp.connect(gain);
+        } else {
+          src.connect(gain);
+        }
+        gain.connect(out);
+        src.start(t);
+
+        if (p.mech === 'bolt') {
+          this.playBoltCycle(0.28, v * 0.62, pan);
+        } else if (p.mech === 'pump') {
+          this.playPumpRack(0.16, v * 0.68, pan);
+        } else if (p.mech === 'rattle') {
+          this.toneOut(ctx, out, t + 0.03, 'triangle', this.jit(720), this.jit(480), 0.022, 0.055 * v);
+        } else if (p.mech === 'revolver') {
+          this.toneOut(ctx, out, t + 0.22, 'square', this.jit(1180), this.jit(760), 0.025, 0.05 * v);
+        }
+        return;
+      }
+      this.preloadWeaponSounds();
+    }
+
     const out = this.makeBus(ctx, pan);
 
     if (item.subType === 'taser') {
@@ -224,8 +414,6 @@ export class FpsAudio {
       this.toneOut(ctx, out, t + 0.03, 'square', this.jit(1420), 420, 0.12, 0.14 * v);
       return;
     }
-
-    const p = WEAPON_SOUND_PROFILES[item.id] ?? DEFAULT_PROFILE;
 
     // Layer 1: Transient mechanical click / hammer snap
     this.toneOut(ctx, out, t, 'square', this.jit(p.clickHz), this.jit(p.clickHz * 0.35), 0.014, p.clickVol * v);
@@ -303,6 +491,65 @@ export class FpsAudio {
     this.toneOut(ctx, out, t, 'triangle', this.jit(290), this.jit(470), 0.07, 0.11 * vol);
     this.noiseOut(ctx, out, t + 0.09, 0.055, 1950, 1.6, 0.1 * vol);
     this.toneOut(ctx, out, t + 0.09, 'triangle', this.jit(450), this.jit(280), 0.06, 0.1 * vol);
+  }
+
+  public playMagSlap(pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    this.toneOut(ctx, out, t, 'sine', this.jit(185), this.jit(78), 0.065, 0.16);
+    this.noiseOut(ctx, out, t, 0.04, 1550, 1.1, 0.11);
+    this.toneOut(ctx, out, t + 0.012, 'square', this.jit(960), this.jit(620), 0.022, 0.07);
+  }
+
+  public playChargingHandle(pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    this.noiseOut(ctx, out, t, 0.068, 2850, 1.9, 0.11);
+    this.toneOut(ctx, out, t, 'triangle', this.jit(540), this.jit(890), 0.06, 0.09);
+    this.noiseOut(ctx, out, t + 0.09, 0.052, 2350, 1.7, 0.12);
+    this.toneOut(ctx, out, t + 0.09, 'square', this.jit(1040), this.jit(460), 0.036, 0.1);
+  }
+
+  public playShellInsert(pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    this.noiseOut(ctx, out, t, 0.038, 2600, 1.8, 0.09);
+    this.toneOut(ctx, out, t, 'triangle', this.jit(490), this.jit(780), 0.042, 0.11);
+    this.toneOut(ctx, out, t + 0.04, 'sine', this.jit(1420), this.jit(980), 0.028, 0.08);
+  }
+
+  public playRevolverOpen(pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    this.toneOut(ctx, out, t, 'square', this.jit(1100), this.jit(520), 0.028, 0.09);
+    this.noiseOut(ctx, out, t + 0.02, 0.05, 1900, 1.5, 0.08);
+  }
+
+  public playRevolverSpin(pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    for (let i = 0; i < 6; i++) {
+      this.toneOut(ctx, out, t + i * 0.038, 'triangle', this.jit(1680 + i * 60), this.jit(1180), 0.02, 0.06);
+    }
+  }
+
+  public playRevolverClose(pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    this.toneOut(ctx, out, t, 'square', this.jit(940), this.jit(420), 0.035, 0.12);
+    this.toneOut(ctx, out, t + 0.02, 'sine', this.jit(260), this.jit(110), 0.055, 0.11);
   }
 
   public playShellDrop(pan = 0.35): void {
@@ -743,6 +990,67 @@ export class FpsAudio {
     this.toneOut(ctx, out, t + 0.55, 'triangle', 520, 260, 0.14, 0.16);
   }
 
+  public playSaturnShot(volumeScale = 1, pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    const v = Math.max(0.08, Math.min(1.1, volumeScale));
+    // Deep cosmic gravity sub-boom
+    this.toneOut(ctx, out, t, 'sine', this.jit(168), this.jit(26), 0.56, 0.44 * v);
+    this.toneOut(ctx, out, t, 'sawtooth', this.jit(128), this.jit(36), 0.38, 0.28 * v);
+    // Nebula blast transient
+    this.noiseOut(ctx, out, t, 0.42, this.jit(1180), 0.52, 0.36 * v);
+    // Golden planetary ring resonant shimmer
+    this.toneOut(ctx, out, t + 0.01, 'triangle', this.jit(740), this.jit(520), 0.46, 0.14 * v);
+    this.toneOut(ctx, out, t + 0.025, 'sine', this.jit(1480), this.jit(1120), 0.54, 0.11 * v);
+    // Distant cosmic echo tail
+    this.noiseOut(ctx, out, t + 0.18, 0.72, this.jit(680), 0.55, 0.16 * v);
+    // Crisp cosmic bolt cycle follow-up
+    this.playBoltCycle(0.32, v * 0.65, pan);
+  }
+
+  public playGenericMythicShot(item: ArsenalItem, volumeScale = 1, pan = 0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.makeBus(ctx, pan);
+    const v = Math.max(0.08, Math.min(1.1, volumeScale));
+    const p = WEAPON_SOUND_PROFILES[item.id] ?? DEFAULT_PROFILE;
+    this.toneOut(ctx, out, t, 'sawtooth', this.jit(p.thumpF0 * 0.85), this.jit(p.thumpF1 * 0.7), p.thumpDur + 0.08, 0.28 * v);
+    this.noiseOut(ctx, out, t, p.noiseDur + 0.06, this.jit(p.noiseHz * 0.9), p.noiseQ, 0.28 * v);
+    this.toneOut(ctx, out, t + 0.01, 'triangle', this.jit(980), this.jit(660), 0.24, 0.1 * v);
+    if (p.mech === 'bolt') this.playBoltCycle(0.28, v * 0.65, pan);
+    else if (p.mech === 'pump') this.playPumpRack(0.16, v * 0.68, pan);
+  }
+
+  public playGalaxyKnifeSlash(heavy = false): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+    this.noiseOut(ctx, out, t, heavy ? 0.22 : 0.14, heavy ? 2100 : 3000, 1.35, heavy ? 0.22 : 0.16);
+    this.toneOut(ctx, out, t, 'sine', this.jit(heavy ? 780 : 1040), this.jit(heavy ? 320 : 520), heavy ? 0.22 : 0.14, 0.13);
+    this.toneOut(ctx, out, t + 0.02, 'triangle', this.jit(1560), this.jit(1980), 0.18, 0.09);
+  }
+
+  public playGalaxyStarReload(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const out = this.getOutput(ctx);
+    // Starlight scatter dissolve
+    [1318, 1760, 1480, 1975].forEach((hz, i) => {
+      this.toneOut(ctx, out, t + i * 0.045, 'sine', this.jit(hz), this.jit(hz * 0.72), 0.14, 0.065);
+    });
+    this.noiseOut(ctx, out, t + 0.05, 0.28, 3400, 1.8, 0.08);
+    // Celestial chime reassembly
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((hz, i) => {
+      this.toneOut(ctx, out, t + 0.45 + i * 0.06, 'sine', hz, hz * 1.015, 0.24, 0.085);
+    });
+    this.toneOut(ctx, out, t + 0.8, 'triangle', 1046.5, 523.25, 0.12, 0.1);
+  }
+
   public playSaturnInspect(): void {
     const ctx = this.ready();
     if (!ctx) return;
@@ -763,6 +1071,8 @@ export class FpsAudio {
     [980, 1320, 1760, 740].forEach((hz, i) => {
       this.toneOut(ctx, out, t + i * 0.04, 'square', hz, hz * 0.6, 0.06, 0.065);
     });
+    // Cosmic stardust hum
+    this.noiseOut(ctx, out, t + 0.18, 0.34, 2800, 1.5, 0.07);
     // Voxel assemble chime
     [523, 659, 987, 1318].forEach((hz, i) => {
       this.toneOut(ctx, out, t + 0.52 + i * 0.055, 'sine', hz, hz * 1.02, 0.14, 0.085);

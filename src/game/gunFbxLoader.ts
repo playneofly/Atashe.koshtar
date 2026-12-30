@@ -56,6 +56,12 @@ export interface WeaponFbxSpec {
   attachments?: GunAttachmentSpec[];
   /** Human-readable mapping reason for documentation/table */
   label: string;
+  /** Optional normalized [minZ, maxZ, maxY] box of baked hanging mag to remove from base mesh */
+  bakedMagCut?: [number, number, number];
+  /** Override normalized Z fraction [0..1] for detachable mag center */
+  magZFrac?: number;
+  /** Override magazine visual archetype for FBX moving mag mesh */
+  fbxMagKind?: 'pistol' | 'curved' | 'straight' | 'smg' | 'p90' | 'bizon' | 'sniper' | 'none' | 'revolver';
 }
 
 /**
@@ -156,6 +162,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.009, -0.044, -0.025],
     leftHandAnchor: [-0.016, -0.062, -0.118],
     adsZ: -0.21,
+    bakedMagCut: [0.37, 0.56, 0.54],
+    magZFrac: 0.46,
+    fbxMagKind: 'smg',
     label: 'SubmachineGun_4.fbx',
   },
   cz75: {
@@ -170,6 +179,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.014, -0.056, -0.055],
     adsZ: -0.22,
     attachments: [{ file: 'Grip.fbx', mount: 'under', scaleMult: 0.85, offset: [0, 0.008, -0.05] }],
+    fbxMagKind: 'pistol',
     label: 'Pistol_2.fbx + Grip.fbx',
   },
   deagle: {
@@ -183,6 +193,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.008, -0.044, 0.006],
     leftHandAnchor: [-0.015, -0.048, -0.018],
     adsZ: -0.24,
+    fbxMagKind: 'pistol',
     label: 'Pistol_6.fbx',
   },
   r8_revolver: {
@@ -196,6 +207,7 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.008, -0.042, -0.004],
     leftHandAnchor: [-0.015, -0.046, -0.026],
     adsZ: -0.24,
+    fbxMagKind: 'revolver',
     label: 'Revolver_3.fbx',
   },
 
@@ -211,6 +223,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.01, -0.046, -0.02],
     leftHandAnchor: [-0.015, -0.056, -0.125],
     adsZ: -0.2,
+    bakedMagCut: [0.36, 0.56, 0.52],
+    magZFrac: 0.46,
+    fbxMagKind: 'smg',
     label: 'SubmachineGun_1.fbx',
   },
   mp9: {
@@ -224,6 +239,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.01, -0.046, -0.018],
     leftHandAnchor: [-0.016, -0.052, -0.175],
     adsZ: -0.18,
+    bakedMagCut: [0.22, 0.42, 0.5],
+    magZFrac: 0.33,
+    fbxMagKind: 'smg',
     label: 'AssaultRifle2_4.fbx',
   },
   mp7: {
@@ -237,6 +255,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.01, -0.052, -0.028],
     leftHandAnchor: [-0.016, -0.06, -0.155],
     adsZ: -0.17,
+    bakedMagCut: [0.27, 0.44, 0.48],
+    magZFrac: 0.36,
+    fbxMagKind: 'smg',
     label: 'SubmachineGun_3.fbx',
   },
   mp5sd: {
@@ -251,6 +272,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.016, 0.008, -0.24],
     adsZ: -0.17,
     attachments: [{ file: 'Silencer_2.fbx', mount: 'muzzle', scaleMult: 0.85, offset: [0, -0.004, 0.02] }],
+    bakedMagCut: [0.36, 0.55, 0.56],
+    magZFrac: 0.45,
+    fbxMagKind: 'curved',
     label: 'SubmachineGun_5.fbx + Silencer_2.fbx',
   },
   ump45: {
@@ -264,6 +288,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.01, -0.048, -0.028],
     leftHandAnchor: [-0.016, -0.052, -0.168],
     adsZ: -0.17,
+    bakedMagCut: [0.26, 0.43, 0.5],
+    magZFrac: 0.34,
+    fbxMagKind: 'smg',
     label: 'SubmachineGun_2.fbx',
   },
   p90: {
@@ -277,6 +304,8 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.01, -0.048, 0.012],
     leftHandAnchor: [-0.016, -0.012, -0.165],
     adsZ: -0.18,
+    magZFrac: 0.45,
+    fbxMagKind: 'p90',
     label: 'Bullpup_3.fbx',
   },
   pp_bizon: {
@@ -290,6 +319,8 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.01, -0.048, -0.02],
     leftHandAnchor: [-0.016, 0.016, -0.195],
     adsZ: -0.18,
+    magZFrac: 0.36,
+    fbxMagKind: 'bizon',
     label: 'AssaultRifle_1.fbx',
   },
 
@@ -362,6 +393,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.016, 0.014, -0.32],
     leftArmStart: [-0.22, -0.21, 0.1],
     adsZ: -0.16,
+    bakedMagCut: [0.38, 0.56, 0.58],
+    magZFrac: 0.47,
+    fbxMagKind: 'curved',
     label: 'AssaultRifle_5.fbx',
   },
   famas: {
@@ -375,6 +409,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightHandAnchor: [0.013, -0.052, -0.02],
     leftHandAnchor: [-0.017, 0.018, -0.235],
     adsZ: -0.17,
+    bakedMagCut: [0.64, 0.83, 0.46],
+    magZFrac: 0.73,
+    fbxMagKind: 'straight',
     label: 'Bullpup_2.fbx',
   },
   ak47: {
@@ -389,6 +426,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.016, 0.014, -0.33],
     leftArmStart: [-0.22, -0.21, 0.1],
     adsZ: -0.16,
+    bakedMagCut: [0.38, 0.56, 0.58],
+    magZFrac: 0.47,
+    fbxMagKind: 'curved',
     label: 'AssaultRifle_2.fbx',
   },
   m4a4: {
@@ -403,6 +443,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.016, 0.02, -0.315],
     leftArmStart: [-0.22, -0.21, 0.1],
     adsZ: -0.16,
+    bakedMagCut: [0.4, 0.58, 0.58],
+    magZFrac: 0.49,
+    fbxMagKind: 'straight',
     label: 'AssaultRifle2_1.fbx',
   },
   m4a1s: {
@@ -418,6 +461,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftArmStart: [-0.22, -0.21, 0.1],
     adsZ: -0.16,
     attachments: [{ file: 'Silencer_long.fbx', mount: 'muzzle', scaleMult: 0.78, offset: [0, 0.002, 0.015] }],
+    bakedMagCut: [0.39, 0.56, 0.58],
+    magZFrac: 0.48,
+    fbxMagKind: 'straight',
     label: 'AssaultRifle2_2.fbx + Silencer_long.fbx',
   },
   sg553: {
@@ -432,6 +478,8 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.018, 0.024, -0.275],
     adsZ: -0.17,
     attachments: [{ file: 'Scope_1.fbx', mount: 'top', scaleMult: 0.68, offset: [0, -0.008, 0.05] }],
+    magZFrac: 0.48,
+    fbxMagKind: 'curved',
     label: 'AssaultRifle2_3.fbx + Scope_1.fbx',
   },
   aug: {
@@ -446,6 +494,8 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.015, 0.006, -0.23],
     adsZ: -0.17,
     attachments: [{ file: 'Scope_2.fbx', mount: 'top', scaleMult: 0.65, offset: [0, -0.008, 0.02] }],
+    magZFrac: 0.68,
+    fbxMagKind: 'straight',
     label: 'Bullpup_1.fbx + Scope_2.fbx',
   },
 
@@ -462,6 +512,8 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.019, -0.002, -0.34],
     leftArmStart: [-0.23, -0.21, 0.09],
     adsZ: -0.18,
+    magZFrac: 0.56,
+    fbxMagKind: 'sniper',
     label: 'SniperRifle_2.fbx',
   },
   awp: {
@@ -476,6 +528,8 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.019, -0.006, -0.35],
     leftArmStart: [-0.24, -0.21, 0.09],
     adsZ: -0.18,
+    magZFrac: 0.56,
+    fbxMagKind: 'sniper',
     label: 'SniperRifle_1.fbx',
   },
   g3sg1: {
@@ -490,6 +544,8 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     leftHandAnchor: [-0.019, -0.004, -0.34],
     leftArmStart: [-0.23, -0.21, 0.09],
     adsZ: -0.18,
+    magZFrac: 0.56,
+    fbxMagKind: 'sniper',
     label: 'SniperRifle_6.fbx',
   },
   scar20: {
@@ -505,6 +561,9 @@ export const WEAPON_FBX_MAP: Record<string, WeaponFbxSpec> = {
     rightArmStart: [0.19, -0.23, 0.22],
     leftArmStart: [-0.24, -0.21, 0.09],
     adsZ: -0.19,
+    bakedMagCut: [0.31, 0.44, 0.52],
+    magZFrac: 0.37,
+    fbxMagKind: 'sniper',
     label: 'SniperRifle_5.fbx',
   },
 };
@@ -767,6 +826,66 @@ export function loadGunFbx(weaponId: string): Promise<CachedGunFbxData | null> {
     const baseBox = baseExtracted.geometry.boundingBox!.clone();
     const baseSize = baseBox.getSize(new THREE.Vector3());
 
+    // Strip baked protruding magazine triangles so our animated replacement mag never duplicates!
+    if (spec.bakedMagCut && !baseExtracted.geometry.index) {
+      const [minZF, maxZF, maxYF] = spec.bakedMagCut;
+      const minZCut = baseBox.min.z + baseSize.z * minZF;
+      const maxZCut = baseBox.min.z + baseSize.z * maxZF;
+      const maxYCut = baseBox.min.y + baseSize.y * maxYF;
+      const posAttr = baseExtracted.geometry.attributes.position as THREE.BufferAttribute;
+      const normAttr = baseExtracted.geometry.attributes.normal as THREE.BufferAttribute | undefined;
+      const origGroups = baseExtracted.geometry.groups.length > 0
+        ? baseExtracted.geometry.groups
+        : [{ start: 0, count: posAttr.count, materialIndex: 0 }];
+
+      const keptPos: number[] = [];
+      const keptNorm: number[] = [];
+      const newGroups: { start: number; count: number; materialIndex?: number }[] = [];
+      let strippedCount = 0;
+
+      for (const gr of origGroups) {
+        const gStart = keptPos.length / 3;
+        for (let i = gr.start; i < gr.start + gr.count; i += 3) {
+          const y0 = posAttr.getY(i);
+          const y1 = posAttr.getY(i + 1);
+          const y2 = posAttr.getY(i + 2);
+          const z0 = posAttr.getZ(i);
+          const z1 = posAttr.getZ(i + 1);
+          const z2 = posAttr.getZ(i + 2);
+          const insideMag =
+            y0 < maxYCut && y1 < maxYCut && y2 < maxYCut &&
+            z0 > minZCut && z0 < maxZCut &&
+            z1 > minZCut && z1 < maxZCut &&
+            z2 > minZCut && z2 < maxZCut;
+          if (insideMag) {
+            strippedCount++;
+            continue;
+          }
+          for (let k = 0; k < 3; k++) {
+            const idx = i + k;
+            keptPos.push(posAttr.getX(idx), posAttr.getY(idx), posAttr.getZ(idx));
+            if (normAttr) keptNorm.push(normAttr.getX(idx), normAttr.getY(idx), normAttr.getZ(idx));
+          }
+        }
+        const gCount = keptPos.length / 3 - gStart;
+        if (gCount > 0) {
+          newGroups.push({ start: gStart, count: gCount, materialIndex: gr.materialIndex });
+        }
+      }
+
+      if (strippedCount > 0 && keptPos.length > 36) {
+        baseExtracted.geometry.setAttribute('position', new THREE.Float32BufferAttribute(keptPos, 3));
+        if (normAttr) {
+          baseExtracted.geometry.setAttribute('normal', new THREE.Float32BufferAttribute(keptNorm, 3));
+        }
+        baseExtracted.geometry.clearGroups();
+        for (const ng of newGroups) {
+          baseExtracted.geometry.addGroup(ng.start, ng.count, ng.materialIndex);
+        }
+        baseExtracted.geometry.computeBoundingBox();
+      }
+    }
+
     // Always generate clean unified side/box UVs over the base weapon so skins read uniformly!
     ensureBoxProjectedUvs(baseExtracted.geometry, baseBox, true);
     baseExtracted.geometry.computeBoundingSphere();
@@ -844,8 +963,8 @@ export function loadGunFbx(weaponId: string): Promise<CachedGunFbxData | null> {
     const ejectZ = baseBox.min.z + baseSize.z * (isPistol ? 0.55 : 0.62);
     const scopeZ = baseBox.min.z + baseSize.z * 0.58;
     const scopeY = Math.max(sightHeightY - 0.025, baseBox.max.y - 0.01);
-    const magZ = baseBox.min.z + baseSize.z * (isPistol ? 0.8 : 0.58);
-    const magY = baseBox.min.y + baseSize.y * 0.25;
+    const magZ = baseBox.min.z + baseSize.z * (spec.magZFrac ?? (isPistol ? 0.8 : 0.56));
+    const magY = baseBox.min.y + baseSize.y * (isPistol ? 0.22 : 0.28);
 
     const [mxOff, myOff, mzOff] = spec.muzzleOffset ?? [0, 0, 0];
     const data: CachedGunFbxData = {

@@ -4,120 +4,124 @@
     "size": 7647
   },
   {
-    "path": "/assets/AccountSecurityModal-ueivns3I.js",
-    "size": 10281
+    "path": "/assets/AccountSecurityModal-CziPFoE-.js",
+    "size": 12592
   },
   {
-    "path": "/assets/AdminPanelRoute-D8xBS5T9.js",
-    "size": 55146
+    "path": "/assets/AdminPanelRoute-B_5-1bMb.js",
+    "size": 70238
   },
   {
-    "path": "/assets/arsenal-DzrQXWAR.js",
-    "size": 29888
+    "path": "/assets/arsenal-BddoMKpp.js",
+    "size": 39621
   },
   {
-    "path": "/assets/AtashiVizhehModal-BYjSJREq.js",
-    "size": 12431
+    "path": "/assets/AtashiVizhehModal-R6N0ZjTF.js",
+    "size": 14069
   },
   {
-    "path": "/assets/BanScreen-Dk0NaMkS.js",
-    "size": 3566
+    "path": "/assets/BanScreen-B1BPnOox.js",
+    "size": 3692
   },
   {
-    "path": "/assets/BuyMenu-B801hIqZ.js",
-    "size": 27433
+    "path": "/assets/BuyMenu-Bz-0uzd_.js",
+    "size": 40630
   },
   {
-    "path": "/assets/CoinShopModal-C3pK8D4t.js",
-    "size": 8360
+    "path": "/assets/cfApi-CxNR0LOq.js",
+    "size": 5040
   },
   {
-    "path": "/assets/cosmetics-pgu9NihR.js",
-    "size": 26735
+    "path": "/assets/CoinShopModal-ABttDxkM.js",
+    "size": 9077
   },
   {
-    "path": "/assets/EmberDragonModal-DxGulYPu.js",
-    "size": 17940
+    "path": "/assets/cosmetics-BDZf_ZAC.js",
+    "size": 40756
   },
   {
-    "path": "/assets/engine-BniOMtjV.js",
-    "size": 245401
+    "path": "/assets/EmberDragonModal-CXXFIb-7.js",
+    "size": 24607
   },
   {
-    "path": "/assets/EquipmentModal-DrFLOj9S.js",
-    "size": 32510
+    "path": "/assets/engine-Cu5BFDbT.js",
+    "size": 435529
   },
   {
-    "path": "/assets/firebase-vendor-DkhoSI9I.js",
-    "size": 759595
+    "path": "/assets/EquipmentModal-BfKJs0Ld.js",
+    "size": 41582
   },
   {
-    "path": "/assets/GalaxyDrawModal-DPG5kYDk.js",
-    "size": 14355
+    "path": "/assets/firebase-vendor-ZScma1d2.js",
+    "size": 1801549
   },
   {
-    "path": "/assets/Hud-DunXc_19.js",
-    "size": 42240
+    "path": "/assets/GalaxyDrawModal-Ba6Wa9qB.js",
+    "size": 20180
   },
   {
-    "path": "/assets/icons-vendor-qHyPKwHB.js",
-    "size": 38051
+    "path": "/assets/Hud-C14iFFcI.js",
+    "size": 50246
   },
   {
-    "path": "/assets/index-BqyZKU3v.css",
-    "size": 94765
+    "path": "/assets/icons-vendor-DYrCGfyQ.js",
+    "size": 53763
   },
   {
-    "path": "/assets/index-Sx25UN3P.js",
-    "size": 406204
+    "path": "/assets/index-kkmDOvsZ.js",
+    "size": 678773
   },
   {
-    "path": "/assets/map-pM82ED_1.js",
-    "size": 30571
+    "path": "/assets/index-mbhsz27O.css",
+    "size": 119642
   },
   {
-    "path": "/assets/MissionsModal-CJ-3QUBh.js",
-    "size": 8893
+    "path": "/assets/map-DT6CMHdo.js",
+    "size": 46996
   },
   {
-    "path": "/assets/Modals-CM7sr5PC.js",
-    "size": 53021
+    "path": "/assets/MissionsModal-LeRKqQ52.js",
+    "size": 11207
   },
   {
-    "path": "/assets/OnlineLobbyView-DOkeABdR.js",
-    "size": 28213
+    "path": "/assets/Modals-CvCywitq.js",
+    "size": 58835
   },
   {
-    "path": "/assets/OnlineModal-0VR0p3nO.js",
-    "size": 5398
+    "path": "/assets/OnlineLobbyView-FLzWZ4Ih.js",
+    "size": 36165
   },
   {
-    "path": "/assets/react-vendor-CS6RotcK.js",
-    "size": 403695
+    "path": "/assets/OnlineModal-7jNhkPAA.js",
+    "size": 6118
   },
   {
-    "path": "/assets/RedeemModal-BdV4wLST.js",
-    "size": 6558
+    "path": "/assets/react-vendor-DGuTw8Jb.js",
+    "size": 546614
   },
   {
-    "path": "/assets/rolldown-runtime-BLXQ4ufn.js",
-    "size": 779
+    "path": "/assets/RedeemModal-BMKi0I2n.js",
+    "size": 7660
   },
   {
-    "path": "/assets/settings-BfVJVscU.js",
-    "size": 2985
+    "path": "/assets/rolldown-runtime-nwr4M8im.js",
+    "size": 1506
   },
   {
-    "path": "/assets/subscriptionService-DpUQWsVM.js",
-    "size": 5138
+    "path": "/assets/settings-D16rWwsG.js",
+    "size": 4353
   },
   {
-    "path": "/assets/three-vendor-Cu6TlUAy.js",
-    "size": 759298
+    "path": "/assets/subscriptionService-Dd9_WSMi.js",
+    "size": 9040
   },
   {
-    "path": "/assets/WeaponShowcaseView-OQMry2NP.js",
-    "size": 14034
+    "path": "/assets/three-vendor-CvFpFdDg.js",
+    "size": 1859999
+  },
+  {
+    "path": "/assets/WeaponShowcaseView-C-oPnrhh.js",
+    "size": 22011
   },
   {
     "path": "/icon.svg",
@@ -298,5 +302,25 @@
   {
     "path": "/pwa-512x512.png",
     "size": 28106
+  },
+  {
+    "path": "/sounds/pistol.mp3",
+    "size": 9184
+  },
+  {
+    "path": "/sounds/rifle.mp3",
+    "size": 10429
+  },
+  {
+    "path": "/sounds/shotgun.mp3",
+    "size": 7934
+  },
+  {
+    "path": "/sounds/smg.mp3",
+    "size": 5109
+  },
+  {
+    "path": "/sounds/sniper.mp3",
+    "size": 17653
   }
 ]

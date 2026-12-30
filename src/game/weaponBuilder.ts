@@ -13,12 +13,14 @@ import {
 import { buildHeroWeaponById, HERO_WEAPON_IDS, HeroBuildResult } from './weaponHeroBuilders';
 import {
   addArticulatedGlovedHand,
+  ArticulatedHandRig,
   createWeaponMaterialPalette,
   resolveSkinPatternMap,
   resolveSkinRoughMap,
 } from './weaponMaterials';
 import { getCachedGunFbx, hasWeaponFbxMapping, loadGunFbx } from './gunFbxLoader';
 import { attachSculptedSkinToFbx, getFbxMaterialsForSkin } from './gunSkinEffects';
+import { buildFbxMovingReloadParts } from './reloadParts';
 import {
   beveledBoxGeo,
   extrudeSideProfile,
@@ -71,6 +73,19 @@ export interface WeaponRig {
   adsLocalPos: THREE.Vector3;
   hipLocalPos: THREE.Vector3;
   sightHeightY: number;
+  // Reload animation handles (populated for all 34 firearms)
+  leftHandRig: ArticulatedHandRig | null;
+  rightHandRig: ArticulatedHandRig | null;
+  magRestPos: THREE.Vector3;
+  magBaseRotX: number;
+  magMaterial: THREE.Material | null;
+  dualLeftMagMesh: THREE.Object3D | null;
+  dualLeftMagRestPos: THREE.Vector3 | null;
+  boltRestPos: THREE.Vector3;
+  pumpRestPos: THREE.Vector3;
+  cylinderRestPos: THREE.Vector3;
+  loadingPortPos: THREE.Vector3;
+  chargingHandlePos: THREE.Vector3;
 }
 
 /** Creates a very subtle orbiting purple dotted particle aura for Legendary Karambit & USP-S Starlight */
@@ -283,6 +298,18 @@ export function buildWeaponRig(
   let dragonEyesMesh: THREE.Mesh | null = null;
   let dragonGlowMats: THREE.MeshStandardMaterial[] = [];
   let emberGroup: THREE.Group | null = null;
+  let leftHandRig: ArticulatedHandRig | null = null;
+  let rightHandRig: ArticulatedHandRig | null = null;
+  const magRestPos = new THREE.Vector3(0, -0.09, -0.1);
+  let magBaseRotX = 0;
+  let magMaterial: THREE.Material | null = null;
+  let dualLeftMagMesh: THREE.Object3D | null = null;
+  let dualLeftMagRestPos: THREE.Vector3 | null = null;
+  const boltRestPos = new THREE.Vector3(0, 0.02, -0.08);
+  const pumpRestPos = new THREE.Vector3(0, -0.02, -0.28);
+  const cylinderRestPos = new THREE.Vector3(0, 0.01, -0.09);
+  const loadingPortPos = new THREE.Vector3(0, -0.02, -0.14);
+  const chargingHandlePos = new THREE.Vector3(0.02, 0.02, -0.1);
 
   let usedFbx = false;
   const fbxData = !ms.grenadeKind && !ms.gearKind && !ms.taser ? getCachedGunFbx(item.id) : null;
@@ -366,6 +393,32 @@ export function buildWeaponRig(
     dragonGlowMats = sculpted.dragonGlowMats;
     emberGroup = sculpted.emberGroup;
     animatedNebulaTex = sculpted.animatedNebulaTex;
+
+    // Build skin-matched detachable magazine, slide/bolt handle, pump, and cylinder parts
+    const reloadParts = buildFbxMovingReloadParts(item, weaponPivot, fbxData, skin, mats, animatedSet);
+    magMesh = reloadParts.magMesh;
+    magRestPos.copy(reloadParts.magRestPos);
+    magRestY = reloadParts.magRestPos.y;
+    magBaseRotX = reloadParts.magBaseRotX;
+    magMaterial = reloadParts.magMaterial;
+    dualLeftMagMesh = reloadParts.dualLeftMagMesh;
+    dualLeftMagRestPos = reloadParts.dualLeftMagRestPos;
+    if (reloadParts.boltMesh) {
+      boltMesh = reloadParts.boltMesh;
+      boltRestPos.copy(reloadParts.boltRestPos);
+      boltRestZ = reloadParts.boltRestPos.z;
+    }
+    if (reloadParts.pumpMesh) {
+      pumpMesh = reloadParts.pumpMesh;
+      pumpRestPos.copy(reloadParts.pumpRestPos);
+      pumpRestZ = reloadParts.pumpRestPos.z;
+    }
+    if (reloadParts.cylinderMesh) {
+      cylinderMesh = reloadParts.cylinderMesh;
+      cylinderRestPos.copy(reloadParts.cylinderRestPos);
+    }
+    loadingPortPos.copy(reloadParts.loadingPortPos);
+    chargingHandlePos.copy(reloadParts.chargingHandlePos);
   }
 
   // ==================== HERO 5 & SPECIAL EQUIPMENT (procedural fallback) ====================
@@ -374,8 +427,12 @@ export function buildWeaponRig(
     if (heroResult) {
       magMesh = heroResult.magMesh;
       magRestY = heroResult.magRestY;
+      magRestPos.copy(heroResult.magMesh.position);
+      magBaseRotX = heroResult.magMesh.rotation.x;
+      magMaterial = darkMetalMat;
       boltMesh = heroResult.boltMesh;
       boltRestZ = heroResult.boltRestZ;
+      if (boltMesh) boltRestPos.copy(boltMesh.position);
       hammerMesh = heroResult.hammerMesh;
       hammerRestRotX = heroResult.hammerRestRotX;
       triggerMesh = heroResult.triggerMesh;
@@ -383,6 +440,8 @@ export function buildWeaponRig(
       sightHeightY = heroResult.sightHeightY;
       muzzlePoint.position.set(...heroResult.muzzlePos);
       ejectPoint.position.set(...heroResult.ejectPos);
+      chargingHandlePos.set(0.028, ms.bodyH * 0.35, boltRestZ);
+      loadingPortPos.set(0, -ms.bodyH * 0.35, magRestPos.z);
       galaxyCoreGroup = heroResult.galaxyCoreGroup ?? null;
       saturnRingsGroup = heroResult.saturnRingGroup ?? saturnRingsGroup;
       saturnPlanetsGroup = heroResult.saturnPlanetsGroup ?? null;
@@ -535,6 +594,17 @@ export function buildWeaponRig(
     weaponPivot.add(magGrp);
     magMesh = markAnimated(magGrp, animatedSet);
     magRestY = -0.068;
+    magRestPos.copy(magGrp.position);
+    magMaterial = chromeMat;
+
+    const lMagGrp = new THREE.Group();
+    addPart(lMagGrp, beveledBoxGeo(0.022, 0.072, 0.032, 0.0018), chromeMat, 0, 0, 0, -0.28);
+    addPart(lMagGrp, beveledBoxGeo(0.026, 0.012, 0.036, 0.0018), polymerMat, 0, -0.036, 0.01, -0.28);
+    lMagGrp.position.set(-0.115, -0.068, -0.005);
+    weaponPivot.add(lMagGrp);
+    dualLeftMagMesh = markAnimated(lMagGrp, animatedSet);
+    dualLeftMagRestPos = lMagGrp.position.clone();
+
     muzzlePoint.position.set(0.115, 0.02, -0.295);
     ejectPoint.position.set(0.145, 0.04, -0.08);
     muzzleFlash.scale.set(0.28, 0.28, 1);
@@ -544,15 +614,23 @@ export function buildWeaponRig(
     catalogResult = buildCatalogWeaponDetail(item, weaponPivot, mats, animatedSet, skin);
     magMesh = catalogResult.magMesh;
     magRestY = catalogResult.magRestY;
+    magRestPos.copy(catalogResult.magMesh.position);
+    magBaseRotX = catalogResult.magMesh.rotation.x;
+    magMaterial = darkMetalMat;
     boltMesh = catalogResult.boltMesh;
     boltRestZ = catalogResult.boltRestZ;
+    if (boltMesh) boltRestPos.copy(boltMesh.position);
     pumpMesh = catalogResult.pumpMesh;
     pumpRestZ = catalogResult.pumpRestZ;
+    if (pumpMesh) pumpRestPos.copy(pumpMesh.position);
     hammerMesh = catalogResult.hammerMesh;
     hammerRestRotX = catalogResult.hammerRestRotX;
     triggerMesh = catalogResult.triggerMesh;
     triggerRestRotX = catalogResult.triggerRestRotX;
     cylinderMesh = catalogResult.cylinderMesh;
+    if (cylinderMesh) cylinderRestPos.copy(cylinderMesh.position);
+    chargingHandlePos.set(0.03, ms.bodyH * 0.3, boltRestZ);
+    loadingPortPos.set(0, -ms.bodyH * 0.35, -0.14);
     sightHeightY = catalogResult.sightHeightY;
     muzzlePoint.position.set(...catalogResult.muzzlePos);
     ejectPoint.position.set(...catalogResult.ejectPos);
@@ -638,30 +716,30 @@ export function buildWeaponRig(
   if (includeHands) {
     if (usedFbx && fbxData) {
       if (fbxData.spec.dualWield) {
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, fbxData.spec.rightArmStart ?? [0.22, -0.22, 0.21], 'pistol_right', [0, 0, 0], 0.95);
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, fbxData.spec.leftArmStart ?? [-0.22, -0.22, 0.21], 'pistol_left', [0, 0, 0], 0.95);
+        rightHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, fbxData.spec.rightArmStart ?? [0.22, -0.22, 0.21], 'pistol_right', [0, 0, 0], 0.95);
+        leftHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, fbxData.spec.leftArmStart ?? [-0.22, -0.22, 0.21], 'pistol_left', [0, 0, 0], 0.95);
       } else if (item.subType === 'pistol') {
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, fbxData.spec.rightArmStart ?? [0.15, -0.215, 0.21], 'pistol_right', [0, 0, 0], 0.95);
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, fbxData.spec.leftArmStart ?? [-0.15, -0.225, 0.19], 'pistol_left', [0, 0, 0], 0.95);
+        rightHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, fbxData.spec.rightArmStart ?? [0.15, -0.215, 0.21], 'pistol_right', [0, 0, 0], 0.95);
+        leftHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, fbxData.spec.leftArmStart ?? [-0.15, -0.225, 0.19], 'pistol_left', [0, 0, 0], 0.95);
       } else {
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, fbxData.spec.rightArmStart ?? [0.17, -0.225, 0.22], 'rifle_right', [0, 0, 0], 0.96);
-        addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, fbxData.spec.leftArmStart ?? [-0.21, -0.21, 0.12], 'rifle_left', [0, 0, 0], 0.96);
+        rightHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.rightHandAnchor, fbxData.spec.rightArmStart ?? [0.17, -0.225, 0.22], 'rifle_right', [0, 0, 0], 0.96);
+        leftHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, fbxData.leftHandAnchor, fbxData.spec.leftArmStart ?? [-0.21, -0.21, 0.12], 'rifle_left', [0, 0, 0], 0.96);
       }
     } else if (heroResult) {
       const ha = heroResult.handAnchors;
-      addArticulatedGlovedHand(handsGroup, textures, charSkin, ha.rightWrist, ha.rightArmStart, ha.rightPose);
-      addArticulatedGlovedHand(handsGroup, textures, charSkin, ha.leftWrist, ha.leftArmStart, ha.leftPose);
+      rightHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, ha.rightWrist, ha.rightArmStart, ha.rightPose);
+      leftHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, ha.leftWrist, ha.leftArmStart, ha.leftPose);
     } else if (catalogResult) {
       const ha = catalogResult.handAnchors;
-      addArticulatedGlovedHand(handsGroup, textures, charSkin, ha.rightWrist, ha.rightArmStart, ha.rightPose, [0, 0, 0], 0.96);
-      addArticulatedGlovedHand(handsGroup, textures, charSkin, ha.leftWrist, ha.leftArmStart, ha.leftPose, [0, 0, 0], 0.96);
+      rightHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, ha.rightWrist, ha.rightArmStart, ha.rightPose, [0, 0, 0], 0.96);
+      leftHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, ha.leftWrist, ha.leftArmStart, ha.leftPose, [0, 0, 0], 0.96);
     } else if (ms.dualWield) {
-      addArticulatedGlovedHand(handsGroup, textures, charSkin, [0.115, -0.072, -0.008], [0.22, -0.22, 0.21], 'pistol_right', [0, 0, 0], 0.95);
-      addArticulatedGlovedHand(handsGroup, textures, charSkin, [-0.115, -0.072, -0.008], [-0.22, -0.22, 0.21], 'pistol_left', [0, 0, 0], 0.95);
+      rightHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, [0.115, -0.072, -0.008], [0.22, -0.22, 0.21], 'pistol_right', [0, 0, 0], 0.95);
+      leftHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, [-0.115, -0.072, -0.008], [-0.22, -0.22, 0.21], 'pistol_left', [0, 0, 0], 0.95);
     } else if (ms.grenadeKind) {
-      addArticulatedGlovedHand(handsGroup, textures, charSkin, [0.025, -0.045, -0.06], [0.145, -0.2, 0.18], 'grenade_right', [0, 0, 0], 1.0);
+      rightHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, [0.025, -0.045, -0.06], [0.145, -0.2, 0.18], 'grenade_right', [0, 0, 0], 1.0);
     } else if (ms.taser) {
-      addArticulatedGlovedHand(handsGroup, textures, charSkin, [0.008, -0.068, -0.024], [0.15, -0.215, 0.21], 'pistol_right', [0, 0, 0], 0.95);
+      rightHandRig = addArticulatedGlovedHand(handsGroup, textures, charSkin, [0.008, -0.068, -0.024], [0.15, -0.215, 0.21], 'pistol_right', [0, 0, 0], 0.95);
     }
   }
 
@@ -720,6 +798,18 @@ export function buildWeaponRig(
     adsLocalPos,
     hipLocalPos,
     sightHeightY,
+    leftHandRig,
+    rightHandRig,
+    magRestPos,
+    magBaseRotX,
+    magMaterial,
+    dualLeftMagMesh,
+    dualLeftMagRestPos,
+    boltRestPos,
+    pumpRestPos,
+    cylinderRestPos,
+    loadingPortPos,
+    chargingHandlePos,
   };
 }
 
@@ -891,5 +981,17 @@ export function buildKnifeRig(
     adsLocalPos: new THREE.Vector3(0.08, -0.12, -0.24),
     hipLocalPos: new THREE.Vector3(0.18, -0.14, -0.29),
     sightHeightY: 0.05,
+    leftHandRig: null,
+    rightHandRig: null,
+    magRestPos: new THREE.Vector3(),
+    magBaseRotX: 0,
+    magMaterial: null,
+    dualLeftMagMesh: null,
+    dualLeftMagRestPos: null,
+    boltRestPos: new THREE.Vector3(),
+    pumpRestPos: new THREE.Vector3(),
+    cylinderRestPos: new THREE.Vector3(),
+    loadingPortPos: new THREE.Vector3(),
+    chargingHandlePos: new THREE.Vector3(),
   };
 }

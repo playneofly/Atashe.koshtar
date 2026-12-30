@@ -67,6 +67,16 @@ export default defineConfig(() => {
           }
           scan(path.resolve(distDir, 'models'), '/models');
 
+          // 2b. Scan weapon audio files in dist/sounds
+          const soundsDir = path.resolve(distDir, 'sounds');
+          if (fs.existsSync(soundsDir)) {
+            for (const file of fs.readdirSync(soundsDir)) {
+              if (!file.endsWith('.mp3')) continue;
+              const full = path.join(soundsDir, file);
+              assets.push({ path: '/sounds/' + file, size: fs.statSync(full).size });
+            }
+          }
+
           // 3. Static icons
           for (const icon of ['/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png', '/apple-touch-icon.png', '/manifest.webmanifest']) {
             const full = path.resolve(distDir, icon.slice(1));

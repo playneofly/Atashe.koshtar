@@ -1,5 +1,5 @@
 // Versioned Service Worker for Atashe Koshtar
-const CACHE_NAME = 'atashe-koshtar-v2';
+const CACHE_NAME = 'atashe-koshtar-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -50,11 +50,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets (JS, CSS, models, GLTF, FBX, images, webmanifest, fonts): Cache-first
+  // Static assets (JS, CSS, models, GLTF, FBX, sounds, images, webmanifest, fonts): Cache-first
   const isStatic =
     url.origin === self.location.origin &&
     (url.pathname.startsWith('/assets/') ||
       url.pathname.startsWith('/models/') ||
+      url.pathname.startsWith('/sounds/') ||
+      url.pathname.endsWith('.mp3') ||
       url.pathname.endsWith('.png') ||
       url.pathname.endsWith('.svg') ||
       url.pathname.endsWith('.webmanifest') ||

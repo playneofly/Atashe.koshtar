@@ -418,11 +418,29 @@ export function createWeaponMaterialPalette(
   };
 }
 
+export interface ArticulatedHandRig {
+  armGroup: THREE.Group;
+  handGroup: THREE.Group;
+  restWristPos: THREE.Vector3;
+  armStart: THREE.Vector3;
+  restHandRot: THREE.Euler;
+  restArmLen: number;
+  setWristTarget: (x: number, y: number, z: number, rx?: number, ry?: number, rz?: number) => void;
+  reset: () => void;
+}
+
+const _hrTarget = new THREE.Vector3();
+const _hrDir = new THREE.Vector3();
+const _hrMid = new THREE.Vector3();
+const _hrUp = new THREE.Vector3(0, 1, 0);
+const _hrQuat = new THREE.Quaternion();
+
 export type HandGripPose = 'rifle_right' | 'rifle_left' | 'pistol_right' | 'pistol_left' | 'knife_right' | 'grenade_right';
 
 /**
  * Adds a high-detail anatomical tactical gloved arm + cuffed palm + reinforced knuckle armor +
  * 3-phalanx articulated curled fingers & opposable thumb gripping the exact target pose.
+ * Returns an ArticulatedHandRig so reload animations keep the forearm connected to the hand.
  */
 export function addArticulatedGlovedHand(
   parent: THREE.Object3D,
@@ -433,7 +451,7 @@ export function addArticulatedGlovedHand(
   pose: HandGripPose,
   handRot: [number, number, number] = [0, 0, 0],
   fingerCurl = 1.0,
-): void {
+): ArticulatedHandRig {
   const isRight = pose.endsWith('_right');
   const leatherMaps = getProceduralLeatherMaps();
   const sleeveMat = new THREE.MeshStandardMaterial({
@@ -469,13 +487,12 @@ export function addArticulatedGlovedHand(
   });
 
   // Forearm sleeve oriented smoothly from armStart toward wristPos
-  const a = new THREE.Vector3(...armStart);
-  const b = new THREE.Vector3(...wristPos);
-  const dir = new THREE.Vector3().subVectors(b, a);
-  const armLen = Math.max(0.15, dir.length());
-  const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
-  const upVec = new THREE.Vector3(0, 1, 0);
-  const q = new THREE.Quaternion().setFromUnitVectors(upVec, dir.clone().normalize());
+  const armStartVec = new THREE.Vector3(...armStart);
+  const restWristVec = new THREE.Vector3(...wristPos);
+  const initDir = new THREE.Vector3().subVectors(restWristVec, armStartVec);
+  const armLen = Math.max(0.15, initDir.length());
+  const mid = new THREE.Vector3().addVectors(armStartVec, restWristVec).multiplyScalar(0.5);
+  const q = new THREE.Quaternion().setFromUnitVectors(_hrUp, initDir.clone().normalize());
 
   const armGroup = new THREE.Group();
   armGroup.position.copy(mid);
@@ -494,7 +511,7 @@ export function addArticulatedGlovedHand(
 
   // Articulated Hand Anchor at wristPos
   const hand = new THREE.Group();
-  hand.position.set(...wristPos);
+  hand.position.copy(restWristVec);
   if (pose === 'rifle_left') {
     hand.rotation.set(handRot[0] + 0.08, handRot[1] - 0.12, handRot[2] + 0.72);
   } else if (pose === 'pistol_left') {
@@ -502,6 +519,7 @@ export function addArticulatedGlovedHand(
   } else {
     hand.rotation.set(...handRot);
   }
+  const restHandRot = hand.rotation.clone();
 
   // Contoured beveled palm block
   const palmGeo = extrudeSideProfile(
@@ -617,4 +635,38 @@ export function addArticulatedGlovedHand(
   hand.add(palmHeel);
 
   parent.add(hand);
+
+  const setWristTarget = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): void => {
+    _hrTarget.set(x, y, z);
+    hand.position.copy(_hrTarget);
+    hand.rotation.set(restHandRot.x + rx, restHandRot.y + ry, restHandRot.z + rz);
+
+    _hrDir.subVectors(_hrTarget, armStartVec);
+    const len = Math.max(0.08, _hrDir.length());
+    _hrMid.addVectors(armStartVec, _hrTarget).multiplyScalar(0.5);
+    armGroup.position.copy(_hrMid);
+    _hrDir.normalize();
+    _hrQuat.setFromUnitVectors(_hrUp, _hrDir);
+    armGroup.quaternion.copy(_hrQuat);
+    armGroup.scale.set(1, len / armLen, 1);
+  };
+
+  const reset = (): void => {
+    hand.position.copy(restWristVec);
+    hand.rotation.copy(restHandRot);
+    armGroup.position.copy(mid);
+    armGroup.quaternion.copy(q);
+    armGroup.scale.set(1, 1, 1);
+  };
+
+  return {
+    armGroup,
+    handGroup: hand,
+    restWristPos: restWristVec,
+    armStart: armStartVec,
+    restHandRot,
+    restArmLen: armLen,
+    setWristTarget,
+    reset,
+  };
 }
