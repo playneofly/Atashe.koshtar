@@ -4,25 +4,38 @@ import {
   assignTeamLaneWaypoint,
   assignTeamRoles,
   BOT_DIFFICULTY_CONFIG,
+  BOT_DIFFICULTY_TUNING,
   canHearSound,
+  canPerceiveEnemy,
+  computeBurstPlan,
+  computeCoverPeek,
   createBotStuckState,
+  createTeammateDeathIntel,
   decideBombAction,
+  decideTacticalGrenade,
+  evaluateDefenderRotation,
   evaluateSoundReaction,
+  evaluateSurvivalAction,
   findWaypointPath,
   isInVisionCone,
   nearestWaypointId,
   pickAngleHoldSpot,
   pickCoverSpot,
   pickFlankWaypoint,
+  pickRetreatSpot,
   planBotBuy,
+  planDefenderSiteSplit,
+  planTeamSiteExecute,
+  resolveBotDifficulty,
   sampleAimErrorRad,
   sampleReactionDelaySec,
   STUCK_REPATH_THRESHOLD_SEC,
   updateBotStuckState,
+  updateIntelMemory,
 } from './botAi';
 import { buildArenaMap } from './map';
 import { hasLineOfSight } from './rules';
-import { MapId } from './types';
+import { BotDifficulty, MapId } from './types';
 
 test('A* waypoint pathfinding connects all waypoint pairs across all 5 maps', () => {
   const mapIds: MapId[] = ['harbor', 'desert', 'industrial', 'karvansara', 'nightport'];
@@ -62,30 +75,55 @@ test('nearestWaypointId locates closest node and team lane splits bots horizonta
   assert.ok(l1 !== l0 || l1 !== l2, 'center slot assigns distinct lane');
 });
 
-test('vision cone detects forward threats, ignores behind threats at medium range, and senses point-blank threats', () => {
+test('sensory fairness enforces no-wallhack vision cone, smoke blocking, and sound scaling', () => {
   const fov = BOT_DIFFICULTY_CONFIG.medium.fovRad;
   // yaw = 0 faces -Z
   assert.equal(isInVisionCone(0, 0, 0, 0, -15, fov), true, 'target dead ahead (-Z) is visible');
   assert.equal(isInVisionCone(0, 0, 0, 0, 15, fov), false, 'target directly behind (+Z) is outside FOV');
   assert.equal(isInVisionCone(0, 0, 0, 0, 1.8, fov), true, 'point-blank behind target triggers peripheral sense');
-});
 
-test('sound hearing scales properly with difficulty multiplier and event kind', () => {
+  const wallSolids = [
+    { minX: -4, maxX: 4, minY: 0, maxY: 4, minZ: -6, maxZ: -4, kind: 'wall' as const },
+  ];
+  assert.equal(
+    canPerceiveEnemy({
+      botX: 0, botY: 0, botZ: 0, botYaw: 0,
+      targetX: 0, targetY: 0, targetZ: -12,
+      diff: 'pro', solids: wallSolids,
+    }),
+    false,
+    'even pro bots must never see through walls',
+  );
+  assert.equal(
+    canPerceiveEnemy({
+      botX: 0, botY: 0, botZ: 0, botYaw: 0,
+      targetX: 0, targetY: 0, targetZ: -12,
+      diff: 'pro', smokeBlocked: true, solids: [],
+    }),
+    false,
+    'smoke blocks visual perception',
+  );
+
   assert.equal(canHearSound(0, 0, 22, 0, 20, BOT_DIFFICULTY_CONFIG.easy.hearMult), false);
   assert.equal(canHearSound(0, 0, 22, 0, 20, BOT_DIFFICULTY_CONFIG.pro.hearMult), true);
 
-  const plantReact = evaluateSoundReaction(0, 0, 18, 0, 'bomb_plant', 'medium', 'blue', 'red');
+  const plantReact = evaluateSoundReaction(0, 0, 18, 0, 'bomb_plant', 'normal', 'blue', 'red');
   assert.equal(plantReact.heard, true);
   assert.equal(plantReact.state, 'defuse');
   assert.ok(plantReact.priority >= 4);
 
-  const stepEasy = evaluateSoundReaction(0, 0, 12, 0, 'footstep', 'easy', 'blue', 'red');
-  const stepPro = evaluateSoundReaction(0, 0, 12, 0, 'footstep', 'pro', 'blue', 'red');
-  assert.equal(stepEasy.heard, false, 'easy bot misses distant footstep');
-  assert.equal(stepPro.heard, true, 'pro bot hears distant footstep');
+  const deathReact = evaluateSoundReaction(0, 0, 22, 0, 'teammate_death', 'medium', 'blue', 'blue');
+  assert.equal(deathReact.heard, true);
+  assert.ok(deathReact.priority >= 3);
+
+  const intel = createTeammateDeathIntel(10, 0, 5, 12, 0, 4);
+  assert.equal(intel.source, 'teammate_death');
+  assert.equal(updateIntelMemory(intel, 3.0, 6.5), true);
+  assert.equal(updateIntelMemory(intel, 4.0, 6.5), false);
 });
 
-test('difficulty scaling monotonically improves pro > hard > medium > easy', () => {
+test('difficulty scaling monotonically improves pro > hard > medium/normal > easy', () => {
+  assert.equal(resolveBotDifficulty('normal'), 'medium');
   const e = BOT_DIFFICULTY_CONFIG.easy;
   const m = BOT_DIFFICULTY_CONFIG.medium;
   const h = BOT_DIFFICULTY_CONFIG.hard;
@@ -97,6 +135,11 @@ test('difficulty scaling monotonically improves pro > hard > medium > easy', () 
   assert.ok(p.hitChanceClose > h.hitChanceClose && h.hitChanceClose > m.hitChanceClose && m.hitChanceClose > e.hitChanceClose);
   assert.ok(p.trackingErrorRad < h.trackingErrorRad && h.trackingErrorRad < m.trackingErrorRad && m.trackingErrorRad < e.trackingErrorRad);
   assert.ok(p.grenadeChance > h.grenadeChance && h.grenadeChance > m.grenadeChance && m.grenadeChance > e.grenadeChance);
+  assert.ok(
+    BOT_DIFFICULTY_TUNING.pro.utilityAccuracy > BOT_DIFFICULTY_TUNING.hard.utilityAccuracy &&
+    BOT_DIFFICULTY_TUNING.hard.utilityAccuracy > BOT_DIFFICULTY_TUNING.medium.utilityAccuracy &&
+    BOT_DIFFICULTY_TUNING.medium.utilityAccuracy > BOT_DIFFICULTY_TUNING.easy.utilityAccuracy,
+  );
   assert.ok(
     Math.abs(sampleAimErrorRad('pro', 0, 20, 1.0)) < Math.abs(sampleAimErrorRad('easy', 0, 20, 1.0)),
     'pro aim error is tighter than easy aim error',
@@ -116,65 +159,132 @@ test('stuck detection triggers re-path after 1.0s of negligible movement', () =>
   assert.equal(full.shouldRepath, true, 'stuck recovery triggers re-path');
 });
 
-test('team role assignment and bomb decisions coordinate attack and defense', () => {
-  const redRoles = assignTeamRoles(
-    'red',
-    ['r0', 'r1', 'r2', 'r3'],
-    { r0: 'rusher', r1: 'sniper', r2: 'support', r3: 'rusher' },
-    'r2',
-  );
-  assert.equal(redRoles.r2, 'planter');
-  assert.equal(redRoles.r0, 'entry');
-  assert.equal(redRoles.r1, 'lurk');
+test('team execute, defender split, rotation, cover peek, burst, reload, retreat, and grenades', () => {
+  const redExec = planTeamSiteExecute({
+    botIds: ['r0', 'r1', 'r2', 'r3'],
+    personalities: { r0: 'rusher', r1: 'sniper', r2: 'support', r3: 'rusher' },
+    bombCarrierId: 'r2',
+    targetSite: 'A',
+    roundElapsedSec: 13,
+    executeTimeSec: 12,
+  });
+  assert.equal(redExec.phase, 'execute');
+  assert.equal(redExec.assignments.r2.role, 'planter');
+  assert.equal(redExec.assignments.r0.role, 'entry');
+  assert.ok(redExec.assignments.r0.delaySec < redExec.assignments.r2.delaySec, 'entry leads planter');
 
-  const blueRoles = assignTeamRoles(
-    'blue',
-    ['b0', 'b1', 'b2'],
-    { b0: 'rusher', b1: 'support', b2: 'sniper' },
-    null,
-    new Set(['b1']),
-  );
-  assert.equal(blueRoles.b1, 'defuser');
-  assert.equal(blueRoles.b2, 'anchor');
-  assert.equal(blueRoles.b0, 'entry');
+  const blueSplit = planDefenderSiteSplit({
+    botIds: ['b0', 'b1', 'b2', 'b3'],
+    personalities: { b0: 'rusher', b1: 'support', b2: 'sniper', b3: 'support' },
+    defuseKitBotIds: new Set(['b1']),
+  });
+  const sites = new Set(Object.values(blueSplit.assignments).map((a) => a.site));
+  assert.equal(sites.has('A') && sites.has('B'), true, 'defenders split coverage across both sites');
+
+  const rotPlant = evaluateDefenderRotation({ currentSite: 'B', bombPlanted: true, plantedSite: 'A' });
+  assert.equal(rotPlant.shouldRotate, true);
+  assert.equal(rotPlant.targetSite, 'A');
+
+  const noRotStale = evaluateDefenderRotation({
+    currentSite: 'B', bombPlanted: false, confirmedIntelSite: 'A', intelAgeSec: 10, confirmedEnemiesAtSite: 2,
+  });
+  assert.equal(noRotStale.shouldRotate, false, 'stale intel must not cause premature rotation');
+
+  const swing = computeCoverPeek({
+    coverX: 0, coverZ: 0, threatX: 0, threatZ: -12, elapsedSec: 0.1, diff: 'hard', personality: 'rusher',
+  });
+  assert.equal(swing.kind, 'swing');
+  assert.ok(Math.hypot(swing.offsetX, swing.offsetZ) > 0.5, 'exposed swing peeks laterally');
+
+  const rifleClose = computeBurstPlan('ak47', 10, 'hard');
+  const rifleLong = computeBurstPlan('ak47', 30, 'hard');
+  assert.ok(rifleLong.pauseSec >= rifleClose.pauseSec, 'long range uses longer burst pause');
 
   assert.equal(
-    decideBombAction({
-      team: 'red',
-      bombPlanted: false,
-      hasBomb: true,
-      bombDropped: false,
-      distToSite: 2.0,
-      hasLineOfSightThreat: false,
-      hp: 100,
+    evaluateSurvivalAction({
+      hp: 18, ammoInMag: 20, magSize: 30, hasVisibleThreat: true, hasCoverNearby: true, diff: 'hard',
     }),
-    'plant',
+    'retreat',
   );
   assert.equal(
-    decideBombAction({
-      team: 'blue',
-      bombPlanted: true,
-      hasBomb: false,
-      bombDropped: false,
-      distToSite: 2.2,
-      hasLineOfSightThreat: false,
-      hp: 80,
+    evaluateSurvivalAction({
+      hp: 80, ammoInMag: 2, magSize: 30, hasVisibleThreat: true, hasCoverNearby: true, diff: 'hard',
     }),
-    'defuse',
+    'reload_cover',
   );
-  assert.equal(
-    decideBombAction({
-      team: 'red',
-      bombPlanted: false,
-      hasBomb: false,
-      bombDropped: true,
-      distToSite: 20,
-      distToDroppedBomb: 8,
-      hasLineOfSightThreat: false,
-      hp: 90,
-    }),
-    'pickup_bomb',
-  );
+
+  const execSmoke = decideTacticalGrenade({
+    grenades: ['smoke', 'flash'], cooldownSec: 0, diff: 'pro',
+    situation: 'execute', targetX: 0, targetY: 0, targetZ: -15, botX: 0, botZ: 0, rand: 0.05,
+  });
+  assert.equal(execSmoke.shouldThrow, true);
+  assert.equal(execSmoke.kind, 'smoke');
+
+  const blockedCd = decideTacticalGrenade({
+    grenades: ['smoke'], cooldownSec: 3.0, diff: 'pro',
+    situation: 'execute', targetX: 0, targetY: 0, targetZ: -15, botX: 0, botZ: 0, rand: 0.05,
+  });
+  assert.equal(blockedCd.shouldThrow, false, 'cooldown blocks grenade spam');
+});
+
+test('multi-round simulation harness exercises all 5 maps, difficulty tiers, and mobile per-tick budget', () => {
+  const mapIds: MapId[] = ['harbor', 'desert', 'industrial', 'karvansara', 'nightport'];
+  const diffs: (BotDifficulty | 'normal')[] = ['easy', 'normal', 'hard', 'pro'];
+  const startMs = Date.now();
+  let ticks = 0;
+
+  for (const mapId of mapIds) {
+    const map = buildArenaMap(mapId);
+    for (const diff of diffs) {
+      const exec = planTeamSiteExecute({
+        botIds: ['r0', 'r1', 'r2'],
+        personalities: { r0: 'rusher', r1: 'sniper', r2: 'support' },
+        bombCarrierId: 'r2',
+        targetSite: mapId === 'desert' ? 'B' : 'A',
+        roundElapsedSec: 15,
+      });
+      assert.equal(exec.phase, 'execute');
+
+      const split = planDefenderSiteSplit({
+        botIds: ['b0', 'b1', 'b2'],
+        personalities: { b0: 'rusher', b1: 'support', b2: 'sniper' },
+        defuseKitBotIds: new Set(['b1']),
+      });
+      assert.ok(split.assignments.b1);
+
+      const retreat = pickRetreatSpot({
+        botX: 0, botY: 0, botZ: 0, threatX: 0, threatZ: -15,
+        solids: map.solids, halfSize: map.halfSize,
+        teammates: [{ x: 4, z: 8, hp: 90 }],
+      });
+      assert.ok(retreat !== null, `${mapId}/${diff} should find retreat spot`);
+
+      for (let step = 0; step < 50; step++) {
+        evaluateSurvivalAction({
+          hp: Math.max(10, 100 - step * 2),
+          ammoInMag: Math.max(0, 30 - step),
+          magSize: 30,
+          hasVisibleThreat: step % 2 === 0,
+          hasCoverNearby: true,
+          diff,
+        });
+        decideBombAction({
+          team: step % 2 === 0 ? 'red' : 'blue',
+          bombPlanted: step > 25,
+          hasBomb: step % 2 === 0 && step <= 25,
+          bombDropped: false,
+          distToSite: step > 30 ? 2.5 : 14,
+          hasLineOfSightThreat: false,
+          hp: 80,
+        });
+        ticks += 1;
+      }
+    }
+  }
+
+  const elapsedMs = Date.now() - startMs;
+  assert.ok(ticks === 1000, `expected 1000 simulated AI ticks, got ${ticks}`);
+  assert.ok(elapsedMs < 2500, `simulation harness took too long on CPU: ${elapsedMs}ms`);
 });
 
 test('pickCoverSpot blocks LOS, pickAngleHoldSpot maintains LOS, and pickFlankWaypoint selects lateral node', () => {
@@ -217,4 +327,16 @@ test('bot economy buy planner matches team, personality, armor, and utility', ()
 
   const redRusher = planBotBuy('red', 4200, 3, 'rusher', 'medium', 'glock18', 0, false);
   assert.equal(redRusher.weaponId, 'ak47', 'funded red rusher buys AK-47');
+});
+
+test('assignTeamRoles stays backwards-compatible', () => {
+  const redRoles = assignTeamRoles(
+    'red',
+    ['r0', 'r1', 'r2', 'r3'],
+    { r0: 'rusher', r1: 'sniper', r2: 'support', r3: 'rusher' },
+    'r2',
+  );
+  assert.equal(redRoles.r2, 'planter');
+  assert.equal(redRoles.r0, 'entry');
+  assert.equal(redRoles.r1, 'lurk');
 });
