@@ -23,11 +23,37 @@ export type BotTeamRole =
   | 'planter'
   | 'defuser';
 
+export type TeamSiteId = 'A' | 'B';
+
+export interface SiteCoords {
+  id: TeamSiteId;
+  x: number;
+  y: number;
+  z: number;
+  radius?: number;
+}
+
+export interface TeamRoleAssignment {
+  role: BotTeamRole;
+  site: TeamSiteId;
+  delaySec: number;
+  holdRadius: number;
+}
+
+export interface TeamTacticPlan {
+  team: TeamId;
+  targetSite: TeamSiteId;
+  phase: 'setup' | 'execute' | 'post_plant' | 'hold' | 'rotate' | 'retake';
+  executeTimeSec: number;
+  assignments: Record<string, TeamRoleAssignment>;
+}
+
 export type SoundEventKind =
   | 'gunshot'
   | 'footstep'
   | 'bomb_plant'
-  | 'bomb_defuse';
+  | 'bomb_defuse'
+  | 'teammate_death';
 
 export interface SoundReactionResult {
   heard: boolean;
@@ -35,6 +61,15 @@ export interface SoundReactionResult {
   state: 'search' | 'defuse' | 'plant';
   investigateX: number;
   investigateZ: number;
+}
+
+export interface IntelMemory {
+  x: number;
+  y: number;
+  z: number;
+  ageSec: number;
+  source: 'sight' | 'gunshot' | 'footstep' | 'teammate_death' | 'bomb_event';
+  confidence: number;
 }
 
 export type BombDecision =
@@ -45,6 +80,50 @@ export type BombDecision =
   | 'move_to_defuse'
   | 'defuse'
   | 'guard_site';
+
+export type PeekKind = 'none' | 'jiggle' | 'shoulder' | 'swing';
+
+export interface PeekDecision {
+  kind: PeekKind;
+  offsetX: number;
+  offsetZ: number;
+  exposeDurationSec: number;
+  hideDurationSec: number;
+  returnToCover: boolean;
+}
+
+export interface BurstPlan {
+  shotsInBurst: number;
+  pauseSec: number;
+  shotDelaySec: number;
+  strafeWhileFiring: boolean;
+}
+
+export type SurvivalDecision =
+  | 'fight'
+  | 'reload_cover'
+  | 'retreat'
+  | 'peek'
+  | 'hold_angle';
+
+export type GrenadeReason =
+  | 'none'
+  | 'execute_smoke'
+  | 'execute_flash'
+  | 'choke_he'
+  | 'retreat_smoke'
+  | 'defuse_smoke'
+  | 'flush_cover';
+
+export interface GrenadeDecision {
+  shouldThrow: boolean;
+  kind: GrenadeKind | null;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  reason: GrenadeReason;
+  cooldownSec: number;
+}
 
 export interface DifficultyConfig {
   id: BotDifficulty;
@@ -64,6 +143,14 @@ export interface DifficultyConfig {
   grenadeChance: number;
   useCoverProb: number;
   buyAwpAllowed: boolean;
+}
+
+export interface DifficultyTuning {
+  utilityAccuracy: number;
+  retreatHpThreshold: number;
+  peekAggression: number;
+  reloadLowRatio: number;
+  jiggleIntervalSec: number;
 }
 
 export const BOT_DIFFICULTY_CONFIG: Record<BotDifficulty, DifficultyConfig> = {
@@ -145,8 +232,47 @@ export const BOT_DIFFICULTY_CONFIG: Record<BotDifficulty, DifficultyConfig> = {
   },
 };
 
-export function sampleReactionDelaySec(diff: BotDifficulty, rand = Math.random()): number {
-  const cfg = BOT_DIFFICULTY_CONFIG[diff];
+export const BOT_DIFFICULTY_TUNING: Record<BotDifficulty, DifficultyTuning> = {
+  easy: {
+    utilityAccuracy: 0.45,
+    retreatHpThreshold: 22,
+    peekAggression: 0.25,
+    reloadLowRatio: 0.12,
+    jiggleIntervalSec: 1.9,
+  },
+  medium: {
+    utilityAccuracy: 0.68,
+    retreatHpThreshold: 30,
+    peekAggression: 0.5,
+    reloadLowRatio: 0.2,
+    jiggleIntervalSec: 1.45,
+  },
+  hard: {
+    utilityAccuracy: 0.84,
+    retreatHpThreshold: 38,
+    peekAggression: 0.74,
+    reloadLowRatio: 0.26,
+    jiggleIntervalSec: 1.15,
+  },
+  pro: {
+    utilityAccuracy: 0.94,
+    retreatHpThreshold: 42,
+    peekAggression: 0.9,
+    reloadLowRatio: 0.32,
+    jiggleIntervalSec: 0.92,
+  },
+};
+
+/**
+ * Normalizes friendly tier aliases (`'normal'` -> `'medium'`) while keeping
+ * strict compatibility with the repo's `BotDifficulty` union.
+ */
+export function resolveBotDifficulty(diff: BotDifficulty | 'normal'): BotDifficulty {
+  return diff === 'normal' ? 'medium' : diff;
+}
+
+export function sampleReactionDelaySec(diff: BotDifficulty | 'normal', rand = Math.random()): number {
+  const cfg = BOT_DIFFICULTY_CONFIG[resolveBotDifficulty(diff)];
   const ms = cfg.reactionMinMs + (cfg.reactionMaxMs - cfg.reactionMinMs) * Math.max(0, Math.min(1, rand));
   return ms / 1000;
 }
@@ -156,12 +282,12 @@ export function sampleReactionDelaySec(diff: BotDifficulty, rand = Math.random()
  * active recoil bloom, and target distance.
  */
 export function sampleAimErrorRad(
-  diff: BotDifficulty,
+  diff: BotDifficulty | 'normal',
   recoilBloom = 0,
   distMeters = 15,
   rand = Math.random(),
 ): number {
-  const cfg = BOT_DIFFICULTY_CONFIG[diff];
+  const cfg = BOT_DIFFICULTY_CONFIG[resolveBotDifficulty(diff)];
   const distFactor = 0.75 + Math.min(0.65, Math.max(0, distMeters - 8) / 40);
   const spread = (cfg.trackingErrorRad + Math.max(0, recoilBloom)) * distFactor;
   const clamped = Math.max(0, Math.min(1, rand));
@@ -196,6 +322,43 @@ export function isInVisionCone(
   return diff <= fovRad * 0.5;
 }
 
+/**
+ * Strict sensory-fairness gate (no wallhack): an enemy is only visually perceived
+ * when within range, inside the bot's vision cone, not occluded by smoke, and
+ * passing an unobstructed line-of-sight check against solid geometry.
+ */
+export function canPerceiveEnemy(params: {
+  botX: number;
+  botY: number;
+  botZ: number;
+  botYaw: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  diff: BotDifficulty | 'normal';
+  maxRange?: number;
+  smokeBlocked?: boolean;
+  solids: SolidBox[];
+}): boolean {
+  if (params.smokeBlocked) return false;
+  const d = Math.hypot(params.targetX - params.botX, params.targetZ - params.botZ);
+  const maxR = params.maxRange ?? 38;
+  if (d > maxR) return false;
+  const cfg = BOT_DIFFICULTY_CONFIG[resolveBotDifficulty(params.diff)];
+  if (!isInVisionCone(params.botX, params.botZ, params.botYaw, params.targetX, params.targetZ, cfg.fovRad)) {
+    return false;
+  }
+  return hasLineOfSight(
+    params.botX,
+    params.botY + 1.4,
+    params.botZ,
+    params.targetX,
+    params.targetY + 1.2,
+    params.targetZ,
+    params.solids,
+  );
+}
+
 export function canHearSound(
   botX: number,
   botZ: number,
@@ -212,18 +375,20 @@ const SOUND_BASE_RADIUS: Record<SoundEventKind, number> = {
   gunshot: 34,
   bomb_plant: 44,
   bomb_defuse: 40,
+  teammate_death: 48,
 };
 
 const SOUND_PRIORITY: Record<SoundEventKind, number> = {
   footstep: 1,
   gunshot: 2,
+  teammate_death: 3,
   bomb_plant: 4,
   bomb_defuse: 5,
 };
 
 /**
  * Evaluates how a bot reacts to an audible gameplay event (gunshot, footstep,
- * bomb plant, or bomb defuse), scaled by difficulty hearing multiplier.
+ * teammate death, bomb plant, or bomb defuse), scaled by difficulty hearing multiplier.
  */
 export function evaluateSoundReaction(
   botX: number,
@@ -231,14 +396,20 @@ export function evaluateSoundReaction(
   soundX: number,
   soundZ: number,
   kind: SoundEventKind,
-  diff: BotDifficulty,
+  diff: BotDifficulty | 'normal',
   botTeam: TeamId,
   sourceTeam?: TeamId,
 ): SoundReactionResult {
-  if (sourceTeam && sourceTeam === botTeam && kind !== 'bomb_plant' && kind !== 'bomb_defuse') {
+  if (
+    sourceTeam &&
+    sourceTeam === botTeam &&
+    kind !== 'bomb_plant' &&
+    kind !== 'bomb_defuse' &&
+    kind !== 'teammate_death'
+  ) {
     return { heard: false, priority: 0, state: 'search', investigateX: soundX, investigateZ: soundZ };
   }
-  const cfg = BOT_DIFFICULTY_CONFIG[diff];
+  const cfg = BOT_DIFFICULTY_CONFIG[resolveBotDifficulty(diff)];
   const baseRadius = SOUND_BASE_RADIUS[kind];
   const heard = canHearSound(botX, botZ, soundX, soundZ, baseRadius, cfg.hearMult);
   if (!heard) {
@@ -256,6 +427,44 @@ export function evaluateSoundReaction(
     investigateX: soundX,
     investigateZ: soundZ,
   };
+}
+
+/**
+ * Creates a decaying intel record when a teammate dies so nearby allies can
+ * trade or rotate toward the last known danger zone without wallhacking live positions.
+ */
+export function createTeammateDeathIntel(
+  deathX: number,
+  deathY: number,
+  deathZ: number,
+  killerLastX?: number,
+  killerLastY?: number,
+  killerLastZ?: number,
+): IntelMemory {
+  const hasKillerApprox = killerLastX !== undefined && killerLastZ !== undefined;
+  return {
+    x: hasKillerApprox ? killerLastX! : deathX,
+    y: hasKillerApprox ? (killerLastY ?? deathY) : deathY,
+    z: hasKillerApprox ? killerLastZ! : deathZ,
+    ageSec: 0,
+    source: 'teammate_death',
+    confidence: hasKillerApprox ? 0.78 : 0.6,
+  };
+}
+
+/**
+ * Advances an intel memory age and confidence in-place (zero allocation for mobile loops).
+ * Returns false once intel expires.
+ */
+export function updateIntelMemory(mem: IntelMemory, dt: number, maxAgeSec = 6.5): boolean {
+  mem.ageSec += Math.max(0, dt);
+  if (mem.ageSec >= maxAgeSec) {
+    mem.confidence = 0;
+    return false;
+  }
+  const decay = 1 - mem.ageSec / maxAgeSec;
+  if (mem.confidence > decay) mem.confidence = decay;
+  return true;
 }
 
 export function nearestWaypointId(waypoints: WaypointNode[], x: number, y: number, z: number): number {
@@ -635,6 +844,402 @@ export function assignTeamRoles(
     }
   }
   return roles;
+}
+
+/**
+ * Plans a coordinated Attacker (Red) execute onto a single chosen bomb site
+ * with staggered entry / support / planter / lurk timing.
+ */
+export function planTeamSiteExecute(params: {
+  botIds: string[];
+  personalities: Record<string, BotPersonality>;
+  bombCarrierId?: string | null;
+  targetSite: TeamSiteId;
+  roundElapsedSec?: number;
+  executeTimeSec?: number;
+}): TeamTacticPlan {
+  const roles = assignTeamRoles('red', params.botIds, params.personalities, params.bombCarrierId);
+  const executeTimeSec = params.executeTimeSec ?? 12;
+  const elapsed = params.roundElapsedSec ?? 0;
+  const assignments: Record<string, TeamRoleAssignment> = {};
+  const altSite: TeamSiteId = params.targetSite === 'A' ? 'B' : 'A';
+
+  for (const id of params.botIds) {
+    const role = roles[id] ?? 'support';
+    let delaySec = 0.6;
+    let holdRadius = 6.5;
+    let site: TeamSiteId = params.targetSite;
+
+    if (role === 'entry') {
+      delaySec = 0;
+      holdRadius = 4.0;
+    } else if (role === 'support') {
+      delaySec = 0.6;
+      holdRadius = 7.0;
+    } else if (role === 'planter') {
+      delaySec = 1.2;
+      holdRadius = 2.8;
+    } else if (role === 'lurk') {
+      delaySec = 1.8;
+      holdRadius = 11.0;
+      site = elapsed >= executeTimeSec + 4 ? params.targetSite : altSite;
+    }
+
+    assignments[id] = { role, site, delaySec, holdRadius };
+  }
+
+  return {
+    team: 'red',
+    targetSite: params.targetSite,
+    phase: elapsed >= executeTimeSec ? 'execute' : 'setup',
+    executeTimeSec,
+    assignments,
+  };
+}
+
+/**
+ * Splits Defenders (Blue) across both bomb sites (A & B) with balanced anchors
+ * and a defuser ready to rotate cleanly on confirmed intel or bomb plant.
+ */
+export function planDefenderSiteSplit(params: {
+  botIds: string[];
+  personalities: Record<string, BotPersonality>;
+  defuseKitBotIds?: Set<string>;
+  preferredPrimarySite?: TeamSiteId;
+}): TeamTacticPlan {
+  const roles = assignTeamRoles('blue', params.botIds, params.personalities, null, params.defuseKitBotIds);
+  const primary: TeamSiteId = params.preferredPrimarySite ?? 'A';
+  const secondary: TeamSiteId = primary === 'A' ? 'B' : 'A';
+  const assignments: Record<string, TeamRoleAssignment> = {};
+
+  let aCount = 0;
+  let bCount = 0;
+  for (const id of params.botIds) {
+    const role = roles[id] ?? 'support';
+    const site: TeamSiteId = aCount <= bCount ? primary : secondary;
+    if (site === primary) aCount += 1;
+    else bCount += 1;
+
+    assignments[id] = {
+      role,
+      site,
+      delaySec: 0,
+      holdRadius: role === 'anchor' ? 7.5 : role === 'defuser' ? 5.5 : 8.5,
+    };
+  }
+
+  return {
+    team: 'blue',
+    targetSite: primary,
+    phase: 'hold',
+    executeTimeSec: 0,
+    assignments,
+  };
+}
+
+/**
+ * Decides when defenders should rotate to a bomb site: rotates only when the
+ * bomb is planted or fresh, credible intel confirms enemy presence at that site.
+ */
+export function evaluateDefenderRotation(params: {
+  currentSite: TeamSiteId;
+  bombPlanted: boolean;
+  plantedSite?: TeamSiteId;
+  confirmedIntelSite?: TeamSiteId | null;
+  intelAgeSec?: number;
+  confirmedEnemiesAtSite?: number;
+}): { shouldRotate: boolean; targetSite: TeamSiteId; urgency: number } {
+  if (params.bombPlanted && params.plantedSite) {
+    return {
+      shouldRotate: params.currentSite !== params.plantedSite,
+      targetSite: params.plantedSite,
+      urgency: 1.0,
+    };
+  }
+
+  const age = params.intelAgeSec ?? Infinity;
+  const count = params.confirmedEnemiesAtSite ?? 0;
+  if (params.confirmedIntelSite && age <= 6.0 && count >= 1) {
+    const urgency = Math.min(0.95, 0.45 + count * 0.18 + Math.max(0, 1 - age / 6.0) * 0.25);
+    return {
+      shouldRotate: params.currentSite !== params.confirmedIntelSite && urgency >= 0.55,
+      targetSite: params.confirmedIntelSite,
+      urgency,
+    };
+  }
+
+  return { shouldRotate: false, targetSite: params.currentSite, urgency: 0 };
+}
+
+/**
+ * Computes a lightweight cover-edge peek pattern (`jiggle`, `shoulder`, or `swing`)
+ * perpendicular to the threat line-of-sight so bots bait shots or gather info cleanly.
+ */
+export function computeCoverPeek(params: {
+  coverX: number;
+  coverZ: number;
+  threatX: number;
+  threatZ: number;
+  elapsedSec: number;
+  diff: BotDifficulty | 'normal';
+  personality: BotPersonality;
+  lowHp?: boolean;
+  side?: 1 | -1;
+}): PeekDecision {
+  const d = resolveBotDifficulty(params.diff);
+  const tuning = BOT_DIFFICULTY_TUNING[d];
+  const side = params.side ?? 1;
+
+  const tx = params.threatX - params.coverX;
+  const tz = params.threatZ - params.coverZ;
+  const tLen = Math.hypot(tx, tz) || 1;
+  const perpX = (-tz / tLen) * side;
+  const perpZ = (tx / tLen) * side;
+
+  let kind: PeekKind = 'jiggle';
+  if (params.lowHp) {
+    kind = 'jiggle';
+  } else if (params.personality === 'rusher' && tuning.peekAggression >= 0.5) {
+    kind = 'swing';
+  } else if (params.personality === 'sniper') {
+    kind = 'shoulder';
+  }
+
+  const period = tuning.jiggleIntervalSec;
+  const cycle = (params.elapsedSec % period) / period;
+  const peekWidth = kind === 'swing' ? 1.55 : kind === 'shoulder' ? 0.9 : 1.1;
+  const exposeFrac = kind === 'swing' ? 0.55 : kind === 'shoulder' ? 0.28 : 0.34;
+  const exposed = cycle < exposeFrac;
+
+  const amount = exposed ? peekWidth : 0;
+  return {
+    kind,
+    offsetX: perpX * amount,
+    offsetZ: perpZ * amount,
+    exposeDurationSec: period * exposeFrac,
+    hideDurationSec: period * (1 - exposeFrac),
+    returnToCover: !exposed,
+  };
+}
+
+/**
+ * Controlled burst-fire plan scaled by weapon category, target distance, and difficulty.
+ */
+export function computeBurstPlan(
+  weaponId: string,
+  distMeters: number,
+  diff: BotDifficulty | 'normal',
+): BurstPlan {
+  const cfg = BOT_DIFFICULTY_CONFIG[resolveBotDifficulty(diff)];
+  const item = ARSENAL_MAP[weaponId];
+  const sub = item?.subType ?? 'rifle';
+  const baseShotDelay = 1 / Math.max(0.7, item?.fireRate ?? 6);
+
+  if (sub === 'sniper' || sub === 'shotgun') {
+    return {
+      shotsInBurst: 1,
+      pauseSec: Math.max(0.55, cfg.burstPauseSec * 1.4),
+      shotDelaySec: Math.max(0.65, baseShotDelay),
+      strafeWhileFiring: sub === 'shotgun',
+    };
+  }
+
+  if (sub === 'pistol') {
+    return {
+      shotsInBurst: distMeters > 18 ? 2 : 3,
+      pauseSec: cfg.burstPauseSec * 0.95,
+      shotDelaySec: Math.max(0.18, baseShotDelay * 1.45),
+      strafeWhileFiring: true,
+    };
+  }
+
+  if (sub === 'smg' && distMeters < 14) {
+    return {
+      shotsInBurst: cfg.burstMax + 2,
+      pauseSec: Math.max(0.2, cfg.burstPauseSec * 0.72),
+      shotDelaySec: Math.max(0.1, baseShotDelay * 1.15),
+      strafeWhileFiring: true,
+    };
+  }
+
+  const longRange = distMeters > 22;
+  return {
+    shotsInBurst: longRange ? Math.max(2, cfg.burstMin) : cfg.burstMax,
+    pauseSec: longRange ? cfg.burstPauseSec * 1.35 : cfg.burstPauseSec,
+    shotDelaySec: longRange ? Math.max(0.24, baseShotDelay * 1.75) : Math.max(0.14, baseShotDelay * 1.25),
+    strafeWhileFiring: !longRange || sub === 'smg',
+  };
+}
+
+/**
+ * Evaluates individual combat survival priority: low-HP retreat, reload behind
+ * cover, peeking from cover, holding an angle, or direct engagement.
+ */
+export function evaluateSurvivalAction(params: {
+  hp: number;
+  ammoInMag: number;
+  magSize: number;
+  hasVisibleThreat: boolean;
+  hasCoverNearby: boolean;
+  holdingSiteAngle?: boolean;
+  diff: BotDifficulty | 'normal';
+}): SurvivalDecision {
+  const tuning = BOT_DIFFICULTY_TUNING[resolveBotDifficulty(params.diff)];
+  const magRatio = params.magSize > 0 ? params.ammoInMag / params.magSize : 1;
+
+  if (params.hp <= tuning.retreatHpThreshold && params.hasVisibleThreat) {
+    return 'retreat';
+  }
+  if (params.ammoInMag <= 0 || (magRatio <= tuning.reloadLowRatio && params.hasCoverNearby)) {
+    return 'reload_cover';
+  }
+  if (params.hasVisibleThreat && params.hasCoverNearby && params.hp <= 60) {
+    return 'peek';
+  }
+  if (!params.hasVisibleThreat && params.holdingSiteAngle) {
+    return 'hold_angle';
+  }
+  return 'fight';
+}
+
+/**
+ * Picks a safe retreat position away from the threat toward nearby cover or a
+ * healthy living teammate (bounded single-pass search).
+ */
+export function pickRetreatSpot(params: {
+  botX: number;
+  botY: number;
+  botZ: number;
+  threatX: number;
+  threatZ: number;
+  solids: SolidBox[];
+  halfSize: number;
+  teammates?: { x: number; z: number; hp: number }[];
+}): { x: number; z: number } | null {
+  const cover = pickCoverSpot(
+    params.botX,
+    params.botY,
+    params.botZ,
+    params.threatX,
+    params.threatZ,
+    params.solids,
+    params.halfSize,
+  );
+  if (cover) return cover;
+
+  if (params.teammates && params.teammates.length > 0) {
+    let bestAlly: { x: number; z: number } | null = null;
+    let bestScore = Infinity;
+    const botThreatDist = Math.hypot(params.botX - params.threatX, params.botZ - params.threatZ);
+    for (let i = 0; i < params.teammates.length; i++) {
+      const ally = params.teammates[i];
+      if (ally.hp < 40) continue;
+      const allyThreatDist = Math.hypot(ally.x - params.threatX, ally.z - params.threatZ);
+      if (allyThreatDist + 1 < botThreatDist) continue;
+      const d = Math.hypot(ally.x - params.botX, ally.z - params.botZ);
+      if (d < 2 || d > 28) continue;
+      if (d < bestScore) {
+        bestScore = d;
+        bestAlly = { x: ally.x, z: ally.z };
+      }
+    }
+    if (bestAlly) return bestAlly;
+  }
+
+  const dx = params.botX - params.threatX;
+  const dz = params.botZ - params.threatZ;
+  const len = Math.hypot(dx, dz) || 1;
+  const limit = params.halfSize - 1.6;
+  return {
+    x: Math.max(-limit, Math.min(limit, params.botX + (dx / len) * 6.5)),
+    z: Math.max(-limit, Math.min(limit, params.botZ + (dz / len) * 6.5)),
+  };
+}
+
+/**
+ * Decides whether and which tactical grenade (smoke/flash/HE) to throw on site
+ * executes, choke holds, cover flushes, low-HP retreats, or bomb defuses.
+ */
+export function decideTacticalGrenade(params: {
+  grenades: GrenadeKind[];
+  cooldownSec: number;
+  diff: BotDifficulty | 'normal';
+  situation: 'execute' | 'choke_hold' | 'retreat' | 'defuse' | 'flush_cover' | 'idle';
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  botX: number;
+  botZ: number;
+  rand?: number;
+}): GrenadeDecision {
+  const none: GrenadeDecision = {
+    shouldThrow: false,
+    kind: null,
+    targetX: params.targetX,
+    targetY: params.targetY,
+    targetZ: params.targetZ,
+    reason: 'none',
+    cooldownSec: 0,
+  };
+  if (params.cooldownSec > 0 || params.grenades.length === 0 || params.situation === 'idle') {
+    return none;
+  }
+
+  const d = resolveBotDifficulty(params.diff);
+  const cfg = BOT_DIFFICULTY_CONFIG[d];
+  const tuning = BOT_DIFFICULTY_TUNING[d];
+  const dist = Math.hypot(params.targetX - params.botX, params.targetZ - params.botZ);
+  if (dist < 4.5 || dist > 28) return none;
+
+  const r = params.rand ?? Math.random();
+  if (r > Math.min(0.95, cfg.grenadeChance + 0.25)) return none;
+
+  const has = (k: GrenadeKind) => params.grenades.includes(k);
+  let kind: GrenadeKind | null = null;
+  let reason: GrenadeReason = 'none';
+
+  if (params.situation === 'defuse' && has('smoke')) {
+    kind = 'smoke';
+    reason = 'defuse_smoke';
+  } else if (params.situation === 'retreat' && has('smoke')) {
+    kind = 'smoke';
+    reason = 'retreat_smoke';
+  } else if (params.situation === 'execute') {
+    if (has('smoke')) {
+      kind = 'smoke';
+      reason = 'execute_smoke';
+    } else if (has('flash')) {
+      kind = 'flash';
+      reason = 'execute_flash';
+    }
+  } else if (params.situation === 'choke_hold' && has('he')) {
+    kind = 'he';
+    reason = 'choke_he';
+  } else if (params.situation === 'flush_cover') {
+    if (has('he')) {
+      kind = 'he';
+      reason = 'flush_cover';
+    } else if (has('flash')) {
+      kind = 'flash';
+      reason = 'flush_cover';
+    }
+  }
+
+  if (!kind) return none;
+
+  const scatter = (1 - tuning.utilityAccuracy) * 2.8;
+  const offsetX = (r - 0.5) * 2 * scatter;
+  const offsetZ = ((r * 7.31) % 1 - 0.5) * 2 * scatter;
+
+  return {
+    shouldThrow: true,
+    kind,
+    targetX: params.targetX + offsetX,
+    targetY: params.targetY,
+    targetZ: params.targetZ + offsetZ,
+    reason,
+    cooldownSec: 6.5,
+  };
 }
 
 /**
@@ -1123,12 +1728,13 @@ export function planBotBuy(
   money: number,
   roundNumber: number,
   personality: BotPersonality,
-  difficulty: BotDifficulty,
+  difficulty: BotDifficulty | 'normal',
   currentWeaponId: string,
   armor: number,
   hasHelmet: boolean,
   isDefuser = team === 'blue',
 ): BotBuyPlan {
+  const diff = resolveBotDifficulty(difficulty);
   const defaultPistol = team === 'blue' ? 'usps' : 'glock18';
   const plan: BotBuyPlan = {
     weaponId: currentWeaponId || defaultPistol,
@@ -1145,7 +1751,7 @@ export function planBotBuy(
   }
 
   let budget = money;
-  const cfg = BOT_DIFFICULTY_CONFIG[difficulty];
+  const cfg = BOT_DIFFICULTY_CONFIG[diff];
 
   // Armor first (survivability wins rounds)
   if (armor < 45 && budget >= 1000 && !hasHelmet) {
@@ -1190,7 +1796,7 @@ export function planBotBuy(
   }
 
   // Defuse kit on defending side on higher difficulties
-  if (isDefuser && budget >= 400 && difficulty !== 'easy') {
+  if (isDefuser && budget >= 400 && diff !== 'easy') {
     plan.buyDefuseKit = true;
     budget -= 400;
     plan.cost += 400;
@@ -1215,7 +1821,7 @@ export function planBotBuy(
 
   for (const kind of nadeList) {
     if (plan.grenades.length >= 2) break;
-    if (difficulty === 'easy' && plan.grenades.length >= 1) break;
+    if (diff === 'easy' && plan.grenades.length >= 1) break;
     if (budget >= nadeCost[kind]) {
       plan.grenades.push(kind);
       budget -= nadeCost[kind];
