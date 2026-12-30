@@ -7,8 +7,10 @@ const FB_PROXY_ROUTES = [
 ];
 
 const SESSION_COOKIE_NAME = 'ak_session';
+const OAUTH_STATE_COOKIE_NAME = 'ak_oauth_state';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const SESSION_TTL_SEC = 30 * 24 * 60 * 60;
+const OAUTH_STATE_TTL_SEC = 600; // 10 minutes
 const PBKDF2_ITERATIONS = 100000;
 const SMS_DAILY_LIMIT = 10;
 const textEncoder = new TextEncoder();
@@ -205,7 +207,13 @@ function parseCookies(cookieHeader) {
     if (idx === -1) continue;
     const key = pairs[i].slice(0, idx).trim();
     const val = pairs[i].slice(idx + 1).trim();
-    if (key) out[key] = decodeURIComponent(val);
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
   }
   return out;
 }
@@ -220,9 +228,9 @@ function extractSessionToken(request) {
   return cookies[SESSION_COOKIE_NAME] || null;
 }
 
-function buildSetSessionCookie(token, maxAgeSec, isHttps) {
+function buildCookieHeader(name, value, maxAgeSec, isHttps) {
   const parts = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    `${name}=${encodeURIComponent(value)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
@@ -230,6 +238,21 @@ function buildSetSessionCookie(token, maxAgeSec, isHttps) {
   ];
   if (isHttps) parts.push('Secure');
   return parts.join('; ');
+}
+
+function buildSetSessionCookie(token, maxAgeSec, isHttps) {
+  return buildCookieHeader(SESSION_COOKIE_NAME, token, maxAgeSec, isHttps);
+}
+
+function redirectWithCookies(location, cookies) {
+  const headers = new Headers({
+    Location: location,
+    'cache-control': 'no-store, no-cache, must-revalidate',
+  });
+  for (const c of cookies) {
+    headers.append('set-cookie', c);
+  }
+  return new Response(null, { status: 302, headers });
 }
 
 function getClientIp(request) {
@@ -367,6 +390,7 @@ async function handleApiRequest(request, env, url) {
       ok: true,
       db: hasDb,
       authConfigured: Boolean(env && env.AUTH_SECRET),
+      googleOAuthConfigured: Boolean(env && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
       ts: Date.now(),
     });
   }
@@ -813,7 +837,7 @@ async function handleApiRequest(request, env, url) {
 
     // GET /api/auth/google
     if (path === '/api/auth/google' && method === 'GET') {
-      if (!env.GOOGLE_CLIENT_ID) {
+      if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
         return jsonResponse(request, url, 503, {
           ok: false,
           error: 'google_not_configured',
@@ -822,7 +846,7 @@ async function handleApiRequest(request, env, url) {
       }
 
       const stateNonce = randomHex(16);
-      const stateExp = Date.now() + 10 * 60 * 1000;
+      const stateExp = Date.now() + OAUTH_STATE_TTL_SEC * 1000;
       const statePayload = `${stateNonce}.${stateExp}`;
       const stateSig = await hmacSignBase64Url(env.AUTH_SECRET, statePayload);
       const state = `${statePayload}.${stateSig}`;
@@ -836,39 +860,63 @@ async function handleApiRequest(request, env, url) {
       googleAuthUrl.searchParams.set('state', state);
       googleAuthUrl.searchParams.set('prompt', 'select_account');
 
-      return Response.redirect(googleAuthUrl.toString(), 302);
+      return redirectWithCookies(googleAuthUrl.toString(), [
+        buildCookieHeader(OAUTH_STATE_COOKIE_NAME, state, OAUTH_STATE_TTL_SEC, isHttps),
+      ]);
     }
 
     // GET /api/auth/google/callback
     if (path === '/api/auth/google/callback' && method === 'GET') {
+      const clearStateCookie = buildCookieHeader(OAUTH_STATE_COOKIE_NAME, '', 0, isHttps);
       const code = url.searchParams.get('code');
       const state = url.searchParams.get('state');
       const errorParam = url.searchParams.get('error');
 
       if (errorParam) {
-        return Response.redirect(`${url.origin}/?auth_error=${encodeURIComponent(errorParam)}`, 302);
+        return redirectWithCookies(
+          `${url.origin}/?auth_error=${encodeURIComponent(errorParam)}`,
+          [clearStateCookie],
+        );
       }
 
       if (!code || !state) {
-        return Response.redirect(`${url.origin}/?auth_error=missing_code_or_state`, 302);
+        return redirectWithCookies(`${url.origin}/?auth_error=missing_code_or_state`, [
+          clearStateCookie,
+        ]);
+      }
+
+      const cookies = parseCookies(request.headers.get('cookie'));
+      const stateCookie = cookies[OAUTH_STATE_COOKIE_NAME] || '';
+      if (!stateCookie || !timingSafeEqualStr(stateCookie, state)) {
+        return redirectWithCookies(`${url.origin}/?auth_error=state_mismatch`, [
+          clearStateCookie,
+        ]);
       }
 
       const stateParts = state.split('.');
       if (stateParts.length !== 3) {
-        return Response.redirect(`${url.origin}/?auth_error=invalid_state`, 302);
+        return redirectWithCookies(`${url.origin}/?auth_error=invalid_state`, [
+          clearStateCookie,
+        ]);
       }
       const [nonce, expStr, sig] = stateParts;
       const exp = Number(expStr);
       if (!Number.isFinite(exp) || exp <= Date.now()) {
-        return Response.redirect(`${url.origin}/?auth_error=expired_state`, 302);
+        return redirectWithCookies(`${url.origin}/?auth_error=expired_state`, [
+          clearStateCookie,
+        ]);
       }
       const expectedSig = await hmacSignBase64Url(env.AUTH_SECRET, `${nonce}.${expStr}`);
       if (!timingSafeEqualStr(sig, expectedSig)) {
-        return Response.redirect(`${url.origin}/?auth_error=tampered_state`, 302);
+        return redirectWithCookies(`${url.origin}/?auth_error=tampered_state`, [
+          clearStateCookie,
+        ]);
       }
 
       if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
-        return Response.redirect(`${url.origin}/?auth_error=google_secrets_missing`, 302);
+        return redirectWithCookies(`${url.origin}/?auth_error=google_secrets_missing`, [
+          clearStateCookie,
+        ]);
       }
 
       const redirectUri = `${url.origin}/api/auth/google/callback`;
@@ -885,13 +933,17 @@ async function handleApiRequest(request, env, url) {
       });
 
       if (!tokenRes.ok) {
-        return Response.redirect(`${url.origin}/?auth_error=token_exchange_failed`, 302);
+        return redirectWithCookies(`${url.origin}/?auth_error=token_exchange_failed`, [
+          clearStateCookie,
+        ]);
       }
 
       const tokenData = await tokenRes.json();
       const accessToken = tokenData.access_token;
       if (!accessToken) {
-        return Response.redirect(`${url.origin}/?auth_error=no_access_token`, 302);
+        return redirectWithCookies(`${url.origin}/?auth_error=no_access_token`, [
+          clearStateCookie,
+        ]);
       }
 
       const userinfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
@@ -899,13 +951,17 @@ async function handleApiRequest(request, env, url) {
       });
 
       if (!userinfoRes.ok) {
-        return Response.redirect(`${url.origin}/?auth_error=userinfo_failed`, 302);
+        return redirectWithCookies(`${url.origin}/?auth_error=userinfo_failed`, [
+          clearStateCookie,
+        ]);
       }
 
       const gUser = await userinfoRes.json();
       const email = typeof gUser?.email === 'string' ? gUser.email.trim().toLowerCase() : '';
       if (!email) {
-        return Response.redirect(`${url.origin}/?auth_error=no_email_in_profile`, 302);
+        return redirectWithCookies(`${url.origin}/?auth_error=no_email_in_profile`, [
+          clearStateCookie,
+        ]);
       }
 
       const displayName =
@@ -924,13 +980,19 @@ async function handleApiRequest(request, env, url) {
       let uid = '';
       if (existing) {
         if (existing.is_banned) {
-          return Response.redirect(`${url.origin}/?auth_error=user_banned`, 302);
+          return redirectWithCookies(`${url.origin}/?auth_error=user_banned`, [
+            clearStateCookie,
+          ]);
         }
         uid = existing.uid;
         await env.DB.prepare(
-          'UPDATE users SET photo_url = COALESCE(photo_url, ?1), updated_at = ?2 WHERE uid = ?3',
+          `UPDATE users
+           SET photo_url = COALESCE(photo_url, ?1),
+               display_name = COALESCE(NULLIF(display_name, ''), ?2),
+               updated_at = ?3
+           WHERE uid = ?4`,
         )
-          .bind(photoUrl, now, uid)
+          .bind(photoUrl, displayName, now, uid)
           .run();
       } else {
         uid = `u_${crypto.randomUUID().replace(/-/g, '')}`;
@@ -957,12 +1019,11 @@ async function handleApiRequest(request, env, url) {
         .bind(tokenHash, uid, expiresAt, now)
         .run();
 
-      const redirectTarget = `${url.origin}/?auth=cf_google&token=${encodeURIComponent(token)}`;
-      const headers = new Headers({
-        Location: redirectTarget,
-        'set-cookie': buildSetSessionCookie(token, SESSION_TTL_SEC, isHttps),
-      });
-      return new Response(null, { status: 302, headers });
+      const redirectTarget = `${url.origin}/?auth=google_ok&token=${encodeURIComponent(token)}`;
+      return redirectWithCookies(redirectTarget, [
+        clearStateCookie,
+        buildSetSessionCookie(token, SESSION_TTL_SEC, isHttps),
+      ]);
     }
 
     return jsonResponse(request, url, 404, {
@@ -984,7 +1045,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // Phase 1 Cloudflare D1 API routes
+    // Phase 1/2 Cloudflare D1 API routes
     if (url.pathname.startsWith('/api/')) {
       return handleApiRequest(request, env, url);
     }
