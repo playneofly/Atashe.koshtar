@@ -1,5 +1,5 @@
 // Versioned Service Worker for Atashe Koshtar
-const CACHE_NAME = 'atashe-koshtar-v3';
+const CACHE_NAME = 'atashe-koshtar-v4';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
